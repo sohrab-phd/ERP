@@ -81,6 +81,7 @@ export interface SalesDependencies {
   writeBlocked(): boolean;
   command(body: string, customerId: string): Promise<'accepted' | 'rejected' | 'uncertain'>;
   customerChanged(customerId?: string): boolean | void;
+  reservation?(customer: { customerId: string; displayName: string }, orderId: string): void;
 }
 export interface SalesDraftLine {
   id: string;
@@ -720,6 +721,17 @@ export function createSales(deps: SalesDependencies) {
       );
     const actions = make('div');
     actions.className = 'actions';
+    if (deps.reservation && customer) {
+      const selectedCustomer = { ...customer },
+        orderId = order.id;
+      actions.append(
+        button(
+          'مشاهده رزروها',
+          () => deps.reservation?.(selectedCustomer, orderId),
+          'sales-reservations',
+        ),
+      );
+    }
     if (order.state === 'DRAFT')
       actions.append(
         button(

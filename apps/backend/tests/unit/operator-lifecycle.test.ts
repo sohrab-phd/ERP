@@ -5,6 +5,7 @@ import { createContext, Script } from 'node:vm';
 import { randomBytes } from 'node:crypto';
 import * as intent from '../../src/operator/intent.js';
 import * as salesIntent from '../../src/operator/sales-intent.js';
+import * as reservationIntent from '../../src/operator/reservation-intent.js';
 import { textValue } from '../../src/operator/display.js';
 
 // Component tests execute the built application, not a second session/rendering
@@ -139,6 +140,7 @@ async function harness() {
     actor: person(),
     status: 200,
     dropCommand: false,
+    reservationStorageMode: 'normal' as 'normal' | 'drop' | 'mismatch' | 'readback-throw',
     progressStatus: 200,
     arrivalStatus: 200,
     hold: undefined as undefined | Promise<Response>,
@@ -149,6 +151,7 @@ async function harness() {
   const context = createContext({
     ...intent,
     ...salesIntent,
+    ...reservationIntent,
     textValue,
     document: Object.assign(document, {
       visibilityState: 'visible',
@@ -181,8 +184,25 @@ async function harness() {
       return sequence;
     },
     sessionStorage: {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
+      getItem: (key: string) => {
+        if (
+          key === reservationIntent.reservationPendingSlot &&
+          state.reservationStorageMode === 'readback-throw' &&
+          storage.has(key)
+        )
+          throw new Error('controlled readback failure');
+        return storage.get(key) ?? null;
+      },
+      setItem: (key: string, value: string) => {
+        if (key === reservationIntent.reservationPendingSlot) {
+          if (state.reservationStorageMode === 'drop') return;
+          if (state.reservationStorageMode === 'mismatch') {
+            storage.set(key, 'controlled altered ciphertext');
+            return;
+          }
+        }
+        storage.set(key, value);
+      },
       removeItem: (key: string) => storage.delete(key),
     },
     AbortController,
@@ -205,7 +225,11 @@ async function harness() {
           ? new Response('{}', { status: page.failureStatus })
           : Response.json({ data: page });
       }
-      if (path.endsWith('/operational-orders') || path.endsWith('/receiving/confirm')) {
+      if (
+        path.endsWith('/operational-orders') ||
+        path.endsWith('/receiving/confirm') ||
+        path.endsWith('/reservations/v1/commands')
+      ) {
         if (state.dropCommand) throw new Error('controlled response loss');
         return Response.json({ status: 'completed', result: { outcome: 'accepted' } });
       }
@@ -1342,5 +1366,105 @@ for (const view of ['LINES', 'RECEIVED_UNITS']) {
     assert.ok(caption.includes('صفحهٔ 1'));
     assert.ok(caption.includes(view === 'LINES' ? 'واحدهای دریافت‌شده' : 'خطوط و ماندهٔ سفارش'));
     assert.ok(caption.includes(second));
+  });
+}
+
+void test('unreadable Reservation recovery blocks all workspace writes without disclosing a foreign record', async () => {
+  const h = await harness();
+  h.storage.set(reservationIntent.reservationPendingSlot, 'damaged foreign ciphertext');
+  await h.run<Promise<void>>('restorePending()');
+  h.run('updateControls()');
+  assert.equal(h.run('lockedReservationPending'), true);
+  assert.equal(h.run('writeBlocked()'), true);
+  assert.equal(h.element('recovery').hidden, false);
+  assert.equal(h.element('recovery-reference').textContent, '');
+  const before = h.requests.length;
+  await h.run<Promise<void>>('startCommand("/purchasing/operational-orders","{}")');
+  assert.equal(h.requests.length, before);
+  assert.equal(
+    h.storage.get(reservationIntent.reservationPendingSlot),
+    'damaged foreign ciphertext',
+  );
+});
+void test('Reservation uncertainty retains exact encrypted body and interlocks Sales/WH until same-key recovery', async () => {
+  const h = await harness();
+  const customer = '33333333-3333-4333-8333-333333333333';
+  h.run(
+    `self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';self.browser.hasCustomerSales=true;role='ACT-SALES';salesCustomer='${customer}';`,
+  );
+  const body = JSON.stringify({
+    command: 'ActivateReservation',
+    contract_version: 1,
+    idempotency_key: '66666666-6666-4666-8666-666666666666',
+    target: { kind: 'reservation', id: '77777777-7777-4777-8777-777777777777' },
+    payload: {},
+    preconditions: {},
+  });
+  h.state.dropCommand = true;
+  assert.equal(
+    await h.run<Promise<string>>(`startReservationCommand(${JSON.stringify(body)},'${customer}')`),
+    'uncertain',
+  );
+  const ciphertext = h.storage.get(reservationIntent.reservationPendingSlot);
+  assert.ok(ciphertext);
+  assert.ok(!ciphertext.includes(body));
+  assert.equal(h.run('writeBlocked()'), true);
+  const before = h.requests.length;
+  await h.run<Promise<string>>(`startSalesCommand(${JSON.stringify(body)},'${customer}')`);
+  h.run("role='ACT-WH'");
+  await h.run<Promise<void>>('startCommand("/purchasing/receiving/confirm","{}")');
+  assert.equal(h.requests.length, before);
+  assert.equal(h.storage.get(reservationIntent.reservationPendingSlot), ciphertext);
+  h.run("role='ACT-SALES'");
+  h.state.dropCommand = false;
+  assert.equal(await h.run<Promise<string>>('dispatchReservationPending()'), 'accepted');
+  const sends = h.requests.filter((request) => request.path.endsWith('/reservations/v1/commands'));
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends[0]?.body, sends[1]?.body);
+  assert.equal(h.storage.has(reservationIntent.reservationPendingSlot), false);
+  assert.equal(h.run('reservationPending'), undefined);
+  assert.equal(h.run('writeBlocked()'), false);
+});
+
+for (const storageMode of ['drop', 'mismatch', 'readback-throw'] as const) {
+  void test(`Reservation ${storageMode} storage cannot publish a dispatchable intent or send through Recover`, async () => {
+    const h = await harness(),
+      customer = '33333333-3333-4333-8333-333333333333';
+    h.run(
+      `self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';self.browser.hasCustomerSales=true;role='ACT-SALES';salesCustomer='${customer}';`,
+    );
+    const body = JSON.stringify({
+      command: 'ActivateReservation',
+      contract_version: 1,
+      idempotency_key: '66666666-6666-4666-8666-666666666666',
+      target: { kind: 'reservation', id: '77777777-7777-4777-8777-777777777777' },
+      payload: {},
+      preconditions: {},
+    });
+    h.state.reservationStorageMode = storageMode;
+    const before = h.requests.length;
+    assert.equal(
+      await h.run<Promise<string>>(
+        `startReservationCommand(${JSON.stringify(body)},'${customer}')`,
+      ),
+      'uncertain',
+    );
+    assert.equal(h.run('reservationPending'), undefined);
+    assert.equal(h.run('lockedReservationPending'), true);
+    assert.equal(h.run('writeBlocked()'), true);
+    await h.run<Promise<void>>('recoverCurrent()');
+    assert.equal(h.requests.length, before);
+    h.state.reservationStorageMode = 'normal';
+    if (storageMode === 'readback-throw') {
+      await h.run<Promise<void>>('restorePending()');
+      assert.equal(h.run('reservationPending.body'), body);
+      assert.equal(await h.run<Promise<string>>('dispatchReservationPending()'), 'accepted');
+      assert.equal(h.requests.length, before + 1);
+    } else if (storageMode === 'mismatch') {
+      await h.run<Promise<void>>('restorePending()');
+      await h.run<Promise<void>>('recoverCurrent()');
+      assert.equal(h.requests.length, before);
+      assert.equal(h.run('writeBlocked()'), true);
+    }
   });
 }

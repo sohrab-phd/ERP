@@ -11,6 +11,17 @@ import { transactionClient } from './transaction.js';
 
 /** Inventory-owned SELECT projection. The caller supplies one authorized read-only snapshot. */
 export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore {
+  async reservationCandidates(
+    context: InventoryReadContext,
+    unitIds: readonly string[],
+  ): Promise<readonly InventoryCandidate[]> {
+    return this.selectCandidates(
+      context,
+      { filters: {}, states: ['AVAILABLE'], take: 16 },
+      context.actor.customerScope,
+      unitIds,
+    );
+  }
   async candidates(
     context: InventoryReadContext,
     selection: InventorySelection,
@@ -39,6 +50,7 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
     context: InventoryReadContext,
     selection: InventorySelection,
     customerScope?: string,
+    selectedUnitIds?: readonly string[],
   ): Promise<readonly InventoryCandidate[]> {
     const values: unknown[] = [
       context.actor.installationId,
@@ -58,6 +70,8 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
     };
     if (customerScope !== undefined)
       where.push(`(u.customer_scope='' OR u.customer_scope=${parameter(customerScope)})`);
+    if (selectedUnitIds !== undefined)
+      where.push('u.unit_id=ANY(' + parameter(selectedUnitIds) + '::uuid[])');
     const f = selection.filters;
     if (f.unitId !== undefined) where.push('u.unit_id=' + parameter(f.unitId) + '::uuid');
     if (f.lotId !== undefined) where.push('u.lot_id=' + parameter(f.lotId) + '::uuid');

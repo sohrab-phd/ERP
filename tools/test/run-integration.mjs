@@ -33,6 +33,8 @@ const files = [
   'inventory-sales-discovery',
   'reservation',
   'reservation-http',
+  'reservation-reads',
+  'reservation-browser',
   'shipping',
   'shipping-http',
   'shipping-boundaries',

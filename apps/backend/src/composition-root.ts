@@ -94,6 +94,15 @@ import { PostgresInventoryDiscoveryStore } from './infrastructure/postgresql/inv
 import { createInventoryReadHandler } from './transport/inventory-http.js';
 import { createSalesBrowserHandler } from './transport/sales-browser-http.js';
 import { SalesReadCursors } from './transport/sales-cursors.js';
+import {
+  ReservationBrowserReads,
+  ReservationReadError,
+  parseReservationRead,
+  type ReservationReadKind,
+} from './modules/inventory/index.js';
+import { PostgresReservationReadStore } from './infrastructure/postgresql/inventory-reservation-read-store.js';
+import { createReservationBrowserHandler } from './transport/reservation-browser-http.js';
+import { ReservationReadCursors } from './transport/reservation-cursors.js';
 /** Own checked-out error handling: the pool's listener covers only idle clients. */
 export async function pingDatabase(pool: ReturnType<typeof createPool>): Promise<void> {
   const client = await pool.connect();
@@ -199,6 +208,7 @@ export function compose(config: Readonly<Config>) {
       Promise.resolve(actor.actorRole === 'ACT-PROC' && org(actor)),
   }));
   const salesStore = new PostgresSalesStore();
+  const reservationReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
   const salesCurrent = (ctx: SalesContext, customerId = ctx.actor.customerScope) =>
     ctx.actor.actorRole === 'ACT-SALES' &&
     validUuid(customerId) &&
@@ -358,6 +368,15 @@ export function compose(config: Readonly<Config>) {
       readStock: (ctx, ids) => inventory.availability(ctx, ids),
     },
     {
+      canReadReservationDemand: (ctx) =>
+        Promise.resolve(
+          reservationReadAdmissions.get(ctx.transaction) === ctx.actor &&
+            ctx.actor.actorRole === 'ACT-SALES' &&
+            validUuid(ctx.actor.customerScope) &&
+            ['reservation-read:order-context', 'reservation-read:stock/query'].includes(
+              ctx.request.command,
+            ),
+        ),
       canRecordInvoiceEvidence: async (ctx) =>
         ctx.actor.actorRole === 'ACT-SALES' && current(ctx.actor, ctx.transaction),
       canStartMake: async (ctx, salesId, productionId, itemId) =>
@@ -1303,6 +1322,130 @@ export function compose(config: Readonly<Config>) {
       throw new SalesReadError(503, 'unavailable');
     return response;
   };
+  const reservationReadTransactions = new PostgresTransactions(pool, {
+    deadlineMs: 8000,
+    acquireTimeoutMs: 5000,
+    statementTimeoutMs: 4000,
+    lockTimeoutMs: 1000,
+  });
+  const reservationStockStore = new PostgresInventoryDiscoveryStore();
+  const reservationBrowserReads = new ReservationBrowserReads(
+    new PostgresReservationReadStore(),
+    (ctx, id) =>
+      sales.reservationReadDemand(
+        {
+          ...ctx,
+          request: {
+            command: 'reservation-read:' + currentReservationReadKind.get(ctx.transaction),
+            contract_version: 1,
+            idempotency_key: randomUUID(),
+            target: { kind: 'query', id },
+            payload: {},
+            preconditions: {},
+          },
+        },
+        id,
+      ),
+    {
+      candidates: (ctx, ids) => reservationStockStore.reservationCandidates(ctx, ids),
+      ledger: (ctx, ids) => reservationStockStore.ledger(ctx, ids),
+      links: (ctx, ids) => reservationStockStore.links(ctx, ids),
+    },
+    (ctx) => reservationReadAdmissions.get(ctx.transaction) === ctx.actor,
+  );
+  const currentReservationReadKind = new WeakMap<TransactionContext, ReservationReadKind>();
+  const reservationCursors = new ReservationReadCursors(
+    config.browser?.secret ?? randomUUID(),
+    config.browser?.origin ?? '',
+  );
+  const reservationBrowserQuery = async (
+    kind: ReservationReadKind,
+    raw: unknown,
+    principal: SalesBrowserPrincipal,
+    customerId: string | undefined,
+    signal: AbortSignal,
+  ) => {
+    if (!customerId || !validUuid(customerId)) throw new ReservationReadError(400, 'invalid');
+    const input = parseReservationRead(kind, raw);
+    const binding = reservationCursors.binding({
+      principal,
+      actorRole: 'ACT-SALES',
+      customerId,
+      kind,
+      input: { ...input, cursor: null },
+      policy: 1,
+    });
+    const cursor = reservationCursors.read(input.cursor, binding);
+    await identity.authorizeSalesReader(principal, [customerId], undefined, signal);
+    const actor = await identity.salesContext(principal, customerId, signal);
+    const tx = await reservationReadTransactions.begin('read-snapshot', signal);
+    let result: unknown, failure: unknown, observedAt: string | undefined;
+    try {
+      observedAt = (await tx.decisionTime()).toISOString();
+      await identity.authorizeSalesReader(principal, [customerId], tx.context);
+      reservationReadAdmissions.set(tx.context, actor);
+      currentReservationReadKind.set(tx.context, kind);
+      result = await Promise.race([
+        reservationBrowserReads.query(
+          { actor, transaction: tx.context },
+          kind,
+          input,
+          cursor.afterId,
+        ),
+        tx.aborted,
+      ]);
+      await tx.commit();
+    } catch (error) {
+      failure = error;
+      try {
+        await tx.rollback();
+      } catch {
+        /* no partial disclosure */
+      }
+    } finally {
+      reservationReadAdmissions.delete(tx.context);
+      currentReservationReadKind.delete(tx.context);
+      await tx.release();
+    }
+    signal.throwIfAborted();
+    await identity.authorizeSalesReader(principal, [customerId], undefined, signal);
+    signal.throwIfAborted();
+    if (failure !== undefined) {
+      if (failure instanceof Error) throw failure;
+      throw new ReservationReadError(503, 'unavailable');
+    }
+    if (result === undefined || !observedAt) throw new ReservationReadError(503, 'unavailable');
+    const observation = {
+      observedAt,
+      respondedAt: new Date(Math.max(Date.now(), Date.parse(observedAt))).toISOString(),
+    };
+    let response: unknown;
+    if (kind === 'query') {
+      if (!Array.isArray(result) || result.length > input.limit + 1)
+        throw new ReservationReadError(503, 'unavailable');
+      const items = result.slice(0, input.limit) as { reservationId: string }[];
+      response = {
+        items,
+        ...(result.length > input.limit
+          ? {
+              nextCursor: reservationCursors.next(
+                items.at(-1)!.reservationId,
+                cursor.issuedAt,
+                binding,
+              ),
+            }
+          : {}),
+        ...observation,
+      };
+    } else
+      response =
+        kind === 'stock/query'
+          ? { items: result, ...observation }
+          : { data: result, ...observation };
+    if (Buffer.byteLength(JSON.stringify(response)) > 131072)
+      throw new ReservationReadError(503, 'unavailable');
+    return response;
+  };
   const identityHandler = createIdentityHandler(identity);
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
   const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
@@ -1317,6 +1460,11 @@ export function compose(config: Readonly<Config>) {
               receiving: receivingHandler,
               inventory: createInventoryReadHandler({ identity, query: inventoryDiscoveryQuery }),
               sales: createSalesBrowserHandler({ identity, command, query: salesBrowserQuery }),
+              reservations: createReservationBrowserHandler({
+                identity,
+                command,
+                query: reservationBrowserQuery,
+              }),
             },
           ),
         }
@@ -1363,6 +1511,7 @@ export function compose(config: Readonly<Config>) {
     shippingQuery,
     reservations,
     reservationQuery,
+    reservationBrowserQuery,
     command,
     query,
     async start() {

@@ -121,6 +121,15 @@ export interface ReservationDemandView {
   items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
   selections: readonly StockSelection[];
 }
+/** Narrow confirmed STOCK projection for the separately admitted Reservation reader. */
+export interface ReservationReadDemand {
+  orderId: string;
+  customerId: string;
+  confirmedAssessmentId: string;
+  confirmedAt: string;
+  items: readonly SalesItem[];
+  selections: readonly StockSelection[];
+}
 export interface ProductionDemandView {
   id: string;
   customerId: string;
@@ -129,6 +138,7 @@ export interface ProductionDemandView {
   items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
 }
 export interface SalesPolicy {
+  canReadReservationDemand?(context: SalesContext): Promise<boolean>;
   canRecordInvoiceEvidence?(context: SalesContext): Promise<boolean>;
   canAccess(context: SalesContext, customerId: string): Promise<boolean>;
   canReserve?(context: SalesContext, customerId: string): Promise<boolean>;

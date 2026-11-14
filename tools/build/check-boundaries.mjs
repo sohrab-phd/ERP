@@ -52,6 +52,7 @@ for (const file of files) {
           'invoice-evidence-store.ts',
           'sales-store.ts',
           'inventory-reservation-store.ts',
+          'inventory-reservation-read-store.ts',
           'shipping-store.ts',
           'production-store.ts',
           'inventory-production-store.ts',
@@ -187,7 +188,18 @@ for (const file of files) {
       (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       /\binventory\.reservation_request\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
-      file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-reservation-store.ts')
+      file !==
+        resolve('apps/backend/src/infrastructure/postgresql/inventory-reservation-store.ts') &&
+      !(
+        file ===
+          resolve(
+            'apps/backend/src/infrastructure/postgresql/inventory-reservation-read-store.ts',
+          ) &&
+        /\bSELECT\b/i.test(node.text) &&
+        !/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|CALL|COPY)\b/i.test(
+          node.text,
+        )
+      )
     )
       issues.push(relative(root, file) + ': reservation SQL outside Inventory owner');
     if (

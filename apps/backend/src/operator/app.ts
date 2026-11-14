@@ -10,6 +10,13 @@ import { textValue } from './display.js';
 import { createReceiving } from './receiving.js';
 import { createInventory } from './inventory.js';
 import { createSales } from './sales.js';
+import { createReservation } from './reservation.js';
+import {
+  openReservationIntent,
+  sealReservationIntent,
+  reservationPendingSlot,
+  type ReservationIntent,
+} from './reservation-intent.js';
 import {
   openSalesIntent,
   sealSalesIntent,
@@ -106,6 +113,12 @@ let salesPending: SalesIntent | undefined;
 let salesTerminal: { intent: SalesIntent; outcome: 'accepted' | 'rejected' } | undefined;
 let lockedSalesPending = false;
 let salesWriteOwner: symbol | undefined;
+let reservationView: ReturnType<typeof createReservation> | undefined;
+let reservationPending: ReservationIntent | undefined;
+let reservationTerminal:
+  { intent: ReservationIntent; outcome: 'accepted' | 'rejected' } | undefined;
+let lockedReservationPending = false;
+let reservationWriteOwner: symbol | undefined;
 class Stale extends Error {}
 class RecoveryStorageError extends Error {}
 class ApiError extends Error {
@@ -126,6 +139,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  reservationView?.clear();
+  reservationView = undefined;
   salesView?.clear();
   salesView = undefined;
   salesCustomer = undefined;
@@ -149,6 +164,9 @@ function lock(text: string) {
   idleUntil = idleUntilMonotonic = 0;
   self = undefined;
   salesWriteOwner = undefined;
+  reservationWriteOwner = undefined;
+  reservationPending = undefined;
+  reservationTerminal = undefined;
   pending = undefined;
   salesPending = undefined;
   salesTerminal = undefined;
@@ -218,7 +236,7 @@ async function api<T>(
 ): Promise<T> {
   if (checkLocalExpiry()) throw new Stale();
   const generation = epoch;
-  const sales = path.startsWith('/sales/v1/');
+  const sales = path.startsWith('/sales/v1/') || path.startsWith('/reservations/v1/');
   const customer = salesCustomer;
   if (
     sales &&
@@ -356,31 +374,44 @@ function updateControls() {
   el<HTMLFieldSetElement>('order-fields').disabled = blocked;
   el<HTMLFieldSetElement>('catalogue-fields').disabled = blocked;
   el<HTMLButtonElement>('recover').disabled =
-    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed());
+    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed());
   el<HTMLButtonElement>('discard').disabled =
-    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed());
+    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed());
   el<HTMLButtonElement>('role').disabled = busy || prepared !== undefined;
   show('show-register', permissions().has('ACT-PROC') && role === 'ACT-PROC');
   show('show-receive', permissions().has('ACT-WH') && role === 'ACT-WH');
   show('show-inventory', permissions().has('ACT-WH') && role === 'ACT-WH');
   show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
+  show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-lookup', role !== 'ACT-SALES');
   show('show-catalogues', role !== 'ACT-SALES');
   show('arrival-lookup-form', permissions().has('ACT-WH') && role === 'ACT-WH');
   receivingEditor?.setBlocked(blocked || role !== 'ACT-WH');
   salesView?.updateControls();
-  show('recovery', !!pending || lockedPending || !!salesPending || lockedSalesPending);
+  reservationView?.updateControls();
+  show(
+    'recovery',
+    !!pending ||
+      lockedPending ||
+      !!salesPending ||
+      lockedSalesPending ||
+      !!reservationPending ||
+      lockedReservationPending,
+  );
   el('recovery-note').textContent =
-    salesRecoveryAllowed() && salesTerminal?.intent === salesPending
+    (salesRecoveryAllowed() && salesTerminal?.intent === salesPending) ||
+    (reservationRecoveryAllowed() && reservationTerminal?.intent === reservationPending)
       ? 'نتیجهٔ عملیات قطعی است؛ پاک‌کردن پیگیری محلی کامل نشد. پیگیری دوباره فقط پاک‌کردن همان سابقه را امتحان می‌کند و درخواست ثبت را ارسال نمی‌کند.'
-      : !legacyRecoveryAllowed() && !salesRecoveryAllowed()
+      : !legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed()
         ? 'پیگیری رمز‌شده در این تب باقی است؛ ثبت تازه در همهٔ نقش‌ها مسدود است. برای پیگیری یا بستن آگاهانه، با حساب، نقش و مشتری مجازِ همان عملیات وارد شوید. اطلاعات خواندنی مجاز را می‌توانید بررسی کنید.'
         : 'نتیجهٔ عملیات تا دریافت پاسخ قطعی نامعلوم است. اطلاعات ثابت مانده است. پیگیری همان درخواست را تکرار می‌کند و سفارش یا اثر موجودی تازه‌ای نمی‌سازد.';
-  const visible = salesRecoveryAllowed()
-    ? salesPending
-    : legacyRecoveryAllowed()
-      ? pending
-      : undefined;
+  const visible = reservationRecoveryAllowed()
+    ? reservationPending
+    : salesRecoveryAllowed()
+      ? salesPending
+      : legacyRecoveryAllowed()
+        ? pending
+        : undefined;
   const command = visible
     ? (JSON.parse(visible.body) as {
         target: { id: string };
@@ -393,7 +424,11 @@ function updateControls() {
 }
 function storedIntentPresent(): boolean {
   try {
-    return !!sessionStorage.getItem(pendingSlot) || !!sessionStorage.getItem(salesPendingSlot);
+    return (
+      !!sessionStorage.getItem(pendingSlot) ||
+      !!sessionStorage.getItem(salesPendingSlot) ||
+      !!sessionStorage.getItem(reservationPendingSlot)
+    );
   } catch {
     return true; // Storage uncertainty fails closed for every new write.
   }
@@ -405,6 +440,8 @@ function writeBlocked(): boolean {
     lockedPending ||
     !!salesPending ||
     lockedSalesPending ||
+    !!reservationPending ||
+    lockedReservationPending ||
     prepared !== undefined ||
     storedIntentPresent()
   );
@@ -432,7 +469,23 @@ function salesRecoveryAllowed(): boolean {
     salesPending.authorityScopeId === self.browser.authorityScopeId
   );
 }
+function reservationRecoveryAllowed(): boolean {
+  return (
+    !!self &&
+    !!reservationPending &&
+    role === 'ACT-SALES' &&
+    permissions().has('ACT-SALES') &&
+    salesCustomer === reservationPending.customerId &&
+    reservationPending.accountId === self.accountId &&
+    reservationPending.personId === self.personId &&
+    reservationPending.installationId === self.browser.installationId &&
+    reservationPending.authorityScopeId === self.browser.authorityScopeId
+  );
+}
 async function restorePending() {
+  reservationPending = undefined;
+  reservationTerminal = undefined;
+  lockedReservationPending = false;
   pending = undefined;
   salesPending = undefined;
   salesTerminal = undefined;
@@ -440,12 +493,15 @@ async function restorePending() {
   lockedSalesPending = false;
   let saved: string | null;
   let savedSales: string | null;
+  let savedReservation: string | null;
   try {
     saved = sessionStorage.getItem(pendingSlot);
     savedSales = sessionStorage.getItem(salesPendingSlot);
+    savedReservation = sessionStorage.getItem(reservationPendingSlot);
   } catch {
     lockedPending = true;
     lockedSalesPending = true;
+    lockedReservationPending = true;
     updateControls();
     throw new RecoveryStorageError();
   }
@@ -479,6 +535,23 @@ async function restorePending() {
     } catch (error) {
       if (error instanceof Stale) throw error;
       lockedSalesPending = true;
+    }
+  if (savedReservation)
+    try {
+      if (!actor?.browser.recoveryKey) throw new Error('No current recovery key');
+      const intent = await openReservationIntent(savedReservation, actor.browser.recoveryKey);
+      if (generation !== epoch || actor !== self || checkLocalExpiry()) throw new Stale();
+      if (
+        intent.accountId !== actor.accountId ||
+        intent.personId !== actor.personId ||
+        intent.installationId !== actor.browser.installationId ||
+        intent.authorityScopeId !== actor.browser.authorityScopeId
+      )
+        throw new Error('Different actor');
+      reservationPending = intent; // Customer details remain hidden until its authorized roster selection.
+    } catch (error) {
+      if (error instanceof Stale) throw error;
+      lockedReservationPending = true;
     }
 }
 async function session() {
@@ -549,10 +622,33 @@ async function session() {
   updateControls();
   if (role === 'ACT-SALES') navigate('sales-panel');
 }
+function ensureReservation() {
+  reservationView ??= createReservation({
+    root: el('reservation-panel'),
+    canUse: () =>
+      !!self && role === 'ACT-SALES' && permissions().has('ACT-SALES') && !checkLocalExpiry(),
+    writeBlocked,
+    api: <T>(path: string, body: object, customerId: string | undefined, signal: AbortSignal) =>
+      api<T>(path, body, 'ACT-SALES', signal, customerId),
+    customerChanged: (customerId) => {
+      epoch++;
+      salesCustomer = customerId;
+      updateControls();
+      return true;
+    },
+    command: startReservationCommand,
+  });
+  return reservationView;
+}
 function navigate(panel: string, userNavigation = false) {
-  if (userNavigation && salesView && !salesView.canLeave()) return;
+  if (
+    userNavigation &&
+    ((salesView && !salesView.canLeave()) || (reservationView && !reservationView.canLeave()))
+  )
+    return;
   inventoryView?.hide();
   salesView?.hide();
+  reservationView?.hide();
   if (userNavigation) {
     orderRead++;
     receivingRead++;
@@ -576,10 +672,30 @@ function navigate(panel: string, userNavigation = false) {
     'arrival-panel',
     'inventory-panel',
     'sales-panel',
+    'reservation-panel',
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
+  if (panel === 'reservation-panel') {
+    if (salesCustomer !== reservationView?.getCustomer()) {
+      reservationView?.clear();
+      reservationView = undefined;
+      salesCustomer = undefined;
+      epoch++;
+    }
+    if (role !== 'ACT-SALES' || !permissions().has('ACT-SALES') || !self) {
+      show(panel, false);
+      return;
+    }
+    ensureReservation().show();
+  }
   if (panel === 'sales-panel') {
+    if (salesCustomer !== salesView?.getCustomer()) {
+      salesView?.clear();
+      salesView = undefined;
+      salesCustomer = undefined;
+      epoch++;
+    }
     if (role !== 'ACT-SALES' || !permissions().has('ACT-SALES') || !self) {
       show(panel, false);
       return;
@@ -598,6 +714,10 @@ function navigate(panel: string, userNavigation = false) {
         return true;
       },
       command: startSalesCommand,
+      reservation: (customer, orderId) => {
+        navigate('reservation-panel');
+        ensureReservation().showForOrder(customer, orderId);
+      },
     });
     salesView.show();
   }
@@ -1411,8 +1531,160 @@ async function startSalesCommand(
   }
   return dispatchSalesPending();
 }
+function reservationError(error: unknown): string {
+  if (!(error instanceof ApiError)) return errorText(error);
+  if (error.outcome?.result?.family === 'GUARD_CONFLICT')
+    return 'فعال‌سازی یا درخواست با وضعیت فعلی سازگار نیست؛ موجودی یا اولویت ممکن است تغییر کرده باشد. درخواست ذخیره‌شده باقی است و قابل تغییر نیست. جزئیات را تازه‌سازی کنید.';
+  if (error.outcome?.result?.family === 'GUARD_IDEMPOTENT_DUP')
+    return 'این اقدام قبلاً ثبت شده است؛ وضعیت فعلی رزرو را از سرور دریافت کنید. نتیجه قدیمی، تضمین وضعیت فعال کنونی نیست.';
+  if (error.outcome?.result?.family === 'GUARD_STATE')
+    return 'وضعیت رزرو تغییر کرده است؛ اطلاعات را تازه‌سازی کنید.';
+  if (error.outcome?.result?.family === 'GUARD_INVARIANT')
+    return 'درخواست با تقاضای تأییدشده، انتخاب اصلی یا ظرفیت قلم سازگار نیست. تغییری به قصد موجود اضافه نکنید.';
+  return errorText(error);
+}
+function finishReservationIntent(
+  intent: ReservationIntent,
+  outcome: 'accepted' | 'rejected',
+): boolean {
+  if (reservationPending !== intent) return false;
+  reservationTerminal = { intent, outcome };
+  // Resolve this exact intent before any supplementary read can fail or outlive navigation.
+  try {
+    sessionStorage.removeItem(reservationPendingSlot);
+    lockedReservationPending = false;
+    reservationPending = undefined;
+    reservationTerminal = undefined;
+    return true;
+  } catch {
+    lockedReservationPending = false;
+    message(
+      'نتیجهٔ ثبت قطعی دریافت شد، اما پاک‌کردن پیگیری محلی کامل نشد. ثبت تازه مسدود است؛ پس از برقراری ذخیره‌سازی، همان نتیجه را پیگیری کنید.',
+      'error',
+    );
+    return false;
+  }
+}
+async function dispatchReservationPending(): Promise<'accepted' | 'rejected' | 'uncertain'> {
+  const intent = reservationPending;
+  if (!intent || !reservationRecoveryAllowed() || busy || checkLocalExpiry()) return 'uncertain';
+  if (reservationTerminal?.intent === intent) {
+    const outcome = reservationTerminal.outcome;
+    finishReservationIntent(intent, outcome);
+    updateControls();
+    return outcome;
+  }
+  const generation = epoch;
+  const owner = Symbol('reservation-dispatch');
+  reservationWriteOwner = owner;
+  busy = true;
+  updateControls();
+  try {
+    const result = await api<Outcome>(
+      intent.path,
+      intent.body,
+      'ACT-SALES',
+      undefined,
+      intent.customerId,
+    );
+    if (generation !== epoch || reservationPending !== intent || !reservationRecoveryAllowed())
+      throw new Stale();
+    if (result.status !== 'completed' || result.result?.outcome !== 'accepted')
+      throw new ApiError(503);
+    if (finishReservationIntent(intent, 'accepted'))
+      message('عملیات رزرو قطعی شد؛ وضعیت فعلی را از سرور دریافت کنید.', 'success');
+    return 'accepted';
+  } catch (error) {
+    if (generation !== epoch || reservationPending !== intent || error instanceof Stale)
+      return 'uncertain';
+    if (error instanceof ApiError && [400, 409, 422].includes(error.status)) {
+      if (finishReservationIntent(intent, 'rejected')) message(reservationError(error), 'error');
+      return 'rejected';
+    }
+    message(reservationError(error), 'error');
+    return 'uncertain';
+  } finally {
+    if (reservationWriteOwner === owner) {
+      reservationWriteOwner = undefined;
+      busy = false;
+      updateControls();
+    }
+  }
+}
+async function startReservationCommand(
+  body: string,
+  customerId: string,
+): Promise<'accepted' | 'rejected' | 'uncertain'> {
+  const actor = self,
+    generation = epoch;
+  if (
+    !actor?.browser.recoveryKey ||
+    role !== 'ACT-SALES' ||
+    !permissions().has('ACT-SALES') ||
+    customerId !== salesCustomer ||
+    writeBlocked() ||
+    checkLocalExpiry()
+  )
+    return 'rejected';
+  if (new TextEncoder().encode(body).length > 4096) {
+    message(
+      'اندازهٔ کامل درخواست از ۴۰۹۶ بایت بیشتر است. تعداد اقلام یا متن را کاهش دهید؛ هیچ داده‌ای کوتاه یا ارسال نشد.',
+      'error',
+    );
+    return 'rejected';
+  }
+  const owner = Symbol('reservation-encryption');
+  reservationWriteOwner = owner;
+  busy = true;
+  updateControls();
+  try {
+    const intent: ReservationIntent = Object.freeze({
+      installationId: actor.browser.installationId,
+      authorityScopeId: actor.browser.authorityScopeId,
+      accountId: actor.accountId,
+      personId: actor.personId,
+      role: 'ACT-SALES',
+      customerId,
+      path: '/reservations/v1/commands',
+      body,
+    });
+    const encrypted = await sealReservationIntent(intent, actor.browser.recoveryKey);
+    if (
+      generation !== epoch ||
+      self !== actor ||
+      customerId !== salesCustomer ||
+      checkLocalExpiry()
+    )
+      throw new Stale();
+    if (storedIntentPresent()) throw new RecoveryStorageError();
+    sessionStorage.setItem(reservationPendingSlot, encrypted);
+    if (sessionStorage.getItem(reservationPendingSlot) !== encrypted)
+      throw new RecoveryStorageError();
+    // Publish a dispatchable intent only after exact durable ciphertext readback.
+    reservationPending = intent;
+  } catch (error) {
+    if (generation === epoch && !(error instanceof Stale)) {
+      lockedReservationPending = true;
+      message(errorText(new RecoveryStorageError()), 'error');
+      return 'uncertain';
+    }
+    return 'rejected';
+  } finally {
+    if (reservationWriteOwner === owner) {
+      reservationWriteOwner = undefined;
+      busy = false;
+      updateControls();
+    }
+  }
+  return dispatchReservationPending();
+}
 async function recoverCurrent() {
-  if (salesRecoveryAllowed()) {
+  if (reservationRecoveryAllowed()) {
+    const intent = reservationPending!;
+    const result = await dispatchReservationPending();
+    if (result === 'accepted' && role === 'ACT-SALES' && salesCustomer === intent.customerId)
+      await reservationView?.refreshAfterCommand(intent.body);
+  } else if (salesRecoveryAllowed()) {
     const intent = salesPending!;
     const result = await dispatchSalesPending();
     if (result === 'accepted' && role === 'ACT-SALES' && salesCustomer === intent.customerId)
@@ -1487,10 +1759,11 @@ for (const [id, panel] of [
   ['show-receive', 'receiving-panel'],
   ['show-inventory', 'inventory-panel'],
   ['show-sales', 'sales-panel'],
+  ['show-reservation', 'reservation-panel'],
 ] as const)
   el(id).addEventListener('click', () => navigate(panel, true));
 el('role').addEventListener('change', () => {
-  if (salesView && !salesView.canLeave()) {
+  if ((salesView && !salesView.canLeave()) || (reservationView && !reservationView.canLeave())) {
     el<HTMLSelectElement>('role').value = role;
     return;
   }
@@ -1566,7 +1839,12 @@ el('discard').addEventListener('click', () => show('discard-confirm', true));
 el('cancel-discard').addEventListener('click', () => show('discard-confirm', false));
 el('confirm-discard').addEventListener('click', () => {
   if (busy) return;
-  if (salesRecoveryAllowed()) {
+  if (reservationRecoveryAllowed()) {
+    sessionStorage.removeItem(reservationPendingSlot);
+    reservationPending = undefined;
+    reservationTerminal = undefined;
+    lockedReservationPending = false;
+  } else if (salesRecoveryAllowed()) {
     sessionStorage.removeItem(salesPendingSlot);
     salesPending = undefined;
     salesTerminal = undefined;

@@ -6,12 +6,15 @@
   font-size: 16px;
   line-height: 1.8;
 }
-#sales-panel {
+#sales-panel,
+#reservation-panel {
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 #sales-panel strong,
-#sales-panel p {
+#sales-panel p,
+#reservation-panel strong,
+#reservation-panel p {
   min-inline-size: 0;
 }
 * {

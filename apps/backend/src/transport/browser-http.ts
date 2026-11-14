@@ -14,6 +14,8 @@ const assets = new Map([
   ['/operator/inventory.js', ['inventory.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales.js', ['sales.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales-intent.js', ['sales-intent.js', 'text/javascript; charset=utf-8']],
+  ['/operator/reservation.js', ['reservation.js', 'text/javascript; charset=utf-8']],
+  ['/operator/reservation-intent.js', ['reservation-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ]);
 export function browserHeaders(response: ServerResponse, secure: boolean) {
@@ -39,6 +41,7 @@ export function createBrowserHandler(
     receiving: Handler;
     inventory?: Handler;
     sales?: Handler;
+    reservations?: Handler;
   },
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -94,7 +97,16 @@ export function createBrowserHandler(
           '/sales/v1/stock/query',
           '/sales/v1/commands',
         ].includes(route);
-      if (!identity && !inbound && !receiving && !inventory && !sales) {
+      const reservations =
+        handlers.reservations !== undefined &&
+        [
+          '/reservations/v1/query',
+          '/reservations/v1/detail',
+          '/reservations/v1/order-context',
+          '/reservations/v1/stock/query',
+          '/reservations/v1/commands',
+        ].includes(route);
+      if (!identity && !inbound && !receiving && !inventory && !sales && !reservations) {
         respond(response, 404, { error: 'not-found' });
         request.resume();
         return true;
@@ -115,7 +127,9 @@ export function createBrowserHandler(
               ? handlers.inventory!
               : sales
                 ? handlers.sales!
-                : handlers.receiving
+                : reservations
+                  ? handlers.reservations!
+                  : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

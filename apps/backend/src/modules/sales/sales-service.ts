@@ -32,6 +32,7 @@ import {
   type StockSelection,
   type StockView,
   type ReservationDemandView,
+  type ReservationReadDemand,
   type ReservationCompetitor,
   type ProductionDemandView,
 } from './contracts.js';
@@ -631,6 +632,40 @@ export class SalesService {
         demandedKg,
         allowPartialShipment,
       })),
+      selections: assessment.selections,
+    });
+  }
+  async reservationReadDemand(
+    context: SalesContext,
+    orderId: string,
+  ): Promise<ReservationReadDemand | undefined> {
+    if (!validUuid(orderId) || !(await this.policy.canReadReservationDemand?.(context)))
+      reject('GUARD_ACTOR', 'Reservation read admission required');
+    const order = await this.store.order(context, orderId);
+    if (
+      !order ||
+      order.state !== 'CONFIRMED' ||
+      !order.confirmedAssessmentId ||
+      !validTime(order.confirmedAt)
+    )
+      return undefined;
+    const assessment = await this.store.assessment(context, order.confirmedAssessmentId);
+    if (assessment?.mode === 'MAKE') return undefined;
+    if (
+      !assessment ||
+      assessment.state !== 'RECORDED' ||
+      assessment.mode !== 'STOCK' ||
+      assessment.orderId !== order.id ||
+      assessment.orderBinding !== order.binding ||
+      !assessment.selections
+    )
+      throw new TechnicalError('incompatible');
+    return frozen({
+      orderId: order.id,
+      customerId: order.customerId,
+      confirmedAssessmentId: order.confirmedAssessmentId,
+      confirmedAt: order.confirmedAt!,
+      items: order.items,
       selections: assessment.selections,
     });
   }
