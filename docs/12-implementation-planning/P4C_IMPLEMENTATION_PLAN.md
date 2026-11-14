@@ -3,10 +3,10 @@ id: PLAN-P4C-IMPLEMENTATION-001
 title: Bounded P4c implementation and verification plan
 phase: 12-implementation-planning
 status: in_review
-version: 0.1.0
+version: 0.3.0
 owners: [delivery-lead, chief-solution-architect, security-architect]
 depends_on: [APR-053, PLAN-P4C-DESIGN-001, PLAN-P4C-READINESS-001, PLAN-P4C-GATE-001]
-last_reviewed: 2026-11-08
+last_reviewed: 2026-11-15
 approval: null
 ---
 
@@ -16,10 +16,12 @@ Authority is [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservati
 against approved design `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`.
 Goal/users/invariants/exclusions remain in the
 [workflow](P4C_RESERVATION_UI_WORKFLOW_AND_CONTRACT_DESIGN.md). D1–D5 A, D6 A
-conditional and D7 A with actual numeric targets are approved. Product work
-awaits the separately required [protected reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md).
-No product or protected-control file has been changed. This plan is not delivery
-or a claim of passing implementation tests.
+conditional and D7 A with actual numeric targets are approved. The actual Owner
+separately authorized [protected reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md)
+on2026-11-09; it is applied and validated with81exact file paths/no wildcards and
+34exact commands, using the installed pwsh for the same fixed launcher modes.
+Historical APR records remain unchanged. Product implementation may proceed;
+this plan is not delivery or a claim of passing implementation tests.
 
 ## Bounded work sequence and Definition of Done
 
@@ -89,6 +91,19 @@ each view and complete lookup separately. Sessions reuse their own exact-custome
 context; these are staggered starts, not asserted20simultaneous requests. Include
 a short declared unmeasured warmup and do not mix warmup/fixture work into counts.
 
+Engineering instrumentation clarification fixed2026-11-14 before measurement:
+the20sessions comprise19real HTTP cookie clients and one actual Chromium session.
+Normal100/peak200logical four-read lookups include5/10actual browser journeys;
+the remaining95/190are HTTP lookup cycles, not UI samples. Report each browser
+view and complete browser journey separately at n=5/n=10 (p99 is observed maximum,
+limited tail confidence), with unchanged budgets and no population-SLA claim.
+Report actual per-route server counts, including separately labelled browser
+dependent calls; the browser journey includes its unchanged Sales discovery reads
+but excludes human think time and separately initiated commands. Server timing
+uses request ingress through response finish, a conservative boundary including
+admission, authorization, pool/SQL and serialization. No additional browser
+contexts or latency-optimization experiments are needed once required proof passes.
+
 Same-schema baseline writers without Reservation reads for five minutes, then
 normal/peak overlap windows. Each window schedules2Request,2Activate,2Sales,
 2receiving and1Dispatch operation/minute (engineering low-rate assumptions),
@@ -116,16 +131,48 @@ investigate material contention/read waits, without adding a relative percentage
 threshold or treating P4b's exception as a P4c waiver. Stop once relevant evidence
 and approved budgets pass. No extra experiment merely to reduce acceptable latency.
 
-## Evidence and current stop
+### Run-validity correction before repeating D7
 
-Future evidence is local under `artifacts/tests/p4c-implementation/`, with full
+The first2026-11-14 attempt is retained as invalid/failed: a519.9s progress gap
+collapsed overdue baseline writers into a burst; actual Chromium then reported
+closed-debugger errors, and browser cleanup timed out. Cause remains UNKNOWN.
+No workload/latency conclusion follows from that attempt. Verified task-only
+helper/browser cleanup restored the original stopped test cluster.
+
+The corrected runner records planned/actual starts, lateness and whether work
+was dispatched. A1000ms maximum dispatch-lateness validity guard aborts before
+an overdue backlog executes, for all three windows and the30history lookups;
+late phase completion also invalidates the run. This is a measurement-quality
+guard, not a new application SLA, relative-writer threshold or authority grant.
+Warmup failures stop before measurement, recorded failures stop the phase, and
+cleanup attempts all resources while retaining the primary error and diagnostics.
+Independent review precedes repeating the same approved rates/counts/budgets.
+Focused affected-workspace browser regressions run before the final source freeze.
+
+The second attempt's baseline was valid300.013s with all45scheduled writers,
+but its first normal browser query returned400 and detail navigation failed.
+The source-supported explanation is setup retaining a five-minute pagination
+cursor across the five-minute baseline; the original400body was not retained,
+so this is an inference. Corrected setup resets through native Search before
+the baseline. Every measured list journey also reopens the list and submits
+native Search, preventing inherited traversal expiry between normal and peak.
+Both list reads and Search time count in actual server/UI strata and approved
+budgets. No failure is dropped, TTL extended or workload/budget weakened. No
+additional browser context is needed; all prior runs remain retained.
+
+## Evidence location and delivered stop
+
+Actual evidence is local under `artifacts/tests/p4c-implementation/`, with full
 test/workload logs, exact commands/revisions/runtime, raw samples, plans and
 independent review records. Final tracked delivery/acceptance docs will index
 actual results and explain local-artifact availability. No execution counts are
 invented here. Owner-acknowledged irreversible/partial limitations belong prominently
 in final acceptance package and UAT considerations.
 
-Current stop: separate protected-control approval pending; authorized governance,
-plan and proposal preparation complete. P4a's migration-wide writer deployment
-gate remains OPEN; APR-051/052 and prior acceptance unchanged. No product tests,
-P4c performance, software acceptance, push/deployment/pilot or next slice is claimed.
+Current result: reconciliation approved/applied/validated; bounded implementation,
+full acceptance,24actual Chromium checks, D7 and all independent reviews passed.
+The [implementation record](P4C_IMPLEMENTATION_STATUS.md) owns exact results and
+bindings; the [Owner package](P4C_OWNER_ACCEPTANCE_PACKAGE.md) owns the handoff.
+Stop at IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING. P4a's
+migration-wide deployment gate remains OPEN; APR-051/052 and prior acceptance
+unchanged. No formal software acceptance, push/deployment/pilot or next slice.

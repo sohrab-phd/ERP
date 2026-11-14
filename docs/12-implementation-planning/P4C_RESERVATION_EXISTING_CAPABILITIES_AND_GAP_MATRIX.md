@@ -3,10 +3,10 @@ id: PLAN-P4C-CAPABILITIES-001
 title: P4c Reservation existing capabilities and gap matrix
 phase: 12-implementation-planning
 status: in_review
-version: 0.2.0
+version: 0.3.0
 owners: [delivery-lead, inventory-domain-owner, chief-solution-architect]
 depends_on: [APR-052, APR-049, APR-047, APR-045, APR-023, APR-024, ADR-0018, GOV-CODEX-CONTEXT-001]
-last_reviewed: 2026-11-08
+last_reviewed: 2026-11-14
 approval: null
 ---
 
@@ -14,8 +14,12 @@ approval: null
 
 **Current authority:** [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 approves bounded implementation at design revision `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`.
-Separate protected reconciliation remains pending; no product implementation has
-begun. Earlier design-only/OPEN language below is retained historical evidence.
+The separately authorized [gate reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md)
+is validated. Product implementation exists; the [implementation record](P4C_IMPLEMENTATION_STATUS.md)
+owns current verification and acceptance status. Earlier design-only/OPEN language
+below is historical evidence at the original design revision.
+
+## Original discovery scope — historical
 
 The actual Owner's **OWNER AUTHORIZATION — P4c RESERVATION UI DISCOVERY &
 DESIGN** directive on 2026-11-08 authorizes this documentation/design package,

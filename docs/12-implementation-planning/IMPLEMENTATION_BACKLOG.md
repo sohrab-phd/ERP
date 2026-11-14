@@ -3,17 +3,47 @@ id: PLAN-IMPLEMENTATION-BACKLOG-001
 title: Implementation Capability Backlog
 phase: 12-implementation-planning
 status: in_review
-version: 0.26.0
+version: 0.27.0
 owners: [chief-solution-architect]
-depends_on: [APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
-last_reviewed: 2026-11-08
+depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
+last_reviewed: 2026-11-15
 approval: null
 supersedes: null
 ---
 
 # Implementation capability backlog
 
-## Current P4b software acceptance — 2026-11-08
+## Current P4c — implemented and verified; Owner software acceptance pending — 2026-11-15
+
+**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.**
+[APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
+authorizes the delivered Sales-only Reservation workspace under D1–D7: bounded
+discovery/context/stock/detail, whole-Unit new requests, separate informed
+activation and encrypted recovery/interlock. No new backend capability or formal
+Owner acceptance is implied. [Implementation evidence](P4C_IMPLEMENTATION_STATUS.md),
+[Owner review package](P4C_OWNER_ACCEPTANCE_PACKAGE.md),
+[execution plan](P4C_IMPLEMENTATION_PLAN.md) and
+[applied gate scope](P4C_GATE_RECONCILIATION_PROPOSAL.md) own the exact boundaries.
+
+Verification is 311 unit/437 complete real-PG and 24 actual Chromium checks, with
+overlapping focused/historical evidence retained without adding their counts. D7 approved synthetic
+workload/absolute budgets and final engineering/API, database, QA and security
+reviews PASS; no required findings remain. Gate evidence retains 81 exact paths,
+34 exact commands and 19 passing probes. Final snapshot C differs from full root
+verification snapshot A only in four test/tool files; both prior failed D7 attempts
+and exact source bindings remain in the implementation record.
+
+Native Purchasing, Receiving, Warehouse Inventory and Sales are Owner accepted in
+their bounded P1/P2/P4a/P4b scopes. Reservation is verified and awaits the Owner's
+software acceptance decision. Next proposed capability is **P4d Shipping/dispatch
+discovery and design**, requiring separate explicit authority; later Production,
+personal execution, trace and remaining role-specific interfaces are unfinished.
+No numeric whole-ERP completion claim follows. P4a's migration-wide deployment
+gate remains OPEN; P4b APR-051's documented relative-writer exception and UNKNOWN
+original cause remain unchanged. No migration/index/schema, new business policy,
+push/deployment/pilot or next-slice implementation is authorized.
+
+## Earlier P4b software acceptance — 2026-11-08 (historical accepted baseline)
 
 [APR-051](../00-governance/approved-baselines/APR-051-p4b-performance-decision.md) records the actual Owner-approved workload, absolute budgets and
 relative-writer-regression exception. The original relative requirement did not

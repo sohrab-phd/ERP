@@ -3,16 +3,49 @@ id: PLAN-ERP-CURRENT-ASSESSMENT-001
 title: ERP current state and next development recommendation
 phase: 12-implementation-planning
 status: in_review
-version: 1.7.0
+version: 1.8.0
 owners: [delivery-lead, chief-solution-architect]
-depends_on: [APR-052, APR-051, TOOL-UIUX-001, APR-049, APR-047, APR-046, APR-045, APR-039, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, AUDIT-INBOUND-001]
-last_reviewed: 2026-11-08
+depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, TOOL-UIUX-001, APR-049, APR-047, APR-046, APR-045, APR-039, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, AUDIT-INBOUND-001]
+last_reviewed: 2026-11-15
 approval: null
 ---
 
 # ارزیابی وضعیت واقعی ERP و پیشنهاد گام بعد
 
-## Current P4b software acceptance — 2026-11-08
+## Current P4c delivery and next Owner gate — 2026-11-15
+
+**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.** Native
+Purchasing (P1), Receiving (P2), Warehouse Inventory (P4a) and Sales (P4b) remain
+Owner accepted within their recorded scopes. The Sales Reservation workspace
+(P4c) is now verified under [APR-053 D1–D7](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md),
+with whole-Unit new requests, separate informed activation and encrypted
+same-intent recovery/interlock. It is not yet Owner accepted and does not establish
+whole-ERP or factory readiness.
+
+[Delivered behavior and source/evidence bindings](P4C_IMPLEMENTATION_STATUS.md),
+[Owner software review package](P4C_OWNER_ACCEPTANCE_PACKAGE.md),
+[bounded execution plan](P4C_IMPLEMENTATION_PLAN.md) and
+[applied reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md) are the current
+references. Gate scope is 81 exact paths/34 exact commands with 19 passing probes.
+Evidence is 311 unit/437 complete real-PG and 24 actual Chromium checks; focused and
+historical runs overlap and are not added. Final engineering/API, database, QA
+and security reviews PASS with no required findings. D7 approved synthetic
+20/40 lookup workload and absolute targets PASS, with both failed prior attempts
+retained. Final snapshot C differs from full root verification snapshot A only
+in four test/tool files; the record separates their evidence provenance.
+
+The immediate next step is the Owner's P4c software acceptance review, not another
+implementation slice. **P4d Shipping/dispatch discovery and design is the next
+proposed capability** after that decision and separate explicit authorization.
+Production planning, personal operator execution, genealogy and remaining
+administration/documentary interfaces still need bounded delivery and acceptance;
+no numeric ERP percentage is asserted. P4a's migration-wide writer-overhead
+deployment gate remains OPEN. P4b's APR-051 documented relative-writer exception
+and UNKNOWN original cause remain intact. No new acceptance APR, migration/index/
+schema or business-policy change, next-slice work, push, deployment or pilot is
+authorized; P3 retains its operational/UAT/security/restore/training gates.
+
+## Earlier P4b software acceptance — 2026-11-08 (historical accepted baseline)
 
 [APR-051](../00-governance/approved-baselines/APR-051-p4b-performance-decision.md) records the actual Owner-approved workload, absolute budgets and
 relative-writer-regression exception. The original relative requirement did not

@@ -3,17 +3,65 @@ id: GOV-CURRENT-001
 title: Current Phase Authorization
 phase: 12-implementation-planning
 status: in_review
-version: 0.79.0
+version: 0.81.0
 owners: [chief-solution-architect]
-depends_on: [APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
-last_reviewed: 2026-11-08
+depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
+last_reviewed: 2026-11-15
 approval: null
 supersedes: null
 ---
 
 # Current Phase Authorization
 
-## Current P4c implementation authorization — protected reconciliation pending
+## Current P4c — implemented and verified; Owner software acceptance pending — 2026-11-15
+
+**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.**
+[APR-053](approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
+authorizes this bounded Sales Reservation workspace under D1–D7. Native Persian
+RTL discovery, whole-Unit new requests, separate informed activation and encrypted
+recovery/interlock are verified. Formal software acceptance remains with the Owner;
+no P4c acceptance APR or acceptance claim is created by this status update.
+
+The [implementation record](../12-implementation-planning/P4C_IMPLEMENTATION_STATUS.md),
+[Owner review package](../12-implementation-planning/P4C_OWNER_ACCEPTANCE_PACKAGE.md)
+and [execution plan](../12-implementation-planning/P4C_IMPLEMENTATION_PLAN.md) own
+the exact source bindings, checks and limits. The
+[applied gate record](../12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md)
+retains 81 exact paths, 34 exact commands and 19 passing admission probes. Verification
+includes 311 unit, 437 complete real-PostgreSQL and 24 actual Chromium checks; focused
+and historical runs overlap and are not added to these counts. Engineering/API,
+database, QA and security final reviews PASS with no required findings. D7's
+approved synthetic workload and absolute targets PASS on final snapshot C; earlier
+failed attempts and their causal limits remain retained. Full root verification snapshot
+A and final C differ only in four test/tool files, as the evidence record explains.
+
+P1 Purchasing, P2 Receiving, P4a Inventory and P4b Sales remain Owner accepted in
+their bounded scopes. P4a's migration-wide writer-overhead deployment gate remains
+OPEN; P4b's APR-051 documented relative-writer exception and UNKNOWN original cause
+remain unchanged. Remaining interfaces, including next proposed P4d Shipping,
+require separate authority. No migration/index/schema or business-policy change,
+WH Reservation browsing, P4d/P5/P3 execution, push, deployment or factory pilot is
+authorized. The next gate is Owner software review of P4c.
+
+## Earlier P4c implementation — bounded reconciliation validated 2026-11-09 (historical)
+
+The actual Owner explicitly authorized bounded APR-053 gate reconciliation and
+subsequent P4c implementation on2026-11-09. The canonical approvedBaseline alone
+changed to APR-053; the ignored local marker now matches, with81exact file paths,
+no wildcard write authority and34exact commands. Read-only predicates and complete
+registered-hook admission passed; [current receipt](../12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md)
+records the exact scope, evidence and closed review finding. Historical APR
+records, hooks, OS controls, services and unrelated configuration remain unchanged.
+The separate reconciliation permission is GIVEN; pending wording below is historical.
+
+Proceed with authorized P4c and full required verification/reviews under D1–D7.
+No further control confirmation is required within this validated scope. No
+migration/index/schema, business-policy change, WH Reservation browsing, deployment,
+push/pilot or adjacent slice. P4a's deployment gate remains OPEN and APR-051/052
+unchanged. Target IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING;
+no implementation or verification claim is made merely by reconciling controls.
+
+## Earlier P4c implementation authorization — reconciliation pending (historical)
 
 [APR-053](approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 records the actual Owner's attached **OWNER DIRECTIVE — P4c IMPLEMENTATION
@@ -63,7 +111,7 @@ writer-overhead deployment gate and P4b's documented D7 relative-writer exceptio
 remain intact. Stop after the documentation package/local commit and await
 explicit Owner implementation authorization. No gate/unlock change is made.
 
-## P4b Owner software acceptance — 2026-11-08 (accepted baseline)
+## Earlier P4b Owner software acceptance — 2026-11-08 (historical accepted baseline)
 
 [APR-052](approved-baselines/APR-052-p4b-owner-software-acceptance.md) records the
 actual Owner's formal software acceptance of P4b Sales UI at

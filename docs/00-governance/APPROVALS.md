@@ -3,17 +3,55 @@ id: GOV-APPROVALS-001
 title: Approval and Checkpoint Register
 phase: 00-governance
 status: in_review
-version: 0.41.0
+version: 0.43.0
 owners: [project-sponsor, chief-solution-architect]
-depends_on: [APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
-last_reviewed: 2026-11-08
+depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
+last_reviewed: 2026-11-15
 approval: null
 supersedes: null
 ---
 
 # Approval and Checkpoint Register
 
-## APR-053 — Bounded P4c Reservation UI implementation authorization
+## Current P4c verification checkpoint — 2026-11-15; no software acceptance recorded
+
+**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.**
+[APR-053](approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
+remains the implementation authority under D1–D7. This register records engineering
+completion, not a new Owner decision or acceptance APR. Historical approval records
+are unchanged. The [implementation evidence](../12-implementation-planning/P4C_IMPLEMENTATION_STATUS.md),
+[Owner review package](../12-implementation-planning/P4C_OWNER_ACCEPTANCE_PACKAGE.md)
+and [execution plan](../12-implementation-planning/P4C_IMPLEMENTATION_PLAN.md) identify
+the delivered scope and exact source/evidence bindings.
+
+The [validated reconciliation](../12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md)
+retains 81 exact paths, 34 exact commands and 19 passing admission probes. Root evidence
+is 311 unit/437 complete real-PG and 24 actual Chromium checks, without adding overlapping
+focused/historical counts. Final engineering/API, database, QA and security reviews
+PASS with no required findings; D7 approved synthetic workload/absolute budgets
+PASS. Both earlier failed D7 attempts remain retained. Final snapshot C differs
+from full root verification snapshot A only in four test/tool files; exact bindings and
+verification provenance remain in the implementation record.
+
+P1/P2/P4a/P4b acceptance is preserved. P4a's deployment gate stays OPEN and P4b's
+APR-051 relative-writer exception/UNKNOWN original cause remain unchanged. P4c
+formal acceptance, push/deployment/pilot and any next slice, including proposed
+P4d, require their separate Owner decisions; no migration/index/schema or new
+business-policy authority is granted here.
+
+## Earlier Owner bounded APR-053 gate reconciliation — 2026-11-09 (historical)
+
+The actual Owner authorized the two-control P4c reconciliation and subsequent
+implementation. [Applied scope and evidence](../12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md):
+canonical baseline and local marker agree on APR-053;81exact file paths/no
+wildcards and34exact commands, with default-deny/protected exclusions preserved.
+Complete registered-hook probes passed. The latest directive narrows the earlier
+proposal's globs and preserves historical APR records rather than rewriting them.
+No hook/OS/service changes, migration/index, business-policy, WH browsing,
+push/deployment/pilot, adjacent slice or software acceptance is authorized.
+P4a's OPEN deployment gate and APR-051/052 remain unchanged.
+
+## Earlier APR-053 authorization stage — before separate reconciliation (historical)
 
 [Actual Owner D1–D7 decisions](approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 approve A for D1–D5, conditional D6 A with no migration/index authority, and D7 A
@@ -30,7 +68,7 @@ is unapplied; existing APR-050 controls remain unchanged. No migration, new
 business policy, adjacent slice, push/deployment/pilot or software acceptance.
 P4a's OPEN deployment gate and APR-051/052 remain unchanged.
 
-## APR-052 — Formal P4b Sales UI software acceptance
+## APR-052 — Formal P4b Sales UI software acceptance (historical accepted baseline)
 
 [Actual Owner software acceptance](approved-baselines/APR-052-p4b-owner-software-acceptance.md)
 accepts exactly `7f30a6f26b6e53c6152d6851f90d1f5ed844f69a`, with reviewed closure

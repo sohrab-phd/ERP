@@ -1,12 +1,12 @@
 ---
 id: PLAN-P4C-DECISIONS-001
-title: P4c OPEN Owner implementation authorization decisions
+title: P4c Owner implementation authorization decisions and historical alternatives
 phase: 12-implementation-planning
-status: draft
-version: 0.2.0
+status: in_review
+version: 0.3.0
 owners: [delivery-lead, chief-solution-architect, security-architect]
 depends_on: [PLAN-P4C-CAPABILITIES-001, PLAN-P4C-DESIGN-001, APR-052]
-last_reviewed: 2026-11-08
+last_reviewed: 2026-11-14
 approval: null
 ---
 
@@ -18,9 +18,10 @@ records actual approval of D1 A / D2 A / D3 A / D4 A / D5 A, D6 A conditionally
 and absolute numeric targets. Irreversible/partial backend limits are expressly
 acknowledged. The OPEN/NULL alternatives below preserve the historical design
 at `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`; they are superseded only within
-the actual directive's bounds. Product work awaits separately required protected
-[gate/unlock approval](P4C_GATE_RECONCILIATION_PROPOSAL.md). No implementation or
-software acceptance is claimed; the [plan](P4C_IMPLEMENTATION_PLAN.md) owns next work.
+the actual directive's bounds. The separately authorized protected
+[gate reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md) is validated. The
+[implementation record](P4C_IMPLEMENTATION_STATUS.md) owns delivered behavior
+and current proof; no formal Owner software acceptance is recorded here.
 
 ## Historical design alternatives — current selections above
 

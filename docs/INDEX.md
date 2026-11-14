@@ -3,10 +3,10 @@ id: GOV-INDEX-001
 title: Architecture Documentation Index
 phase: 00-governance
 status: in_review
-version: 0.39.0
+version: 0.41.0
 owners: [chief-solution-architect]
-depends_on: [APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
-last_reviewed: 2026-11-08
+depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
+last_reviewed: 2026-11-15
 approval: null
 supersedes: null
 ---
@@ -17,7 +17,35 @@ supersedes: null
 
 - [Project-wide context efficiency policy](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md) — applies across all phases; preserves quality, security, evidence and Owner gates.
 
-## Current P4c implementation authorization — protected reconciliation pending
+## Current P4c — implemented and verified; Owner software acceptance pending — 2026-11-15
+
+- [Delivered Reservation workspace, exact source bindings and verification](12-implementation-planning/P4C_IMPLEMENTATION_STATUS.md)
+- [P4c Owner software review package — acceptance pending](12-implementation-planning/P4C_OWNER_ACCEPTANCE_PACKAGE.md)
+- [APR-053 actual Owner D1–D7 implementation decisions](00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
+- [Bounded execution and measurement plan](12-implementation-planning/P4C_IMPLEMENTATION_PLAN.md)
+- [Applied scope and 19 admission probes](12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md)
+
+**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.** Root evidence
+is 311 unit/437 complete real-PG and 24 actual Chromium checks, with overlapping focused
+and historical evidence kept distinct. Final D7 approved synthetic workload and
+absolute targets PASS; engineering/API, database, QA and security reviews PASS
+with no required findings. The implementation record preserves both failed D7
+attempts, final C/full root verification A bindings and their four test/tool-only deltas.
+No new acceptance APR is recorded. P1/P2/P4a/P4b acceptance, P4a's OPEN deployment
+gate and P4b's APR-051 exception/UNKNOWN original cause remain unchanged. Next
+proposed P4d and all remaining interfaces need separate authority; no push,
+deployment or pilot is granted.
+
+## Earlier P4c implementation — controls reconciled 2026-11-09 (historical)
+
+Owner separately authorized the bounded two-control reconciliation and P4c
+implementation. [Applied reconciliation and evidence](12-implementation-planning/P4C_GATE_RECONCILIATION_PROPOSAL.md)
+records81exact file paths/no wildcards,34exact commands and passing admission
+checks. Historical APRs/hooks/OS controls remain unchanged. P4c product work may
+proceed; not yet implemented/verified/accepted. No migration/index, WH browse,
+push/deployment/pilot or adjacent slice; P4a's deployment gate and APR-051/052 remain.
+
+## Earlier P4c implementation authorization — reconciliation pending (historical)
 
 - [APR-053 actual Owner D1–D7 decisions and numeric targets](00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 - [Bounded implementation and measurement plan](12-implementation-planning/P4C_IMPLEMENTATION_PLAN.md)
@@ -42,7 +70,7 @@ P4c implementation is NOT AUTHORIZED; all D1–D7 selections remain NULL.
 P1/P2/P4a/P4b acceptance, P4a's OPEN migration-wide deployment gate and P4b's
 documented D7 exception remain unchanged. Stop for explicit implementation authority.
 
-## Current P4b Owner software acceptance (2026-11-08)
+## Earlier P4b Owner software acceptance (2026-11-08, historical accepted baseline)
 
 - [APR-052 formal P4b Owner software acceptance](00-governance/approved-baselines/APR-052-p4b-owner-software-acceptance.md)
 - [APR-051 Owner performance decision and documented relative-writer exception](00-governance/approved-baselines/APR-051-p4b-performance-decision.md)

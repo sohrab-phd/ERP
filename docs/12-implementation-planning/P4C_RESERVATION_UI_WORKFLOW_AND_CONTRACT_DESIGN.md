@@ -3,10 +3,10 @@ id: PLAN-P4C-DESIGN-001
 title: P4c Reservation UI workflow and contract design
 phase: 12-implementation-planning
 status: in_review
-version: 0.2.0
+version: 0.3.0
 owners: [delivery-lead, inventory-domain-owner, chief-solution-architect, security-architect]
 depends_on: [PLAN-P4C-CAPABILITIES-001, APR-052, ADR-0018, TOOL-UIUX-001]
-last_reviewed: 2026-11-08
+last_reviewed: 2026-11-14
 approval: null
 ---
 
@@ -15,8 +15,13 @@ approval: null
 **Current authority:** [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 approves the recommended bounded design with D1–D5 A, conditional D6 A and D7 A
 including explicit workload/absolute targets. Historical proposal/OPEN wording
-below is superseded within those bounds. Section6's separate protected gate/unlock
-approval remains pending; [implementation plan](P4C_IMPLEMENTATION_PLAN.md).
+below is superseded within those bounds. The separately authorized
+[gate reconciliation](P4C_GATE_RECONCILIATION_PROPOSAL.md) is validated. The
+[implementation record](P4C_IMPLEMENTATION_STATUS.md) owns current delivered
+behavior and verification; the [implementation plan](P4C_IMPLEMENTATION_PLAN.md)
+fixes the approved proof boundaries.
+
+## Original design scope — historical
 
 **DESIGN ONLY — every new surface below needs explicit implementation authority.**
 The [capability matrix](P4C_RESERVATION_EXISTING_CAPABILITIES_AND_GAP_MATRIX.md)
