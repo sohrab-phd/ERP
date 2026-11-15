@@ -3,10 +3,10 @@ id: GOV-CODEX-CONTEXT-001
 title: Permanent Codex Context Efficiency Policy
 phase: 00-governance
 status: accepted
-version: 1.0.0
+version: 1.1.0
 owners: [chief-solution-architect]
 depends_on: [GOV-CURRENT-001, PLAN-DEV-WORKFLOW-001]
-last_reviewed: 2026-11-08
+last_reviewed: 2026-11-15
 approval: null
 ---
 
@@ -28,6 +28,44 @@ permissions without the required separate authorization; prepare a proposed diff
 and request Owner approval if a required instruction update is blocked.
 
 ## Default task sequence
+
+### Owner pilot fast-track supplement - effective P4d onward
+
+The actual Owner's **OWNER DIRECTIVE - PILOT FAST-TRACK DEVELOPMENT POLICY**
+dated 2026-11-15 supplements this policy for P4d, P5a-P5c and subsequent
+authorized pilot-readiness work. Optimize process overhead, not engineering
+correctness. Use four stages: focused discovery/compact design; continuous
+implementation after bounded Owner authority; complete verification and
+independent review/fixes; one concise Owner acceptance package with evidence.
+
+Prefer one maintained module delivery document for scope, source trace, design,
+decisions, implementation and evidence; retain separate immutable approval or
+acceptance records where governance requires them. Do not generate overlapping
+gap/readiness/review/status documents without a specific requirement. Trace
+factory requirement -> approved decision -> workflow/contract -> test evidence;
+later factory/Owner answers and accepted contracts outrank superseded proposals.
+Report a material unresolved requirement and practical alternatives, never
+silently reduce requirements to match code.
+
+After bounded implementation approval, ordinary implementation, correction and
+review need no intermediate Owner approvals. Separate authority remains required
+for changed business rules/unsupported workflows, schema migrations/indexes,
+expanded permissions/disclosures, protected controls, another module, remote
+push, deployment and factory operations/pilot. Protected blockers require the
+smallest exact reconciliation proposal; no bypass. Apply all relevant real-PG,
+actual Chromium, security/isolation, transaction/recovery/concurrency, regression,
+static/build/CI and performance checks. Run the full mandatory suite at the final
+gate, with affected tests/regressions after fixes; distinguish hosted CI from
+local equivalents. Retain independent Engineering/API, Security, Database and
+QA/UX review, with all required findings closed before acceptance is requested.
+Do not investigate further after required gates pass without a concrete reason.
+Use compact handoffs, concise status and actual evidence; invent no token metrics.
+
+Immediate authority is P4d discovery/design only, consolidated at
+[P4d delivery design](../12-implementation-planning/P4D_DISPATCH_DELIVERY.md).
+Product implementation and all protected-control changes remain unauthorized.
+
+### Retrieval sequence
 
 1. Identify the exact authorized scope and authoritative sources.
 2. Locate the minimum necessary context using the [document index](../INDEX.md),

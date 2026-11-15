@@ -3,7 +3,7 @@ id: GOV-CURRENT-001
 title: Current Phase Authorization
 phase: 12-implementation-planning
 status: in_review
-version: 0.82.0
+version: 0.83.0
 owners: [chief-solution-architect]
 depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
 last_reviewed: 2026-11-15
@@ -13,7 +13,27 @@ supersedes: null
 
 # Current Phase Authorization
 
-## Current P4c Owner software acceptance — 2026-11-15
+## Current P4d Dispatch focused discovery/design only - 2026-11-15
+
+The actual Owner's **OWNER DIRECTIVE - PILOT FAST-TRACK DEVELOPMENT POLICY**
+authorizes focused P4d discovery and compact design only, from clean local
+`371d84086889ca3202d767997df2a4c7d3c4019f`. The
+[permanent efficiency policy supplement](CODEX_CONTEXT_EFFICIENCY_POLICY.md)
+records the four-stage approach; it preserves architecture, security, contracts,
+protected controls and separate Owner decisions. The one maintained
+[P4d delivery design and consolidated decision request](../12-implementation-planning/P4D_DISPATCH_DELIVERY.md)
+owns requirement alignment, proposed browser/read scope, review and future DoD.
+
+**P4d DESIGN ONLY; IMPLEMENTATION NOT AUTHORIZED; NOT IMPLEMENTED OR ACCEPTED.**
+P4c remains SOFTWARE ACCEPTED BY OWNER under APR-054 and NOT DEPLOYED. No product
+write or new read disclosure is granted by the proposed P4d contracts. The
+canonical gate/local unlock still describe P4c, not P4d; no control is changed
+or borrowed. Separate bounded implementation authority and exact protected
+reconciliation remain future requirements. No push, deployment, factory data
+operation/pilot, migration/index or different-module start. P4a's OPEN
+migration-wide deployment gate and APR-051/052 limits remain unchanged.
+
+## Accepted P4c Owner software acceptance - 2026-11-15
 
 [APR-054](approved-baselines/APR-054-p4c-owner-software-acceptance.md) records the
 formal Owner decision.

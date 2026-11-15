@@ -3,7 +3,7 @@ id: GOV-INDEX-001
 title: Architecture Documentation Index
 phase: 00-governance
 status: in_review
-version: 0.42.0
+version: 0.43.0
 owners: [chief-solution-architect]
 depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
 last_reviewed: 2026-11-15
@@ -17,7 +17,17 @@ supersedes: null
 
 - [Project-wide context efficiency policy](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md) — applies across all phases; preserves quality, security, evidence and Owner gates.
 
-## Current P4c — SOFTWARE ACCEPTED BY OWNER; NOT DEPLOYED — 2026-11-15
+## Current P4d - focused discovery/design only - 2026-11-15
+
+- [Single maintained P4d Dispatch delivery design, review and Owner decisions](12-implementation-planning/P4D_DISPATCH_DELIVERY.md)
+- [Current discovery-only authorization](00-governance/CURRENT_PHASE.md)
+- [Owner pilot fast-track efficiency supplement](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md)
+
+P4d implementation is NOT AUTHORIZED. New browser/read contracts are proposals;
+no product, protected-control, migration/index, push, deployment or pilot change.
+P4c remains accepted under APR-054, NOT DEPLOYED; prior limits remain unchanged.
+
+## Accepted P4c - SOFTWARE ACCEPTED BY OWNER; NOT DEPLOYED - 2026-11-15
 
 - [APR-054 immutable Owner acceptance](00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md)
 - [Accepted implementation and exact evidence bindings](12-implementation-planning/P4C_IMPLEMENTATION_STATUS.md)
