@@ -3,9 +3,9 @@ id: PLAN-IMPLEMENTATION-BACKLOG-001
 title: Implementation Capability Backlog
 phase: 12-implementation-planning
 status: in_review
-version: 0.27.0
+version: 0.28.0
 owners: [chief-solution-architect]
-depends_on: [APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
+depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
 last_reviewed: 2026-11-15
 approval: null
 supersedes: null
@@ -13,7 +13,31 @@ supersedes: null
 
 # Implementation capability backlog
 
-## Current P4c — implemented and verified; Owner software acceptance pending — 2026-11-15
+## Current P4c software acceptance — 2026-11-15
+
+[APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md) records the actual decision.
+
+**P4c SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED.** The actual Owner's
+2026-11-15decision accepts product `ef4314123a7c2501c086a4a0aef5dedf597f3463` and
+reviewed documentation/control `98e610a2fcacab90f3a5695464c191a8706e8598`, only
+within APR-053 D1–D7. The decision retains all irreversible/partial operational
+limits and existing evidence, including failed attempts; it does not resolve them.
+
+P1 Purchasing, P2 Receiving, P4a Inventory, P4b Sales and now bounded P4c Reservation
+interfaces are Owner software accepted. The accepted backend capabilities remain
+unchanged. [Implementation/evidence](P4C_IMPLEMENTATION_STATUS.md) and
+[accepted package](P4C_OWNER_ACCEPTANCE_PACKAGE.md) retain verification, limitations
+and synthetic-performance scope. This is not whole-ERP operational readiness or a
+numeric completion percentage.
+
+P4a's migration-wide writer-overhead deployment gate remains **OPEN**. P4b's
+APR-051 documented exception/UNKNOWN cause and APR-052 acceptance remain unchanged.
+No push, deployment, factory pilot/UAT, migration/index, product/business-command
+change or P4d/P5/other implementation is authorized. P4d discovery/design is only
+the next proposed interface, requiring separate authority. Stop after this local
+documentation-only closure; no completed test or performance suite is rerun.
+
+## Earlier P4c — implemented and verified; Owner software acceptance pending — 2026-11-15 (historical — before APR-054)
 
 **IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.**
 [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)

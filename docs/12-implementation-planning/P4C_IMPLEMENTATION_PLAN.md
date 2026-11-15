@@ -3,14 +3,20 @@ id: PLAN-P4C-IMPLEMENTATION-001
 title: Bounded P4c implementation and verification plan
 phase: 12-implementation-planning
 status: in_review
-version: 0.3.0
+version: 0.4.0
 owners: [delivery-lead, chief-solution-architect, security-architect]
-depends_on: [APR-053, PLAN-P4C-DESIGN-001, PLAN-P4C-READINESS-001, PLAN-P4C-GATE-001]
+depends_on: [APR-054, APR-053, PLAN-P4C-DESIGN-001, PLAN-P4C-READINESS-001, PLAN-P4C-GATE-001]
 last_reviewed: 2026-11-15
 approval: null
 ---
 
 # P4c authorized execution plan
+
+**Current closure:** [APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md)
+records the actual Owner's2026-11-15formal acceptance of the bounded delivered
+revisions. **P4c SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED.** The execution and
+measurement requirements below retain their historical provenance; acceptance
+does not resolve operational limits or authorize further implementation/testing.
 
 Authority is [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md),
 against approved design `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`.
@@ -173,6 +179,7 @@ Current result: reconciliation approved/applied/validated; bounded implementatio
 full acceptance,24actual Chromium checks, D7 and all independent reviews passed.
 The [implementation record](P4C_IMPLEMENTATION_STATUS.md) owns exact results and
 bindings; the [Owner package](P4C_OWNER_ACCEPTANCE_PACKAGE.md) owns the handoff.
-Stop at IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING. P4a's
+Owner acceptance is now recorded in APR-054. Stop at P4c SOFTWARE ACCEPTED BY
+OWNER — NOT DEPLOYED. P4a's
 migration-wide deployment gate remains OPEN; APR-051/052 and prior acceptance
-unchanged. No formal software acceptance, push/deployment/pilot or next slice.
+unchanged. No push, deployment/pilot, factory UAT or next slice is authorized.

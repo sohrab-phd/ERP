@@ -2,15 +2,23 @@
 id: IMPL-P4C-001
 title: P4c Reservation workspace implementation and verification evidence
 phase: 12-implementation-planning
-status: in_review
-version: 0.2.0
+status: approved
+version: 1.0.0
 owners: [delivery-lead, chief-solution-architect, security-architect]
-depends_on: [APR-053, PLAN-P4C-IMPLEMENTATION-001, PLAN-P4C-DESIGN-001, PLAN-DEV-WORKFLOW-001]
+depends_on: [APR-054, APR-053, PLAN-P4C-IMPLEMENTATION-001, PLAN-P4C-DESIGN-001, PLAN-DEV-WORKFLOW-001]
 last_reviewed: 2026-11-15
-approval: null
+approval: APR-054
 ---
 
-# P4c implemented and verified — Owner software acceptance pending
+# P4c SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED
+
+[APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md)
+records the actual Owner's formal2026-11-15acceptance of product
+`ef4314123a7c2501c086a4a0aef5dedf597f3463` and reviewed documentation/control
+`98e610a2fcacab90f3a5695464c191a8706e8598`, limited to APR-053 D1–D7.
+Acceptance retains every operational limitation below and grants no deployment,
+factory UAT or subsequent slice. This closure runs documentation/governance/Git
+checks only; completed verification and its evidence remain unchanged.
 
 Actual bounded implementation authority is [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 against design `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`; preparation commit
@@ -23,11 +31,11 @@ admission probes. The local unlock remains ignored. P4a's OPEN migration-wide
 writer-overhead deployment gate and P4b APR-051/052 remain unchanged.
 
 Product work resumed2026-11-14 after an execution usage-limit interruption.
-Verification completed2026-11-15. **IMPLEMENTED AND VERIFIED — OWNER SOFTWARE
-ACCEPTANCE PENDING.** Local implementation commit:
-`ef4314123a7c2501c086a4a0aef5dedf597f3463`. Documentation/control closure accompanies
-this record; its exact commit hash is reported in the final delivery handoff.
-No human software acceptance is recorded.
+Verification completed2026-11-15 before the formal Owner decision now recorded
+in APR-054. The accepted implementation and documentation revisions above remain
+unchanged. The later one-path local closure grant adds only APR-054 (81→82paths),
+retaining34commands and all other fields/protected controls; it grants no product
+change. The original implementation-scope81-path/19-probe evidence remains historical.
 
 ## Current implemented source and proof
 
@@ -226,8 +234,8 @@ the whole observed Unit only when eligible; legacy partial rows remain visible
 and supported activation carries explicit warnings. No repair/split/release/top-up,
 Warehouse browse, Shipping/Production action, money or portal ordering is delivered.
 
-The [Owner review package](P4C_OWNER_ACCEPTANCE_PACKAGE.md) preserves irreversible
-limits and the separate human decision. Stop at **IMPLEMENTED AND VERIFIED —
-OWNER SOFTWARE ACCEPTANCE PENDING**. P4d Shipping UI is only the next proposed
-interface and needs separate authorization. No push,
+The [Owner package](P4C_OWNER_ACCEPTANCE_PACKAGE.md) and APR-054 preserve the
+irreversible limits and actual human decision. Stop at **P4c SOFTWARE ACCEPTED BY
+OWNER — NOT DEPLOYED**. P4d Shipping UI is only the next proposed interface and
+needs separate authorization. No push,
 deployment/factory pilot, migration/index or subsequent-slice work is authorized.

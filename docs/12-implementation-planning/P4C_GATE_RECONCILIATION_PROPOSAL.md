@@ -3,14 +3,23 @@ id: PLAN-P4C-GATE-001
 title: Proposed bounded APR-053 gate and local unlock reconciliation
 phase: 12-implementation-planning
 status: approved
-version: 0.2.0
+version: 0.3.0
 owners: [chief-solution-architect, security-architect]
-depends_on: [APR-053, PLAN-P4C-DESIGN-001]
-last_reviewed: 2026-11-09
+depends_on: [APR-054, APR-053, PLAN-P4C-DESIGN-001]
+last_reviewed: 2026-11-15
 approval: Actual Owner bounded APR-053 gate reconciliation directive in this chat
 ---
 
 # Bounded protected-control reconciliation — applied 2026-11-09
+
+**Current acceptance closure:** [APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md)
+records formal Owner software acceptance and the separately authorized one-path
+local addition for that record (81→82exact paths, unchanged34commands). All other
+unlock fields, canonical gate, hooks and protected controls remain unchanged.
+The reviewed81-path implementation proposal/JSON and19-probe evidence below are
+retained at their historical scope; the new closure grant does not rewrite them
+or broaden product authority. Live closure probes admit APR-054 and continue to
+deny prohibited operations. Status: SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED.
 
 The actual Owner's implementation directive §6, quoted in [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md),
 required separate approval for this reconciliation. The actual Owner issued

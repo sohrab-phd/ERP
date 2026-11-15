@@ -2,22 +2,23 @@
 id: IMPL-P4C-ACCEPTANCE-001
 title: P4c Reservation UI Owner software acceptance package
 phase: 12-implementation-planning
-status: in_review
-version: 0.2.0
+status: approved
+version: 1.0.0
 owners: [delivery-lead, chief-solution-architect, security-architect]
-depends_on: [APR-053, IMPL-P4C-001, PLAN-P4C-IMPLEMENTATION-001, PLAN-P4C-READINESS-001, APR-052, APR-051, APR-049]
+depends_on: [APR-054, APR-053, IMPL-P4C-001, PLAN-P4C-IMPLEMENTATION-001, PLAN-P4C-READINESS-001, APR-052, APR-051, APR-049]
 last_reviewed: 2026-11-15
-approval: null
+approval: APR-054
 ---
 
-# P4c Owner software acceptance review package
+# P4c SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED
 
-**IMPLEMENTED AND VERIFIED — OWNER SOFTWARE ACCEPTANCE PENDING.** Full root
-acceptance, expanded actual-browser proof and D7 passed; independent engineering/API,
-security, database and QA/UX reviews are PASS with no required finding. Product
-commit: `ef4314123a7c2501c086a4a0aef5dedf597f3463`. Documentation/control closure is
-the companion local commit identified in the final handoff. This package records
-no human acceptance.
+[APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md)
+records the actual Owner's formal2026-11-15software acceptance, limited to APR-053.
+Accepted product: `ef4314123a7c2501c086a4a0aef5dedf597f3463`.
+Accepted documentation/control closure: `98e610a2fcacab90f3a5695464c191a8706e8598`.
+Full root verification, expanded browser proof, D7 and independent reviews remain
+as recorded below; this acceptance closure does not rerun them. The Owner accepts
+the bounded operational limitations without resolving them or authorizing deployment.
 
 Authority is [APR-053](../00-governance/approved-baselines/APR-053-p4c-reservation-ui-implementation-authorization.md)
 at reviewed design `797e8c03feb3a995085e6ef17c0e1fd0c52336ed`; governance preparation
@@ -141,10 +142,9 @@ deployment gate is OPEN. P4b APR-051/052 retains its documented relative-writer
 exception, both runs and UNKNOWN root cause; no relative-only reinvestigation.
 Operational environment/security, backup/restore, training and factory UAT gates
 remain. No new migration/index/schema, hook/OS/service change, deployment, pilot,
-push, P3/P4d/P5 implementation or formal Owner software acceptance is authorized.
+push or P3/P4d/P5 implementation is authorized by software acceptance.
 
-The delivered stop is **P4c IMPLEMENTED AND VERIFIED — OWNER SOFTWARE
-ACCEPTANCE PENDING**. The remaining Owner decision is formal software acceptance
-of this bounded delivery and its acknowledged irreversible limits. It is separate
-from push, deployment/pilot and any P4d authorization. Stop for the Owner;
+The delivered stop is **P4c SOFTWARE ACCEPTED BY OWNER — NOT DEPLOYED**.
+Software acceptance is recorded; push, deployment/pilot, factory UAT and any P4d
+authority remain separate and ungranted. Stop after documentation-only closure;
 naming P4d as the next proposed UI capability does not start it.
