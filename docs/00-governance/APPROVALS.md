@@ -3,15 +3,34 @@ id: GOV-APPROVALS-001
 title: Approval and Checkpoint Register
 phase: 00-governance
 status: in_review
-version: 0.44.0
+version: 0.45.0
 owners: [project-sponsor, chief-solution-architect]
-depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
+depends_on: [APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
 last_reviewed: 2026-11-15
 approval: null
 supersedes: null
 ---
 
 # Approval and Checkpoint Register
+
+## APR-055 - Actual P4d D1/D2 implementation authorization; Stage A only
+
+[Actual Owner decision](approved-baselines/APR-055-p4d-dispatch-ui-implementation-authorization.md)
+approves D1/D2 against design commit
+`90eca1022fd2ed2ff329ff8ad552a5b966edc883`. Approved scope is seven narrow
+ACT-SHIP reads, the eight unchanged-command browser adapter, native RTL Dispatch
+workspace, exact whole-Unit/kg, recovery/interlocks and complete approved D2
+verification/performance. Existing irreversible limits are acknowledged.
+
+**SCOPE APPROVED; FINAL PROTECTED RECONCILIATION PENDING; NOT IMPLEMENTED,
+VERIFIED OR OWNER SOFTWARE ACCEPTED.** Actual Stage A authority adds only APR-055
+to the local marker (82 -> 83 exact paths, unchanged 34 commands and all other
+fields). The canonical gate remains unchanged at APR-053/P4c. This is not the
+final P4d unlock. The P4d delivery-page update is blocked by its absence from the
+existing whitelist; APR-055 governs its superseded OPEN wording until reconciled.
+Owner commits documentation manually. No agent Git writes or ACL/hook workaround.
+APR-000-054, P4c NOT DEPLOYED, P4a OPEN deployment gate and APR-051/052 remain
+unchanged. No product, push, deployment, factory operation/UAT/pilot or P5 start.
 
 ## APR-054 — Formal P4c Reservation UI Owner software acceptance
 

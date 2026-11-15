@@ -3,9 +3,9 @@ id: GOV-CURRENT-001
 title: Current Phase Authorization
 phase: 12-implementation-planning
 status: in_review
-version: 0.83.0
+version: 0.84.0
 owners: [chief-solution-architect]
-depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
+depends_on: [APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
 last_reviewed: 2026-11-15
 approval: null
 supersedes: null
@@ -13,7 +13,38 @@ supersedes: null
 
 # Current Phase Authorization
 
-## Current P4d Dispatch focused discovery/design only - 2026-11-15
+## Current P4d D1/D2 approved - Stage A documentation only - 2026-11-15
+
+[APR-055](approved-baselines/APR-055-p4d-dispatch-ui-implementation-authorization.md)
+records the actual Owner's approval of D1 and D2 against verified design commit
+`90eca1022fd2ed2ff329ff8ad552a5b966edc883`.
+**IMPLEMENTATION AUTHORIZED IN BOUNDED SCOPE; EXECUTION BLOCKED PENDING SEPARATE
+FINAL PROTECTED RECONCILIATION. NOT IMPLEMENTED OR VERIFIED; NOT ACCEPTED.**
+
+The Owner separately authorizes Stage A only: add the single APR-055 path to the
+local unlock and prepare the five specified documentation files. The local marker
+has 83 exact paths and the same 34 commands; every other field is unchanged.
+The canonical gate and both controls' baseline remain APR-053/P4c. This is no
+authority to apply the final P4d gate/unlock proposal or begin product work.
+
+Stage A blocker: the existing marker lacks
+`docs/12-implementation-planning/P4D_DISPATCH_DELIVERY.md`; the single authorized
+APR-055 addition does not admit that write. The delivery document remains
+unchanged, with its old OPEN/design-only wording superseded by APR-055. Current
+phase, approvals, index and APR-055 can be prepared; completing the fifth file
+requires that exact missing-path authority or an Owner manual documentation edit.
+No gate/hook/ACL workaround or agent Git-write attempt. Owner commits manually.
+
+Stage A validation passes for the four prepared Markdown files: 631 local links,
+two anchors, 99 metadata dependencies, APR-055 manifest and exact scope/control
+checks. Prior APR records are unchanged. This does not close the fifth-file
+blocker or constitute final P4d reconciliation, implementation or software proof.
+
+P4c remains accepted under APR-054 and NOT DEPLOYED. P4a's deployment gate remains
+OPEN; APR-051/052 remain unchanged. No push, deployment, factory UAT/data operation,
+pilot, migration/index, P5 or P4d software self-acceptance. Stop at Stage A.
+
+## Earlier P4d Dispatch focused discovery/design only - 2026-11-15 (historical)
 
 The actual Owner's **OWNER DIRECTIVE - PILOT FAST-TRACK DEVELOPMENT POLICY**
 authorizes focused P4d discovery and compact design only, from clean local

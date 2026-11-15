@@ -3,9 +3,9 @@ id: GOV-INDEX-001
 title: Architecture Documentation Index
 phase: 00-governance
 status: in_review
-version: 0.43.0
+version: 0.44.0
 owners: [chief-solution-architect]
-depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
+depends_on: [APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
 last_reviewed: 2026-11-15
 approval: null
 supersedes: null
@@ -17,14 +17,21 @@ supersedes: null
 
 - [Project-wide context efficiency policy](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md) — applies across all phases; preserves quality, security, evidence and Owner gates.
 
-## Current P4d - focused discovery/design only - 2026-11-15
+## Current P4d - D1/D2 approved; Stage A only - 2026-11-15
 
+- [APR-055 actual D1/D2 approval and bounded implementation authority](00-governance/approved-baselines/APR-055-p4d-dispatch-ui-implementation-authorization.md)
 - [Single maintained P4d Dispatch delivery design, review and Owner decisions](12-implementation-planning/P4D_DISPATCH_DELIVERY.md)
-- [Current discovery-only authorization](00-governance/CURRENT_PHASE.md)
+- [Current Stage A authorization and exact missing-path blocker](00-governance/CURRENT_PHASE.md)
 - [Owner pilot fast-track efficiency supplement](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md)
 
-P4d implementation is NOT AUTHORIZED. New browser/read contracts are proposals;
-no product, protected-control, migration/index, push, deployment or pilot change.
+P4d D1/D2 implementation scope is APPROVED; execution awaits separately approved,
+applied and validated final protected reconciliation. Stage A adds only APR-055
+to the local unlock (83 exact paths, unchanged 34 commands); canonical gate and
+all other control fields remain unchanged. The delivery-page update is blocked
+because its path is absent from the current whitelist. Its old OPEN/design-only
+wording is superseded by APR-055; do not infer missing Owner approval from it.
+Owner commits manually; no product, final P4d control reconciliation,
+migration/index, push, deployment, factory UAT/data/pilot or P5 change.
 P4c remains accepted under APR-054, NOT DEPLOYED; prior limits remain unchanged.
 
 ## Accepted P4c - SOFTWARE ACCEPTED BY OWNER; NOT DEPLOYED - 2026-11-15
