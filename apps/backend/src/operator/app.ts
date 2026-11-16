@@ -1,3 +1,10 @@
+import { createShipping } from './shipping.js';
+import {
+  openShippingIntent,
+  sealShippingIntent,
+  shippingPendingSlot,
+  type ShippingIntent,
+} from './shipping-intent.js';
 import {
   commandBody,
   linePayload,
@@ -24,7 +31,7 @@ import {
   type SalesIntent,
 } from './sales-intent.js';
 
-type Role = 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES';
+type Role = 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES' | 'ACT-SHIP';
 type Kind = 'MATERIAL_TYPE' | 'QUALITY_GRADE' | 'COLOR';
 interface Self {
   accountId: string;
@@ -37,6 +44,7 @@ interface Self {
     installationId: string;
     authorityScopeId: string;
     hasCustomerSales?: boolean;
+    hasCustomerShipping?: boolean;
     recoveryKey?: string;
     receivingLocation?: { id: string; label: string };
   };
@@ -119,6 +127,12 @@ let reservationTerminal:
   { intent: ReservationIntent; outcome: 'accepted' | 'rejected' } | undefined;
 let lockedReservationPending = false;
 let reservationWriteOwner: symbol | undefined;
+let shippingView: ReturnType<typeof createShipping> | undefined;
+let shippingCustomer: string | undefined;
+let shippingPending: ShippingIntent | undefined;
+let shippingTerminal: { intent: ShippingIntent; outcome: 'accepted' | 'rejected' } | undefined;
+let lockedShippingPending = false;
+let shippingWriteOwner: symbol | undefined;
 class Stale extends Error {}
 class RecoveryStorageError extends Error {}
 class ApiError extends Error {
@@ -139,6 +153,9 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  shippingView?.clear();
+  shippingView = undefined;
+  shippingCustomer = undefined;
   reservationView?.clear();
   reservationView = undefined;
   salesView?.clear();
@@ -165,6 +182,9 @@ function lock(text: string) {
   self = undefined;
   salesWriteOwner = undefined;
   reservationWriteOwner = undefined;
+  shippingWriteOwner = undefined;
+  shippingPending = undefined;
+  shippingTerminal = undefined;
   reservationPending = undefined;
   reservationTerminal = undefined;
   pending = undefined;
@@ -237,16 +257,20 @@ async function api<T>(
   if (checkLocalExpiry()) throw new Stale();
   const generation = epoch;
   const sales = path.startsWith('/sales/v1/') || path.startsWith('/reservations/v1/');
-  const customer = salesCustomer;
+  const shipping = path.startsWith('/shipping/v1/');
+  const customer = shipping ? shippingCustomer : salesCustomer;
   if (
-    sales &&
-    (role !== 'ACT-SALES' || (selectedCustomer !== undefined && selectedCustomer !== customer))
+    (sales || shipping) &&
+    (role !== (shipping ? 'ACT-SHIP' : 'ACT-SALES') ||
+      (selectedCustomer !== undefined && selectedCustomer !== customer))
   )
     throw new Stale();
   const isStale = () =>
     signal?.aborted ||
     generation !== epoch ||
-    (sales && (role !== 'ACT-SALES' || salesCustomer !== customer));
+    ((sales || shipping) &&
+      (role !== (shipping ? 'ACT-SHIP' : 'ACT-SALES') ||
+        (shipping ? shippingCustomer : salesCustomer) !== customer));
   const startedAt = Date.now(),
     startedMonotonic = performance.now();
   const controller = new AbortController();
@@ -262,7 +286,7 @@ async function api<T>(
       signal: controller.signal,
       headers: {
         'x-erp-browser': '1',
-        ...(sales ? {} : { 'x-erp-role': selectedRole }),
+        ...(sales || shipping ? {} : { 'x-erp-role': selectedRole }),
         ...(selectedCustomer === undefined ? {} : { 'x-customer-id': selectedCustomer }),
         ...(self ? { 'x-erp-csrf': self.browser.csrf } : {}),
         ...(body === undefined ? {} : { 'content-type': 'application/json; charset=utf-8' }),
@@ -367,6 +391,7 @@ for (const event of ['input', 'change'])
 function permissions() {
   const result = new Set(self?.grants.map((g) => g.actorRole) ?? []);
   if (self?.browser.hasCustomerSales) result.add('ACT-SALES');
+  if (self?.browser.hasCustomerShipping) result.add('ACT-SHIP');
   return result;
 }
 function updateControls() {
@@ -374,17 +399,27 @@ function updateControls() {
   el<HTMLFieldSetElement>('order-fields').disabled = blocked;
   el<HTMLFieldSetElement>('catalogue-fields').disabled = blocked;
   el<HTMLButtonElement>('recover').disabled =
-    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed());
+    busy ||
+    (!legacyRecoveryAllowed() &&
+      !salesRecoveryAllowed() &&
+      !reservationRecoveryAllowed() &&
+      !shippingRecoveryAllowed());
   el<HTMLButtonElement>('discard').disabled =
-    busy || (!legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed());
+    busy ||
+    (!legacyRecoveryAllowed() &&
+      !salesRecoveryAllowed() &&
+      !reservationRecoveryAllowed() &&
+      !shippingDiscardAllowed());
   el<HTMLButtonElement>('role').disabled = busy || prepared !== undefined;
   show('show-register', permissions().has('ACT-PROC') && role === 'ACT-PROC');
   show('show-receive', permissions().has('ACT-WH') && role === 'ACT-WH');
   show('show-inventory', permissions().has('ACT-WH') && role === 'ACT-WH');
   show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
-  show('show-lookup', role !== 'ACT-SALES');
-  show('show-catalogues', role !== 'ACT-SALES');
+  show('show-shipping', permissions().has('ACT-SHIP') && role === 'ACT-SHIP');
+  shippingView?.update();
+  show('show-lookup', role !== 'ACT-SALES' && role !== 'ACT-SHIP');
+  show('show-catalogues', role !== 'ACT-SALES' && role !== 'ACT-SHIP');
   show('arrival-lookup-form', permissions().has('ACT-WH') && role === 'ACT-WH');
   receivingEditor?.setBlocked(blocked || role !== 'ACT-WH');
   salesView?.updateControls();
@@ -396,22 +431,34 @@ function updateControls() {
       !!salesPending ||
       lockedSalesPending ||
       !!reservationPending ||
-      lockedReservationPending,
+      lockedReservationPending ||
+      !!shippingPending ||
+      lockedShippingPending,
   );
   el('recovery-note').textContent =
     (salesRecoveryAllowed() && salesTerminal?.intent === salesPending) ||
     (reservationRecoveryAllowed() && reservationTerminal?.intent === reservationPending)
       ? 'نتیجهٔ عملیات قطعی است؛ پاک‌کردن پیگیری محلی کامل نشد. پیگیری دوباره فقط پاک‌کردن همان سابقه را امتحان می‌کند و درخواست ثبت را ارسال نمی‌کند.'
-      : !legacyRecoveryAllowed() && !salesRecoveryAllowed() && !reservationRecoveryAllowed()
+      : !legacyRecoveryAllowed() &&
+          !salesRecoveryAllowed() &&
+          !reservationRecoveryAllowed() &&
+          !shippingRecoveryAllowed()
         ? 'پیگیری رمز‌شده در این تب باقی است؛ ثبت تازه در همهٔ نقش‌ها مسدود است. برای پیگیری یا بستن آگاهانه، با حساب، نقش و مشتری مجازِ همان عملیات وارد شوید. اطلاعات خواندنی مجاز را می‌توانید بررسی کنید.'
         : 'نتیجهٔ عملیات تا دریافت پاسخ قطعی نامعلوم است. اطلاعات ثابت مانده است. پیگیری همان درخواست را تکرار می‌کند و سفارش یا اثر موجودی تازه‌ای نمی‌سازد.';
-  const visible = reservationRecoveryAllowed()
-    ? reservationPending
-    : salesRecoveryAllowed()
-      ? salesPending
-      : legacyRecoveryAllowed()
-        ? pending
-        : undefined;
+  if (shippingRecoveryAllowed())
+    el('recovery-note').textContent =
+      shippingTerminal?.intent === shippingPending
+        ? 'نتیجه فرمان مشخص است؛ پاک‌سازی امن سابقه محلی را تکمیل کنید.'
+        : 'نتیجه این فرمان نامشخص است. فقط همین فرمان با همان کلید بازیابی می‌شود؛ تا تعیین نتیجه، فرمان جدید در هیچ بخش مجاز نیست.';
+  const visible = shippingRecoveryAllowed()
+    ? shippingPending
+    : reservationRecoveryAllowed()
+      ? reservationPending
+      : salesRecoveryAllowed()
+        ? salesPending
+        : legacyRecoveryAllowed()
+          ? pending
+          : undefined;
   const command = visible
     ? (JSON.parse(visible.body) as {
         target: { id: string };
@@ -427,7 +474,8 @@ function storedIntentPresent(): boolean {
     return (
       !!sessionStorage.getItem(pendingSlot) ||
       !!sessionStorage.getItem(salesPendingSlot) ||
-      !!sessionStorage.getItem(reservationPendingSlot)
+      !!sessionStorage.getItem(reservationPendingSlot) ||
+      !!sessionStorage.getItem(shippingPendingSlot)
     );
   } catch {
     return true; // Storage uncertainty fails closed for every new write.
@@ -442,6 +490,8 @@ function writeBlocked(): boolean {
     lockedSalesPending ||
     !!reservationPending ||
     lockedReservationPending ||
+    !!shippingPending ||
+    lockedShippingPending ||
     prepared !== undefined ||
     storedIntentPresent()
   );
@@ -482,7 +532,26 @@ function reservationRecoveryAllowed(): boolean {
     reservationPending.authorityScopeId === self.browser.authorityScopeId
   );
 }
+function shippingRecoveryAllowed(): boolean {
+  return (
+    !!self &&
+    !!shippingPending &&
+    role === 'ACT-SHIP' &&
+    permissions().has('ACT-SHIP') &&
+    shippingCustomer === shippingPending.customerId &&
+    shippingPending.accountId === self.accountId &&
+    shippingPending.personId === self.personId &&
+    shippingPending.installationId === self.browser.installationId &&
+    shippingPending.authorityScopeId === self.browser.authorityScopeId
+  );
+}
+function shippingDiscardAllowed(): boolean {
+  return shippingRecoveryAllowed() && shippingTerminal?.intent === shippingPending;
+}
 async function restorePending() {
+  shippingPending = undefined;
+  shippingTerminal = undefined;
+  lockedShippingPending = false;
   reservationPending = undefined;
   reservationTerminal = undefined;
   lockedReservationPending = false;
@@ -494,14 +563,17 @@ async function restorePending() {
   let saved: string | null;
   let savedSales: string | null;
   let savedReservation: string | null;
+  let savedShipping: string | null;
   try {
     saved = sessionStorage.getItem(pendingSlot);
     savedSales = sessionStorage.getItem(salesPendingSlot);
     savedReservation = sessionStorage.getItem(reservationPendingSlot);
+    savedShipping = sessionStorage.getItem(shippingPendingSlot);
   } catch {
     lockedPending = true;
     lockedSalesPending = true;
     lockedReservationPending = true;
+    lockedShippingPending = true;
     updateControls();
     throw new RecoveryStorageError();
   }
@@ -553,6 +625,23 @@ async function restorePending() {
       if (error instanceof Stale) throw error;
       lockedReservationPending = true;
     }
+  if (savedShipping)
+    try {
+      if (!actor?.browser.recoveryKey) throw new Error('No current recovery key');
+      const intent = await openShippingIntent(savedShipping, actor.browser.recoveryKey);
+      if (generation !== epoch || actor !== self || checkLocalExpiry()) throw new Stale();
+      if (
+        intent.accountId !== actor.accountId ||
+        intent.personId !== actor.personId ||
+        intent.installationId !== actor.browser.installationId ||
+        intent.authorityScopeId !== actor.browser.authorityScopeId
+      )
+        throw new Error('Different actor');
+      shippingPending = intent; // Customer details remain hidden until its authorized roster selection.
+    } catch (error) {
+      if (error instanceof Stale) throw error;
+      lockedShippingPending = true;
+    }
 }
 async function session() {
   const generation = epoch;
@@ -576,6 +665,7 @@ async function session() {
       self.personId !== value.personId ||
       self.browser.csrf !== value.browser.csrf ||
       self.browser.hasCustomerSales !== value.browser.hasCustomerSales ||
+      self.browser.hasCustomerShipping !== value.browser.hasCustomerShipping ||
       self.browser.installationId !== value.browser.installationId ||
       self.browser.authorityScopeId !== value.browser.authorityScopeId ||
       JSON.stringify(self.grants) !== JSON.stringify(value.grants));
@@ -596,7 +686,10 @@ async function session() {
   const roles = [...permissions()];
   el('role').replaceChildren(
     ...roles.map((r) => {
-      const o = node('option', r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : 'فروش');
+      const o = node(
+        'option',
+        r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : 'فروش',
+      );
       o.value = r;
       return o;
     }),
@@ -604,7 +697,7 @@ async function session() {
   if (!roles.includes(role)) role = roles[0] ?? 'ACT-PROC';
   el<HTMLSelectElement>('role').value = role;
   el('identity').textContent =
-    `${value.username} · ${roles.map((r) => (r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
+    `${value.username} · ${roles.map((r) => (r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
   show('login-panel', false);
   show('logout', true);
   show('workspace', false);
@@ -621,6 +714,7 @@ async function session() {
   if (!el('lines').children.length) addLine();
   updateControls();
   if (role === 'ACT-SALES') navigate('sales-panel');
+  if (role === 'ACT-SHIP') navigate('shipping-panel');
 }
 function ensureReservation() {
   reservationView ??= createReservation({
@@ -643,9 +737,12 @@ function ensureReservation() {
 function navigate(panel: string, userNavigation = false) {
   if (
     userNavigation &&
-    ((salesView && !salesView.canLeave()) || (reservationView && !reservationView.canLeave()))
+    ((salesView && !salesView.canLeave()) ||
+      (reservationView && !reservationView.canLeave()) ||
+      (shippingView && !shippingView.canLeave()))
   )
     return;
+  if (panel !== 'shipping-panel') shippingView?.hide();
   inventoryView?.hide();
   salesView?.hide();
   reservationView?.hide();
@@ -673,6 +770,7 @@ function navigate(panel: string, userNavigation = false) {
     'inventory-panel',
     'sales-panel',
     'reservation-panel',
+    'shipping-panel',
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
@@ -720,6 +818,30 @@ function navigate(panel: string, userNavigation = false) {
       },
     });
     salesView.show();
+  }
+  if (panel === 'shipping-panel') {
+    if (role !== 'ACT-SHIP' || !permissions().has('ACT-SHIP') || !self) {
+      show(panel, false);
+      return;
+    }
+    shippingView ??= createShipping({
+      root: el('shipping-panel'),
+      canUse: () =>
+        !!self && role === 'ACT-SHIP' && permissions().has('ACT-SHIP') && !checkLocalExpiry(),
+      writeBlocked,
+      api: <T>(path: string, body: object, customerId: string | undefined, signal: AbortSignal) =>
+        api<T>(path, body, 'ACT-SHIP', signal, customerId),
+      customerChanged: (customerId) => {
+        if (shippingView && !shippingView.canLeave()) return false;
+        epoch++;
+        shippingCustomer = customerId;
+        updateControls();
+        return true;
+      },
+      command: startShippingCommand,
+      error: shippingError,
+    });
+    shippingView.show();
   }
   if (panel === 'inventory-panel') {
     if (role !== 'ACT-WH' || !permissions().has('ACT-WH') || !self) {
@@ -844,7 +966,7 @@ function numberLines() {
   });
 }
 async function loadCatalogue(kind: Kind, more = false) {
-  if (role === 'ACT-SALES') return;
+  if (role === 'ACT-SALES' || role === 'ACT-SHIP') return;
   const page = await api<{ data: { items: Option[]; nextAfterId?: string } }>(
     '/purchasing/inbound-catalogues/query',
     {
@@ -1361,7 +1483,8 @@ async function dispatchPending() {
   }
 }
 async function startCommand(path: string, body: string) {
-  if (writeBlocked() || role === 'ACT-SALES' || !self?.browser.recoveryKey) return;
+  if (writeBlocked() || (role !== 'ACT-PROC' && role !== 'ACT-WH') || !self?.browser.recoveryKey)
+    return;
   const actor = self,
     generation = epoch;
   busy = true;
@@ -1678,8 +1801,153 @@ async function startReservationCommand(
   }
   return dispatchReservationPending();
 }
+function shippingError(error: unknown): string {
+  if (error instanceof ApiError && error.outcome?.result?.family === 'GUARD_IDEMPOTENT_DUP')
+    return 'این اقدام قبلاً ثبت شده است؛ وضعیت فعلی را بازخوانی کنید.';
+  if (error instanceof ApiError && error.status === 422)
+    return 'فرمان ارسال رد شد؛ وضعیت بسته، محموله، رزرو و مانده سفارش را بازخوانی کنید. فرمان بعدی خودکار اجرا نمی‌شود.';
+  if (error instanceof ApiError && error.status === 503)
+    return 'نتیجه فرمان نامشخص است. فقط همان فرمان با همان کلید را از بخش بازیابی پیگیری کنید.';
+  return errorText(error);
+}
+function finishShippingIntent(intent: ShippingIntent, outcome: 'accepted' | 'rejected'): boolean {
+  if (shippingPending !== intent) return false;
+  shippingTerminal = { intent, outcome };
+  // Resolve this exact intent before any supplementary read can fail or outlive navigation.
+  try {
+    sessionStorage.removeItem(shippingPendingSlot);
+    lockedShippingPending = false;
+    shippingPending = undefined;
+    shippingTerminal = undefined;
+    return true;
+  } catch {
+    lockedShippingPending = false;
+    message(
+      'نتیجهٔ ثبت قطعی دریافت شد، اما پاک‌کردن پیگیری محلی کامل نشد. ثبت تازه مسدود است؛ پس از برقراری ذخیره‌سازی، همان نتیجه را پیگیری کنید.',
+      'error',
+    );
+    return false;
+  }
+}
+async function dispatchShippingPending(): Promise<'accepted' | 'rejected' | 'uncertain'> {
+  const intent = shippingPending;
+  if (!intent || !shippingRecoveryAllowed() || busy || checkLocalExpiry()) return 'uncertain';
+  if (shippingTerminal?.intent === intent) {
+    const outcome = shippingTerminal.outcome;
+    finishShippingIntent(intent, outcome);
+    updateControls();
+    return outcome;
+  }
+  const generation = epoch;
+  const owner = Symbol('shipping-dispatch');
+  shippingWriteOwner = owner;
+  busy = true;
+  updateControls();
+  try {
+    const result = await api<Outcome>(
+      intent.path,
+      intent.body,
+      'ACT-SHIP',
+      undefined,
+      intent.customerId,
+    );
+    if (generation !== epoch || shippingPending !== intent || !shippingRecoveryAllowed())
+      throw new Stale();
+    if (result.status !== 'completed' || result.result?.outcome !== 'accepted')
+      throw new ApiError(503);
+    if (finishShippingIntent(intent, 'accepted'))
+      message('عملیات بسته‌بندی و ارسال قطعی شد؛ وضعیت فعلی را از سرور دریافت کنید.', 'success');
+    return 'accepted';
+  } catch (error) {
+    if (generation !== epoch || shippingPending !== intent || error instanceof Stale)
+      return 'uncertain';
+    if (error instanceof ApiError && [400, 409, 422].includes(error.status)) {
+      if (finishShippingIntent(intent, 'rejected')) message(shippingError(error), 'error');
+      return 'rejected';
+    }
+    message(shippingError(error), 'error');
+    return 'uncertain';
+  } finally {
+    if (shippingWriteOwner === owner) {
+      shippingWriteOwner = undefined;
+      busy = false;
+      updateControls();
+    }
+  }
+}
+async function startShippingCommand(
+  body: string,
+  customerId: string,
+): Promise<'accepted' | 'rejected' | 'uncertain'> {
+  const actor = self,
+    generation = epoch;
+  if (
+    !actor?.browser.recoveryKey ||
+    role !== 'ACT-SHIP' ||
+    !permissions().has('ACT-SHIP') ||
+    customerId !== shippingCustomer ||
+    writeBlocked() ||
+    checkLocalExpiry()
+  )
+    return 'rejected';
+  if (new TextEncoder().encode(body).length > 4096) {
+    message(
+      'اندازهٔ کامل درخواست از ۴۰۹۶ بایت بیشتر است. تعداد اقلام یا متن را کاهش دهید؛ هیچ داده‌ای کوتاه یا ارسال نشد.',
+      'error',
+    );
+    return 'rejected';
+  }
+  const owner = Symbol('shipping-encryption');
+  shippingWriteOwner = owner;
+  busy = true;
+  updateControls();
+  try {
+    const intent: ShippingIntent = Object.freeze({
+      installationId: actor.browser.installationId,
+      authorityScopeId: actor.browser.authorityScopeId,
+      accountId: actor.accountId,
+      personId: actor.personId,
+      role: 'ACT-SHIP',
+      customerId,
+      path: '/shipping/v1/commands',
+      body,
+    });
+    const encrypted = await sealShippingIntent(intent, actor.browser.recoveryKey);
+    if (
+      generation !== epoch ||
+      self !== actor ||
+      customerId !== shippingCustomer ||
+      checkLocalExpiry()
+    )
+      throw new Stale();
+    if (storedIntentPresent()) throw new RecoveryStorageError();
+    sessionStorage.setItem(shippingPendingSlot, encrypted);
+    if (sessionStorage.getItem(shippingPendingSlot) !== encrypted) throw new RecoveryStorageError();
+    // Publish a dispatchable intent only after exact durable ciphertext readback.
+    shippingPending = intent;
+  } catch (error) {
+    if (generation === epoch && !(error instanceof Stale)) {
+      lockedShippingPending = true;
+      message(errorText(new RecoveryStorageError()), 'error');
+      return 'uncertain';
+    }
+    return 'rejected';
+  } finally {
+    if (shippingWriteOwner === owner) {
+      shippingWriteOwner = undefined;
+      busy = false;
+      updateControls();
+    }
+  }
+  return dispatchShippingPending();
+}
 async function recoverCurrent() {
-  if (reservationRecoveryAllowed()) {
+  if (shippingRecoveryAllowed()) {
+    const intent = shippingPending!;
+    const result = await dispatchShippingPending();
+    if (result === 'accepted' && role === 'ACT-SHIP' && shippingCustomer === intent.customerId)
+      await shippingView?.refreshAfterCommand(intent.body);
+  } else if (reservationRecoveryAllowed()) {
     const intent = reservationPending!;
     const result = await dispatchReservationPending();
     if (result === 'accepted' && role === 'ACT-SALES' && salesCustomer === intent.customerId)
@@ -1760,10 +2028,15 @@ for (const [id, panel] of [
   ['show-inventory', 'inventory-panel'],
   ['show-sales', 'sales-panel'],
   ['show-reservation', 'reservation-panel'],
+  ['show-shipping', 'shipping-panel'],
 ] as const)
   el(id).addEventListener('click', () => navigate(panel, true));
 el('role').addEventListener('change', () => {
-  if ((salesView && !salesView.canLeave()) || (reservationView && !reservationView.canLeave())) {
+  if (
+    (salesView && !salesView.canLeave()) ||
+    (reservationView && !reservationView.canLeave()) ||
+    (shippingView && !shippingView.canLeave())
+  ) {
     el<HTMLSelectElement>('role').value = role;
     return;
   }
@@ -1772,9 +2045,11 @@ el('role').addEventListener('change', () => {
   clearBusiness();
   receivingEditor?.clear();
   receivingEditor = undefined;
-  navigate(role === 'ACT-SALES' ? 'sales-panel' : 'lookup-panel');
+  navigate(
+    role === 'ACT-SHIP' ? 'shipping-panel' : role === 'ACT-SALES' ? 'sales-panel' : 'lookup-panel',
+  );
   updateControls();
-  if (role !== 'ACT-SALES')
+  if (role !== 'ACT-SALES' && role !== 'ACT-SHIP')
     action(async () => {
       await Promise.all(kinds.map((k) => loadCatalogue(k)));
     })();
@@ -1839,7 +2114,12 @@ el('discard').addEventListener('click', () => show('discard-confirm', true));
 el('cancel-discard').addEventListener('click', () => show('discard-confirm', false));
 el('confirm-discard').addEventListener('click', () => {
   if (busy) return;
-  if (reservationRecoveryAllowed()) {
+  if (shippingDiscardAllowed()) {
+    sessionStorage.removeItem(shippingPendingSlot);
+    shippingPending = undefined;
+    shippingTerminal = undefined;
+    lockedShippingPending = false;
+  } else if (reservationRecoveryAllowed()) {
     sessionStorage.removeItem(reservationPendingSlot);
     reservationPending = undefined;
     reservationTerminal = undefined;
@@ -1882,6 +2162,10 @@ async function revalidate() {
     await session();
     // Bootstrap deliberately exposes no customer grant array. Its unchanged
     // Sales marker cannot prove this selected customer's permission still exists.
+    if (self && role === 'ACT-SHIP' && shippingCustomer) {
+      const customer = shippingCustomer;
+      await api('/shipping/v1/orders/query', { limit: 10 }, 'ACT-SHIP', undefined, customer);
+    }
     if (self && role === 'ACT-SALES' && salesCustomer) {
       const customer = salesCustomer;
       await api('/sales/v1/orders/query', { limit: 10 }, 'ACT-SALES', undefined, customer);

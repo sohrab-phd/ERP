@@ -115,11 +115,12 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
       installationId: a.config.installationId,
       authorityScopeId: session.authorityScopeId ?? a.config.installationId,
       hasCustomerSales: session.hasCustomerSales === true,
+      hasCustomerShipping: session.hasCustomerShipping === true,
       ...(grants.some((g) => g.actorRole === 'ACT-WH') && a.config.receivingLocation
         ? { receivingLocation: a.config.receivingLocation }
         : {}),
       // Encryption only, never an authentication credential. The key is not persisted by the UI.
-      ...(grants.length || session.hasCustomerSales === true
+      ...(grants.length || session.hasCustomerSales === true || session.hasCustomerShipping === true
         ? {
             recoveryKey: mac(
               a.config,

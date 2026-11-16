@@ -29,6 +29,27 @@ function record<T>(row: object | undefined): T | undefined {
 }
 /** All resource lookups bind installation, authority AND customer; only Sales writes these records. */
 export class PostgresSalesStore implements SalesStore {
+  async shippingOrders(
+    ctx: SalesContext,
+    orderId: string | undefined,
+    afterId: string | undefined,
+    take: number,
+  ) {
+    const result = await transactionClient(ctx.transaction).query<{
+      orderId: string;
+      confirmedAt: Date;
+    }>(
+      `SELECT order_id AS "orderId",confirmed_at AS "confirmedAt" FROM sales.sales_order
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND state='CONFIRMED'
+       AND ($4::uuid IS NULL OR order_id=$4) AND ($5::uuid IS NULL OR order_id>$5)
+       ORDER BY order_id LIMIT $6`,
+      [...scope(ctx), orderId ?? null, afterId ?? null, take],
+    );
+    return result.rows.map((r) => ({
+      orderId: r.orderId,
+      confirmedAt: r.confirmedAt.toISOString(),
+    }));
+  }
   /** Same-snapshot read-only intersection. Identity mints the private principal;
    * SQL scopes current exact grants before Sales labels, ordering and LIMIT. */
   async customers(

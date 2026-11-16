@@ -9,3 +9,4 @@ export * from './inbound-receiving.js';
 export * from './discovery.js';
 export * from './sales-discovery.js';
 export * from './reservation-reads.js';
+export * from './shipping-reads.js';

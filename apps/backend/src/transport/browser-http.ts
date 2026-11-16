@@ -16,6 +16,8 @@ const assets = new Map([
   ['/operator/sales-intent.js', ['sales-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/reservation.js', ['reservation.js', 'text/javascript; charset=utf-8']],
   ['/operator/reservation-intent.js', ['reservation-intent.js', 'text/javascript; charset=utf-8']],
+  ['/operator/shipping.js', ['shipping.js', 'text/javascript; charset=utf-8']],
+  ['/operator/shipping-intent.js', ['shipping-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ]);
 export function browserHeaders(response: ServerResponse, secure: boolean) {
@@ -42,6 +44,7 @@ export function createBrowserHandler(
     inventory?: Handler;
     sales?: Handler;
     reservations?: Handler;
+    shipping?: Handler;
   },
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -106,7 +109,27 @@ export function createBrowserHandler(
           '/reservations/v1/stock/query',
           '/reservations/v1/commands',
         ].includes(route);
-      if (!identity && !inbound && !receiving && !inventory && !sales && !reservations) {
+      const shipping =
+        handlers.shipping !== undefined &&
+        [
+          '/shipping/v1/customers/query',
+          '/shipping/v1/orders/query',
+          '/shipping/v1/order-context',
+          '/shipping/v1/packages/query',
+          '/shipping/v1/packages/detail',
+          '/shipping/v1/shipments/query',
+          '/shipping/v1/shipments/detail',
+          '/shipping/v1/commands',
+        ].includes(route);
+      if (
+        !identity &&
+        !inbound &&
+        !receiving &&
+        !inventory &&
+        !sales &&
+        !reservations &&
+        !shipping
+      ) {
         respond(response, 404, { error: 'not-found' });
         request.resume();
         return true;
@@ -129,7 +152,9 @@ export function createBrowserHandler(
                 ? handlers.sales!
                 : reservations
                   ? handlers.reservations!
-                  : handlers.receiving
+                  : shipping
+                    ? handlers.shipping!
+                    : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

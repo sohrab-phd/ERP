@@ -1,3 +1,19 @@
+import {
+  ShippingBrowserReads,
+  ShippingReadError,
+  parseShippingRead,
+  type ShippingReadContext,
+  type ShippingReadKind,
+  type ShippingReadDemand,
+} from './modules/shipping/index.js';
+import { InventoryShippingReads } from './modules/inventory/index.js';
+import { PostgresInventoryShippingReadStore } from './infrastructure/postgresql/inventory-shipping-read-store.js';
+import { PostgresShippingReadStore } from './infrastructure/postgresql/shipping-read-store.js';
+import { ShippingReadCursors } from './transport/shipping-cursors.js';
+import { createShippingBrowserHandler } from './transport/shipping-browser-http.js';
+import type { ShippingBrowserPrincipal } from './modules/identity/index.js';
+import { IdentityError } from './modules/identity/index.js';
+
 import { randomUUID } from 'node:crypto';
 import {
   BusinessRejection,
@@ -209,6 +225,7 @@ export function compose(config: Readonly<Config>) {
   }));
   const salesStore = new PostgresSalesStore();
   const reservationReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
+  const shippingReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
   const salesCurrent = (ctx: SalesContext, customerId = ctx.actor.customerScope) =>
     ctx.actor.actorRole === 'ACT-SALES' &&
     validUuid(customerId) &&
@@ -368,6 +385,13 @@ export function compose(config: Readonly<Config>) {
       readStock: (ctx, ids) => inventory.availability(ctx, ids),
     },
     {
+      canReadShipping: (ctx) =>
+        Promise.resolve(
+          shippingReadAdmissions.get(ctx.transaction) === ctx.actor &&
+            ctx.actor.actorRole === 'ACT-SHIP' &&
+            validUuid(ctx.actor.customerScope) &&
+            ctx.request.command.startsWith('shipping-read:'),
+        ),
       canReadReservationDemand: (ctx) =>
         Promise.resolve(
           reservationReadAdmissions.get(ctx.transaction) === ctx.actor &&
@@ -1446,6 +1470,182 @@ export function compose(config: Readonly<Config>) {
       throw new ReservationReadError(503, 'unavailable');
     return response;
   };
+  const shippingReadTransactions = new PostgresTransactions(pool, {
+    deadlineMs: 8000,
+    acquireTimeoutMs: 5000,
+    statementTimeoutMs: 4000,
+    lockTimeoutMs: 1000,
+  });
+  const shippingReadContext = (ctx: ShippingReadContext, id: string): SalesContext => ({
+    ...ctx,
+    request: {
+      command: 'shipping-read:query',
+      contract_version: 1,
+      idempotency_key: randomUUID(),
+      target: { kind: 'query', id },
+      payload: {},
+      preconditions: {},
+    },
+  });
+  const shippingInventoryReads = new InventoryShippingReads(
+    new PostgresInventoryShippingReadStore(),
+    (ctx) => shippingReadAdmissions.get(ctx.transaction) === ctx.actor,
+  );
+  const shippingBrowserReads = new ShippingBrowserReads(
+    new PostgresShippingReadStore(),
+    {
+      demand: async (ctx, id) =>
+        (await sales.shippingRead(shippingReadContext(ctx, id), 'order', id)) as
+          ShippingReadDemand | undefined,
+      reservations: (ctx, id, after, take) =>
+        shippingInventoryReads.reservations(ctx, id, after, take),
+      verifyDispatch: (ctx, orderId, shipmentId, entries) =>
+        shippingInventoryReads.verifyDispatch(ctx, orderId, shipmentId, entries),
+    },
+    (ctx) => shippingReadAdmissions.get(ctx.transaction) === ctx.actor,
+  );
+  const shippingCursors = new ShippingReadCursors(
+    config.browser?.secret ?? randomUUID(),
+    config.browser?.origin ?? '',
+  );
+  const shippingBrowserQuery = async (
+    kind: ShippingReadKind,
+    raw: unknown,
+    principal: ShippingBrowserPrincipal,
+    customerId: string | undefined,
+    signal: AbortSignal,
+  ) => {
+    const input = parseShippingRead(kind, raw),
+      roster = kind === 'customers/query';
+    if (!roster && !validUuid(customerId)) throw new ShippingReadError(400, 'invalid');
+    if (roster && customerId !== undefined) throw new ShippingReadError(400, 'invalid');
+    const binding = shippingCursors.binding({
+      principal,
+      actorRole: 'ACT-SHIP',
+      customerId: customerId ?? null,
+      kind,
+      input: { ...input, cursor: null },
+      policy: 1,
+    });
+    const cursor = shippingCursors.read(input.cursor, binding);
+    let freshCustomers: string[] = customerId ? [customerId] : [];
+    await identity.authorizeShippingReader(principal, freshCustomers, undefined, signal);
+    const selectedActor = customerId
+      ? await identity.shippingContext(principal, customerId, signal)
+      : undefined;
+    const tx = await shippingReadTransactions.begin('read-snapshot', signal);
+    let result: unknown, failure: unknown, observedAt: string | undefined;
+    try {
+      observedAt = (await tx.decisionTime()).toISOString();
+      await identity.authorizeShippingReader(principal, freshCustomers, tx.context);
+      if (roster) {
+        const candidates = await identity.shippingCustomers(
+          principal,
+          cursor.afterId,
+          input.limit + 1,
+          input.filters.customerId,
+          tx.context,
+        );
+        freshCustomers = candidates.map((r) => r.customerId);
+        const rows = [];
+        for (const r of candidates) {
+          const actor = await identity.shippingContext(principal, r.customerId, signal, tx.context);
+          shippingReadAdmissions.set(tx.context, actor);
+          rows.push(
+            await sales.shippingRead(
+              shippingReadContext({ actor, transaction: tx.context }, r.customerId),
+              'customer',
+              r.customerId,
+            ),
+          );
+        }
+        result = rows;
+      } else {
+        const actor = selectedActor!;
+        shippingReadAdmissions.set(tx.context, actor);
+        const ctx = { actor, transaction: tx.context };
+        result = await Promise.race([
+          kind === 'orders/query'
+            ? sales.shippingRead(
+                shippingReadContext(ctx, customerId!),
+                'orders',
+                input.filters.orderId,
+                cursor.afterId,
+                input.limit + 1,
+              )
+            : shippingBrowserReads.query(ctx, kind, input, cursor.afterId),
+          tx.aborted,
+        ]);
+      }
+      await tx.commit();
+    } catch (error) {
+      failure = error;
+      try {
+        await tx.rollback();
+      } catch {
+        /* fail closed */
+      }
+    } finally {
+      shippingReadAdmissions.delete(tx.context);
+      await tx.release();
+    }
+    signal.throwIfAborted();
+    await identity.authorizeShippingReader(principal, freshCustomers, undefined, signal);
+    signal.throwIfAborted();
+    if (failure !== undefined) {
+      if (failure instanceof IdentityError || failure instanceof ShippingReadError) throw failure;
+      throw new ShippingReadError(503, 'unavailable');
+    }
+    if (result === undefined || !observedAt) throw new ShippingReadError(503, 'unavailable');
+    const observation = {
+      observedAt,
+      respondedAt: new Date(Math.max(Date.now(), Date.parse(observedAt))).toISOString(),
+    };
+    let response: unknown;
+    const paged = kind.endsWith('/query') || kind === 'order-context';
+    if (paged) {
+      const context = kind === 'order-context' ? (result as Record<string, unknown>) : undefined;
+      const rows = context ? context.reservations : result;
+      if (!Array.isArray(rows) || rows.length > input.limit + 1)
+        throw new ShippingReadError(503, 'unavailable');
+      const items = rows.slice(0, input.limit) as Record<string, unknown>[];
+      const key =
+        kind === 'customers/query'
+          ? 'customerId'
+          : kind === 'orders/query'
+            ? 'orderId'
+            : kind === 'order-context'
+              ? 'reservationId'
+              : kind === 'packages/query'
+                ? 'packageId'
+                : 'shipmentId';
+      if (
+        rows.some(
+          (r) => !r || typeof r !== 'object' || !validUuid((r as Record<string, unknown>)[key]),
+        )
+      )
+        throw new ShippingReadError(503, 'unavailable');
+      const page = {
+        ...(rows.length > input.limit
+          ? {
+              nextCursor: shippingCursors.next(
+                items.at(-1)![key] as string,
+                cursor.issuedAt,
+                binding,
+              ),
+            }
+          : {}),
+        ...observation,
+      };
+      response = context
+        ? { data: { ...context, reservations: items }, ...page }
+        : { items, ...page };
+    } else response = { data: result, ...observation };
+    if (Buffer.byteLength(JSON.stringify(response)) > 131072)
+      throw new ShippingReadError(503, 'unavailable');
+    return response;
+  };
+
   const identityHandler = createIdentityHandler(identity);
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
   const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
@@ -1460,6 +1660,11 @@ export function compose(config: Readonly<Config>) {
               receiving: receivingHandler,
               inventory: createInventoryReadHandler({ identity, query: inventoryDiscoveryQuery }),
               sales: createSalesBrowserHandler({ identity, command, query: salesBrowserQuery }),
+              shipping: createShippingBrowserHandler({
+                identity,
+                command,
+                query: shippingBrowserQuery,
+              }),
               reservations: createReservationBrowserHandler({
                 identity,
                 command,
@@ -1509,6 +1714,7 @@ export function compose(config: Readonly<Config>) {
     salesBrowserQuery,
     shipping,
     shippingQuery,
+    shippingBrowserQuery,
     reservations,
     reservationQuery,
     reservationBrowserQuery,

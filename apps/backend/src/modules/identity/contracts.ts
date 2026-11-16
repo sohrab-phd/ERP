@@ -45,19 +45,39 @@ export type SecurityEvent =
   | 'GRANT_CHANGED'
   | 'PASSWORD_CHANGED';
 export interface IdentityStore {
+  shippingCustomers?(
+    installation: string,
+    authority: string,
+    digest: string,
+    accountId: string,
+    personId: string,
+    afterId: string | undefined,
+    take: number,
+    customerId: string | undefined,
+    tx: TransactionContext,
+  ): Promise<readonly { customerId: string }[]>;
   /** Nonlocking, bounded browser projection; never the full Sales grant roster. */
   browserGrants?(
     installation: string,
     authority: string,
     accountId: string,
     tx?: TransactionContext,
-  ): Promise<{ grants: Grant[]; hasCustomerSales: boolean }>;
+  ): Promise<{ grants: Grant[]; hasCustomerSales: boolean; hasCustomerShipping?: boolean }>;
   readSession?(
     installation: string,
     digest: string,
     tx?: TransactionContext,
   ): Promise<SessionRecord | undefined>;
   salesAccess?(
+    installation: string,
+    authority: string,
+    digest: string,
+    accountId: string,
+    personId: string,
+    customers: readonly string[],
+    tx?: TransactionContext,
+  ): Promise<boolean>;
+  shippingAccess?(
     installation: string,
     authority: string,
     digest: string,

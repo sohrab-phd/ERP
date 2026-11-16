@@ -24,6 +24,12 @@ const discoveryRead = (file, text) =>
   file === discoveryReader &&
   /\bSELECT\b/i.test(text) &&
   !/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|CALL|COPY)\b/i.test(text);
+// APR-055 adds exactly two owner SELECT adapters. Inspect their complete source
+// so split SQL literals cannot exempt a write; every existing writer rule stays.
+const ownerSelectSource = (file, source, name) =>
+  file === resolve('apps/backend/src/infrastructure/postgresql', name) &&
+  /\bSELECT\b/i.test(source) &&
+  !/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|CALL|COPY)\b/i.test(source);
 for (const file of files) {
   const targets = [];
   const source = ts.createSourceFile(
@@ -32,6 +38,12 @@ for (const file of files) {
     ts.ScriptTarget.Latest,
     true,
   );
+  const inventoryShippingRead = ownerSelectSource(
+    file,
+    source.text,
+    'inventory-shipping-read-store.ts',
+  );
+  const shippingDocumentRead = ownerSelectSource(file, source.text, 'shipping-read-store.ts');
   const check = (value) => {
     if (!ts.isStringLiteralLike(value)) {
       issues.push(relative(root, file) + ': nonliteral import');
@@ -53,6 +65,8 @@ for (const file of files) {
           'sales-store.ts',
           'inventory-reservation-store.ts',
           'inventory-reservation-read-store.ts',
+          'inventory-shipping-read-store.ts',
+          'shipping-read-store.ts',
           'shipping-store.ts',
           'production-store.ts',
           'inventory-production-store.ts',
@@ -108,6 +122,7 @@ for (const file of files) {
       /\binventory\.(unit|ledger|balance|reservation)\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-store.ts') &&
+      !inventoryShippingRead &&
       !discoveryRead(file, node.text) &&
       !(
         file ===
@@ -188,6 +203,7 @@ for (const file of files) {
       (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       /\binventory\.reservation_request\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
+      !inventoryShippingRead &&
       file !==
         resolve('apps/backend/src/infrastructure/postgresql/inventory-reservation-store.ts') &&
       !(
@@ -206,6 +222,7 @@ for (const file of files) {
       (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       /\bshipping\.(package|shipment|package_content|dispatch)\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
+      !shippingDocumentRead &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/shipping-store.ts')
     )
       issues.push(relative(root, file) + ': Shipping SQL outside persistence owner');

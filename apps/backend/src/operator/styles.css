@@ -509,3 +509,43 @@ footer {
     flex-basis: 100%;
   }
 }
+.shipping-workspace section {
+  margin-block: 20px;
+  padding: 16px;
+  border: 1px solid #8baba0;
+  min-width: 0;
+}
+.shipping-workspace section > button {
+  margin-inline-end: 8px;
+  margin-block: 6px;
+}
+.shipping-workspace label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.shipping-workspace .exact-value {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.shipping-workspace .table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.shipping-workspace table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.shipping-workspace th,
+.shipping-workspace td {
+  padding: 10px;
+  border: 1px solid #8baba0;
+  text-align: start;
+}
+@media (max-width: 600px) {
+  .shipping-workspace section {
+    padding: 10px;
+  }
+}

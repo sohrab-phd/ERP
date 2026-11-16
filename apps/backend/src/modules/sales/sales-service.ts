@@ -694,6 +694,38 @@ export class SalesService {
       this.policy.canShip?.bind(this.policy),
     );
   }
+  /** Independently admitted read-only Shipping projection; never grants Sales commands. */
+  async shippingRead(
+    context: SalesContext,
+    kind: 'orders' | 'order' | 'customer',
+    id: string | undefined,
+    afterId?: string,
+    take = 26,
+  ): Promise<unknown> {
+    if ((kind !== 'orders' && !validUuid(id)) || !(await this.policy.canReadShipping?.(context)))
+      reject('GUARD_ACTOR', 'Shipping read admission required');
+    if (kind === 'customer') {
+      if (id !== context.actor.customerScope) reject('GUARD_ACTOR', 'Shipping customer differs');
+      const customer = await this.store.customer(context, id!);
+      return { customerId: id, displayName: customer?.displayName ?? id };
+    }
+    if (kind === 'orders') {
+      if (!this.store.shippingOrders || ![11, 26, 51].includes(take))
+        throw new TechnicalError('incompatible');
+      return this.store.shippingOrders(context, id, afterId, take);
+    }
+    const order = await this.store.order(context, id!);
+    if (!order || order.state !== 'CONFIRMED' || !validTime(order.confirmedAt)) return undefined;
+    return frozen({
+      orderId: order.id,
+      confirmedAt: order.confirmedAt!,
+      items: order.items.map(({ id, demandedKg, allowPartialShipment }) => ({
+        itemId: id,
+        demandedKg,
+        allowPartialShipment,
+      })),
+    });
+  }
   /** Narrow MAKE demand port; never trusts finished-stock availability or changes Sales on registration. */
   async productionDemand(
     supplied: SalesContext,
