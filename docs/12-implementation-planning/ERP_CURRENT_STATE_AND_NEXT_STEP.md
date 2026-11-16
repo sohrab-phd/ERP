@@ -3,16 +3,42 @@ id: PLAN-ERP-CURRENT-ASSESSMENT-001
 title: ERP current state and next development recommendation
 phase: 12-implementation-planning
 status: in_review
-version: 1.9.0
+version: 1.10.2
 owners: [delivery-lead, chief-solution-architect]
-depends_on: [APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, TOOL-UIUX-001, APR-049, APR-047, APR-046, APR-045, APR-039, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, AUDIT-INBOUND-001]
-last_reviewed: 2026-11-15
+depends_on: [APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, TOOL-UIUX-001, APR-049, APR-047, APR-046, APR-045, APR-039, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, AUDIT-INBOUND-001]
+last_reviewed: 2026-11-16
 approval: null
 ---
 
 # ارزیابی وضعیت واقعی ERP و پیشنهاد گام بعد
 
-## Current P4c software acceptance and next boundary — 2026-11-15
+## Current P4d — software accepted; not deployed
+
+**P4d SOFTWARE ACCEPTED; NOT DEPLOYED. Factory UAT / pilot NOT AUTHORIZED.**
+The actual Owner issued **OWNER DECISION — P4d SOFTWARE ACCEPTANCE** on 2026-11-16,
+limited to the final verified source snapshot within APR-055 D1/D2. The focused
+read-only closure check matched all 45 retained source/document entries and both
+verification tools before documentation edits; measured source/compiled hashes and
+retained passing receipts agree. No expensive suite was rerun.
+
+Formal immutable [APR-056](../00-governance/approved-baselines/APR-056-p4d-owner-software-acceptance.md) records the actual Owner decision.
+The separately authorized one-path amendment is applied and validated: **77 paths /
+33 unchanged commands; 166/166 admission/denial probes PASS**. The canonical gate
+stays byte-identical at APR-055; all prior evidence is preserved. Local commits
+remain pending Owner execution. Codex made no Git writes. Manual commands cover
+exactly 38 product paths and seven delivery/governance documents plus APR-056.
+
+P4a's migration-wide deployment gate remains **OPEN**; P4b's existing exception is
+unchanged; P4c remains accepted and **NOT DEPLOYED**. Historical PostgreSQL shutdown
+cause remains **UNKNOWN**. D2 is synthetic local evidence, not demonstrated factory
+capacity. Native Codex interception and hosted CI remain unverified. No push,
+deployment, factory UAT/data/pilot, P5 implementation, schema/index change or
+deployment-gate closure is authorized. Next backlog capability is P5a Planning /
+managerial workflow, requiring separate Owner authority; no work on it is started.
+Stop at acceptance recording and Owner-executed local commits. Ready to push: **NO**
+until commits exist, and no remote push is authorized by this task.
+
+## Earlier P4c software acceptance and next boundary — 2026-11-15 (historical)
 
 [APR-054](../00-governance/approved-baselines/APR-054-p4c-owner-software-acceptance.md) records the actual Owner decision.
 

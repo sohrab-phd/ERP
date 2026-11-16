@@ -3,17 +3,49 @@ id: GOV-APPROVALS-001
 title: Approval and Checkpoint Register
 phase: 00-governance
 status: in_review
-version: 0.45.0
+version: 0.45.2
 owners: [project-sponsor, chief-solution-architect]
-depends_on: [APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
-last_reviewed: 2026-11-15
+depends_on: [APR-056, APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
+last_reviewed: 2026-11-16
 approval: null
 supersedes: null
 ---
 
 # Approval and Checkpoint Register
 
-## APR-055 - Actual P4d D1/D2 implementation authorization; Stage A only
+## Current P4d Owner software acceptance — 2026-11-16
+
+**P4d SOFTWARE ACCEPTED; NOT DEPLOYED. Factory UAT / pilot NOT AUTHORIZED.**
+The actual Owner issued **OWNER DECISION — P4d SOFTWARE ACCEPTANCE** on 2026-11-16,
+limited to the final verified source snapshot within APR-055 D1/D2. The focused
+read-only closure check matched all 45 retained source/document entries and both
+verification tools before documentation edits; measured source/compiled hashes and
+retained passing receipts agree. No expensive suite was rerun.
+
+Formal immutable [APR-056](approved-baselines/APR-056-p4d-owner-software-acceptance.md) records the actual Owner decision.
+The separately authorized one-path amendment is applied and validated: **77 paths /
+33 unchanged commands; 166/166 admission/denial probes PASS**. The canonical gate
+stays byte-identical at APR-055; all prior evidence is preserved. Local commits
+remain pending Owner execution. Codex made no Git writes. Manual commands cover
+exactly 38 product paths and seven delivery/governance documents plus APR-056.
+
+P4a's migration-wide deployment gate remains **OPEN**; P4b's existing exception is
+unchanged; P4c remains accepted and **NOT DEPLOYED**. Historical PostgreSQL shutdown
+cause remains **UNKNOWN**. D2 is synthetic local evidence, not demonstrated factory
+capacity. Native Codex interception and hosted CI remain unverified. No push,
+deployment, factory UAT/data/pilot, P5 implementation, schema/index change or
+deployment-gate closure is authorized. Next backlog capability is P5a Planning /
+managerial workflow, requiring separate Owner authority; no work on it is started.
+Stop at acceptance recording and Owner-executed local commits. Ready to push: **NO**
+until commits exist, and no remote push is authorized by this task.
+
+## Earlier P4d protected reconciliation - before 2026-11-16 acceptance (historical)
+
+APR-055 remains immutable at `2f455a5801922c1cc51824269507f1d9861ce698`. After the exact two-control reconciliation and narrow validator correction, the actual Owner separately authorized appending only `apps/backend/src/transport/browser-session.ts` to the local unlock. Preconditions and exact post-state were verified: **76 write paths / 33 commands**, unchanged canonical APR-055 gate and all other restrictions, **164/164 hook-level admission probes PASS**. Previous failed and successful records are retained; native Codex interception is not claimed.
+
+Bounded implementation is now verified under D1/D2: complete local build/static/root gate, 341 unit and 449 real-PostgreSQL tests, 12 actual Chromium scenarios, D2 correctness/absolute budgets and independent final Engineering/API, Database, Security and QA/UX reviews PASS. Prior failed runs and UNKNOWN original backend termination cause remain retained. **P4d OWNER SOFTWARE ACCEPTANCE IS PENDING; no acceptance APR is created.** This grants no deployment, factory UAT/data/pilot or P5 authority. The [single delivery record](../12-implementation-planning/P4D_DISPATCH_DELIVERY.md) owns current evidence, source binding, limits and exact manual commit instructions. Historical Stage A wording below is superseded for execution authority, not rewritten as software acceptance.
+
+## APR-055 - Actual P4d D1/D2 implementation authorization; Stage A only (historical)
 
 [Actual Owner decision](approved-baselines/APR-055-p4d-dispatch-ui-implementation-authorization.md)
 approves D1/D2 against design commit

@@ -3,10 +3,10 @@ id: GOV-INDEX-001
 title: Architecture Documentation Index
 phase: 00-governance
 status: in_review
-version: 0.44.0
+version: 0.44.2
 owners: [chief-solution-architect]
-depends_on: [APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
-last_reviewed: 2026-11-15
+depends_on: [APR-056, APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037]
+last_reviewed: 2026-11-16
 approval: null
 supersedes: null
 ---
@@ -17,7 +17,33 @@ supersedes: null
 
 - [Project-wide context efficiency policy](00-governance/CODEX_CONTEXT_EFFICIENCY_POLICY.md) — applies across all phases; preserves quality, security, evidence and Owner gates.
 
-## Current P4d - D1/D2 approved; Stage A only - 2026-11-15
+## Current P4d — software accepted; not deployed
+
+**P4d SOFTWARE ACCEPTED; NOT DEPLOYED. Factory UAT / pilot NOT AUTHORIZED.**
+The actual Owner issued **OWNER DECISION — P4d SOFTWARE ACCEPTANCE** on 2026-11-16,
+limited to the final verified source snapshot within APR-055 D1/D2. The focused
+read-only closure check matched all 45 retained source/document entries and both
+verification tools before documentation edits; measured source/compiled hashes and
+retained passing receipts agree. No expensive suite was rerun.
+
+Formal immutable [APR-056](00-governance/approved-baselines/APR-056-p4d-owner-software-acceptance.md) records the actual Owner decision.
+The separately authorized one-path amendment is applied and validated: **77 paths /
+33 unchanged commands; 166/166 admission/denial probes PASS**. The canonical gate
+stays byte-identical at APR-055; all prior evidence is preserved. Local commits
+remain pending Owner execution. Codex made no Git writes. Manual commands cover
+exactly 38 product paths and seven delivery/governance documents plus APR-056.
+
+P4a's migration-wide deployment gate remains **OPEN**; P4b's existing exception is
+unchanged; P4c remains accepted and **NOT DEPLOYED**. Historical PostgreSQL shutdown
+cause remains **UNKNOWN**. D2 is synthetic local evidence, not demonstrated factory
+capacity. Native Codex interception and hosted CI remain unverified. No push,
+deployment, factory UAT/data/pilot, P5 implementation, schema/index change or
+deployment-gate closure is authorized. Next backlog capability is P5a Planning /
+managerial workflow, requiring separate Owner authority; no work on it is started.
+Stop at acceptance recording and Owner-executed local commits. Ready to push: **NO**
+until commits exist, and no remote push is authorized by this task.
+
+## Earlier P4d - D1/D2 approved; Stage A only - 2026-11-15 (historical)
 
 - [APR-055 actual D1/D2 approval and bounded implementation authority](00-governance/approved-baselines/APR-055-p4d-dispatch-ui-implementation-authorization.md)
 - [Single maintained P4d Dispatch delivery design, review and Owner decisions](12-implementation-planning/P4D_DISPATCH_DELIVERY.md)
