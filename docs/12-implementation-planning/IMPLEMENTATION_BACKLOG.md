@@ -3,15 +3,369 @@ id: PLAN-IMPLEMENTATION-BACKLOG-001
 title: Implementation Capability Backlog
 phase: 12-implementation-planning
 status: in_review
-version: 0.29.2
+version: 0.29.3
 owners: [chief-solution-architect]
-depends_on: [APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
-last_reviewed: 2026-11-16
+depends_on: [APR-057, APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
+last_reviewed: 2026-11-17
 approval: null
 supersedes: null
 ---
 
 # Implementation capability backlog
+
+## Current P5a accepted; P5b discovery and detailed planning authorized
+
+**P5a SOFTWARE ACCEPTED BY OWNER on 2026-11-17; NOT DEPLOYED.** The actual
+Owner issued **OWNER DIRECTIVE — FORMAL P5a SOFTWARE ACCEPTANCE AND NEXT-PHASE
+AUTHORIZATION** after reviewing the final delivery and evidence integrity under
+[APR-057](../00-governance/approved-baselines/APR-057-p5a-production-planning-ui-implementation-authorization.md).
+The [P5a delivery record](P5A_PRODUCTION_PLANNING_DELIVERY.md#formal-owner-software-acceptance--2026-11-17)
+records the exact accepted snapshot, evidence, limits and closure procedure.
+Accepted local results: 374 unit tests, 464 real PostgreSQL integration tests,
+15 actual Chromium journeys, complete final-candidate D2, accessibility/reflow,
+and independent Engineering/API, Database, Security and QA/UX reviews with required
+findings closed. Closure read-only verification matched all 83 source/compiled
+entries and the report's source digest. These are retained results, not fresh test
+runs. Hosted CI was not executed. Historical PostgreSQL control-event termination
+cause remains unresolved operational/environmental risk.
+
+**P5b discovery and detailed planning ONLY are authorized immediately.** The
+[maintained P5b plan](IMPLEMENTATION_BACKLOG.md#p5b-personal-operator-execution--discovery-and-detailed-plan)
+reuses accepted Production contracts; implementation awaits design/governance
+approval and exact matching controls. P5c implementation is not authorized.
+No staging, commit, push, release, deployment, production database changes,
+factory pilot/UAT, P5a expansion or optional improvements are authorized.
+P4a deployment gate remains OPEN; P4d remains accepted/NOT DEPLOYED.
+
+Current APR-057 gate/unlock and immutable approval baselines remain untouched.
+The standalone immutable acceptance record is pending a separate one-path unlock
+addition proposed in P5a delivery; the actual Owner acceptance itself is recorded
+here and is effective. Existing allowed documentation paths suffice for this
+recording and P5b planning. Earlier scope sections retain historical context;
+this latest actual Owner decision controls current status.
+
+
+
+## P5b Personal operator execution — discovery and detailed plan
+
+Planning revision P5b-r1, 2026-11-17. **DISCOVERY/DETAILED PLANNING AUTHORIZED;
+DESIGN PROPOSED; IMPLEMENTATION NOT AUTHORIZED.** Maintained here because this
+backlog is already an exact allowed documentation path. No new product/control
+path is borrowed from APR-057. This is the single P5b plan, not delivered behavior.
+
+### Goal, users, source trace and boundaries
+
+Let individually authenticated operators find current customer-scoped Station
+work, record arrival/declaration, start and complete routed operations with exact
+material accounting, and leave attributable evidence visible to the manager.
+Dependencies: accepted MAKE/Inventory/IPS/Identity/Sales backend; accepted P5a
+route/allocation/issue/referral and browser shell/recovery principles. P5a software
+is accepted but uncommitted; P5b implementation must preserve its accepted snapshot
+and separately reconcile its own exact authorized paths before any product write.
+
+Authoritative evidence, in precedence order:
+
+- [P5a accepted scope and evidence](P5A_PRODUCTION_PLANNING_DELIVERY.md), APR-057
+  D1/D2; reuse its route, material issue, disclosure and uncertainty semantics.
+- [APR-025 actual Production policy](../00-governance/approved-baselines/APR-025-production-scope.md),
+  [MAKE delivery](SLICE_MAKE_IMPLEMENTATION_STATUS.md), [MAKE plan](SLICE_MAKE_PLAN.md)
+  and [ADR-0020](../00-governance/adrs/ADR-0020-atomic-routed-production.md).
+- [Factory personal-account/Entry/Referral clarification](../00-governance/team-answers/OQ-003.md),
+  2026-09-30, and later 2026-10-09 policy. About ten operators; Station is physical,
+  never an account. A person may work at several Stations. No personnel-assignment
+  or station-specific grant contract exists. Login does not record arrival.
+- [Live OQs](../00-governance/registers/OPEN_QUESTIONS.md): OQ-003/009 remain treating
+  only for unrelated skip/reorder, abort/rework/compensation/conversion branches.
+  Normal full/partial consumption, WIP/final and disposition are resolved by APR-025.
+  OQ-004 catalogue/Order Code details remain first-go-live inputs, not permission
+  to create a unique Inventory Unit for every tiny piece or invent a catalogue.
+- Actual [Production contracts](../../apps/backend/src/modules/production/contracts.ts),
+  [service](../../apps/backend/src/modules/production/production-service.ts),
+  [Identity disposition check](../../apps/backend/src/modules/identity/service.ts),
+  [Inventory production owner](../../apps/backend/src/modules/inventory/production.ts),
+  [P5a read service](../../apps/backend/src/modules/production/browser-reads.ts)
+  and [material discovery](../../apps/backend/src/infrastructure/postgresql/inventory-production-discovery-store.ts).
+  Sources outrank Graphify edges; local query located owner/service dependencies.
+
+Exclude P5c forward/backward trace navigation, graph rendering, new genealogy
+projection or sources; exclude scheduling, personnel assignment, station accounts,
+new roles, station access policy, process loss/tolerance, route skips/reorder,
+post-post correction, stop/cancel/rework, issued return and warehouse conversion.
+No QC, portal ordering, automatic reservation/shipping/Sales closure, notifications
+infrastructure, framework/dependency/schema/index additions or factory activation.
+Capturing source/result identities during posting is required P5b traceability;
+exploring that lineage across receipts/shipments remains P5c.
+
+### Reuse inventory: exact commands and state distinctions
+
+Reuse the existing v1 envelope, targets, empty preconditions and engine validation.
+No new business command, combined automatic state transition or permission is
+proposed. Seven OP commands plus the remaining PLAN terminal command are:
+
+| Command / target | Current authority and meaning | Proposed operator/manager control |
+| --- | --- | --- |
+| StartProductionOrder / production-order | OP; RELEASED -> IN_PROGRESS | Separate order-start confirmation; operation start alone does not start the order |
+| CompleteOperationPartial / production-order | OP; IN_PROGRESS -> PARTIALLY_COMPLETED with some but not all operations complete | Explicit partial-order progress action; not partial posting of an operation |
+| CompleteProductionOrder / production-order | OP or PLAN; IN_PROGRESS/PARTIALLY_COMPLETED -> COMPLETED, all operations complete | Separate terminal confirmation, without automatic Sales closure |
+| CloseProductionOrder / production-order | PLAN only; COMPLETED -> CLOSED | Bounded manager terminal action in P5b; does not release original material |
+| RecordStationEntry / production-operation | OP; live order and noncompleted current-route operation | Arrival event with system time; no start/post/assignment |
+| DeclareStationCompletion / production-operation | OP; live order and noncompleted operation | Nonposting report; no approval or operation completion |
+| StartProductionOperation / production-operation | OP; PLANNED -> IN_PROGRESS, all predecessors completed | Show route position and prerequisite reason |
+| CompleteProductionOperation / production-operation | OP; IN_PROGRESS -> COMPLETED on a live order | Atomic material/result submission; no second partial completion of the same operation |
+
+The first seven non-Close actions are not all prerequisites for one another.
+Entry, declaration and PLAN referral are independent source events, never hidden
+posting gates. Current backend permits operation start while order is RELEASED;
+order completion still needs IN_PROGRESS/PARTIALLY_COMPLETED. Guide the user with
+explicit start/progress controls instead of silently rewriting those semantics.
+Declaration currently cannot be recorded after operation completion; label it as a
+nonposting report while the operation remains live. Referral stays PLAN in P5a;
+no automatic next-Station referral/arrival or forced equality of timestamps.
+Repeated Station names are distinguished by operation UUID and route position.
+No promise of station assignment, exclusive claim or scheduling priority.
+
+### Functional journey and proposed bounded browser contracts
+
+Personal login -> choose an existing exact-customer OP grant -> Station filter ->
+work list -> order/operation -> arrival/start/report or material-completion form ->
+explicit review/send -> accepted/rejected/uncertain result -> current readback.
+Station is a view filter, not authorization. Recommend all current-customer work
+per existing OP permission, never a fabricated "assigned to me" queue. Show
+blocked predecessors separately from executable work; terminal order access is
+read-only except accepted terminal commands. No queue implies exclusive ownership.
+
+Propose a separate closed adapter namespace `/ui-api/production-execution/v1/`
+with POST read routes (under existing UI transport conventions):
+
+| Proposed route | Minimum response and owner |
+| --- | --- |
+| customers/query | Only currently granted exact-customer OP contexts; Identity owner, no commercial/customer-master browse |
+| work/query | Current-route operation ID, order/Sales/item references, Station/position, operation/order states and predecessor status; Production owner |
+| work/detail | One coherent order/route/operation snapshot, current permitted controls and bounded activity receipts; Production owner |
+| materials/query | For that order only: issued sources and own usable WIP with kind/location, exact current physical kg and remaining authorized consumption; Inventory and Production owner ports |
+| activity/query | Paged Entry/declaration/referral and available material source facts with their own system times and source links; current operation state separately; Production owner; OP scope plus minimal existing PLAN manager readback |
+| commands | Fixed allowlist above with command-specific current role checks; OP never gets Close/Referral/plan/allocation/issue authority |
+
+These are proposed new browser disclosures, not existing public routes. Manager
+readback must expose OP declarations/arrival/completion: P5a referral-only readback
+cannot inform the manager of declarations. Reuse the existing manager detail panel
+and on-demand refresh after P5b authorization, with no message bus/push service or
+claim of active notification. Production has no COMPLETION source-fact kind or
+operation completed-at field; an empty-material completion writes no source fact.
+Show completed state without inventing a completion timestamp. Material fact times
+label those facts only; never infer completion time from the latest fact, arrival
+or declaration. The caller's durable command response is its own result receipt,
+not a universal Production history event. A new audit/outcome history disclosure
+would require an explicit owner-port/design proposal and is not included here.
+PLAN can retain existing P5a context selection; no
+OP customer-list expansion to unrelated PLAN/commercial grants. Manager controls
+expose only CompleteProductionOrder/CloseProductionOrder, never OP-only completion.
+
+Default page 25, maximum 100 plus sentinel; deterministic keyset paging, scoped
+filtering BEFORE LIMIT. Work filters: Station enum, order/operation ID, live order
+state and operation state. Current-route membership and exact installation,
+authority/customer scope apply in every query. Sign cursors to session, current
+role/scope, normalized filters and route; reject changed context/filter reuse.
+Refresh after competing writes; reads never promise an executable lock/claim.
+
+Reuse read snapshot composition, safe errors, CSRF/Origin/body-size/duplicate-field
+checks and final current-authority validation on private errors/success. ACT-OP
+cannot call P5a's ACT-PLAN-only reads. Reuse safe parsing/paging/store mechanics
+where appropriate, not a wholesale role widening of the Planning service. Publish
+narrow owner ports in the accepted dependency direction; host adapters share one
+REPEATABLE READ READ ONLY snapshot. Minimize customer/commercial data and actor
+identifiers; history exposes only attribution required for operational receipts,
+never sessions, private grants, contact data or internal orderBinding.
+
+P5a material browse lists AVAILABLE unissued stock; it cannot supply completion
+inputs. Inventory owns physical lifecycle/issue/origin/Ledger evidence; Production
+owns allocation, cumulative consumption and WIP/finalization evidence. New read
+ports derive per-Unit authorized remaining kg and actual stock coherently, including
+shared-source allocations, and offer only usable own-order WIP/finalization.
+Never compute a total from a truncated facts/allocation page or equate physical
+remainder to allocation capacity. Use exact owner-side aggregation with verified
+bounds; overflow/drift/missing evidence makes the whole actionable result
+unavailable. Large-history plans must prove bounded work with existing structures;
+if that fails, return with an evidence-backed index/design proposal before changes.
+No cross-module SQL writes or Balance-driven substitute for Ledger truth.
+
+Outputs currently require a location UUID and descriptive kind. Show bounded labels
+from existing authorized context where available, retain isolated UUID fallback
+and clear labels when necessary; do not invent a Location master/list, fixed
+catalogue, default location, automatic kind mapping or order-code identity. Actual
+first-go-live material/location configuration is a pilot prerequisite. The design
+can be implemented and verified using approved synthetic fixtures.
+
+### Exact completion, attributable disposition and recovery
+
+The completion form mirrors inputs, outputs, residuals, scraps and finalizeUnitIds.
+Each bounded list has at most 32 entries; outputs plus residuals at most 32. Generate
+fresh derived Unit UUIDs once in the saved intent, never per retry. Inputs carry
+actual unitId/kg; outputs carry kg/kind/locationId and actual sourceUnitIds;
+Residual carries a consumed source; Scrap carries kg/source without a stock Unit.
+Server generates batch/fact identities. No free-text claimed actor or manager.
+Preserve the accepted HTTP command admission limit of 4096 bytes and duplicate/
+depth validation, independently of larger internal kernel limits. Preflight the
+actual UTF-8 serialized envelope before saving/sending; show actionable size errors
+without dropping rows or changing quantities. The 32-entry list maxima do not imply
+that 32 inputs plus 32 derived rows fit one public HTTP request. Never split a
+single operation into multiple completion postings; one completion closes it.
+A larger P5b envelope is excluded unless separately proposed and approved with
+resource/security verification if actual workflow evidence requires it.
+Tiny pieces may be grouped under the accepted tracking grain, not mandatory
+per-piece identities. Display exact kg as strings; no binary-float calculation.
+
+Review consumed = new outputs + new Residual + Scrap exactly. Outputs become WIP
+before the last required operation, final at the last; the user cannot override
+disposition with a label. Existing intact own WIP may finalize only at that last
+operation, without being new kg or a second stock post. Inputs, outputs, residuals
+and finalized IDs are disjoint; source-subset lineage capacity remains enforced.
+Reject excess cumulative allocation/WIP consumption and stale physical stock.
+Show unconsumed original remainder separately; it remains restricted and is not
+silently returned, classified or counted in the mass balance. Applicable actual
+Coil-to-Sheet measurements use whole kg; do not generalize that to every process.
+
+No-material Station completion is supported by empty arrays when current engine
+guards permit it; do not invent quantities. Empty arrays and intact-WIP-only
+finalization need dedicated browser/PG scenarios. Distinguish nonposting activity,
+material completion, order completion and closure visibly.
+
+Residual/Scrap submission requires ACT-OP plus current same-account/customer
+ACT-PLAN productionDisposition=true, including post-lock/replay checks. OP alone
+can complete a no-leftover operation. A manager's name, separate browser approval,
+role switch or an OP declaration cannot authorize another account's posting.
+If actual factory staffing requires an OP to post leftovers based on a DIFFERENT
+manager's decision, that is an unsupported workflow requiring a separate Owner
+business/contract decision; this plan proposes no two-person approval mechanism.
+Existing policy needs no reopening for the same-account workflow.
+
+Persist an encrypted exact intent before send, including all generated identities,
+namespace independent of P5a, account/person/role/customer and complete envelope.
+Reuse proven recovery behavior via narrowly reviewed code reuse without migrating
+P5a ciphertext or a broad refactor. Same-tab interlocks span every workspace;
+cross-tab/session fencing plus server authorization/locks/idempotency govern races.
+Lost/timeout/uncertain-COMMIT remains unresolved until identical-key recovery under
+current authority; readback cannot certify that a particular intent failed.
+Retain unresolved intent through navigation and avoid duplicate sends/new UUIDs.
+
+### UI acceptance intent
+
+Keep native HTML/CSS/TypeScript and existing Persian RTL industrial tokens; no new
+framework/fonts/services/design system. Large clearly labelled primary controls,
+keyboard operation, visible unobscured focus, useful empty/loading/rejection states,
+field-linked errors and a focused multi-error summary. Retain exact entered values
+on validation failure; distinguish drafts from accepted server evidence. Unit IDs,
+kg and system timestamps use isolated LTR rendering without changing values.
+Completion review groups actual input, result/WIP, Residual, Scrap and intact-WIP
+finalization, with separate declaration and posting explanations. Show customer,
+Station/route position and affected material at confirmation. Preserve manager
+navigation and P4a-P4d interlocks; check warehouse handoff, Sales order references
+and production floor small-screen/keyboard use without expanding their permissions.
+
+Mandatory complete UI skill/governance read; local 75-file verifier PASS. Applicable
+quick-reference accessibility, touch, forms and responsive rules reviewed; generic
+local error-summary search matched Focusable Error Summary. Existing native stack
+has no matching framework-stack preset; no framework recommendation was applied.
+These are planning checks; no new UI/browser behavior was implemented or tested.
+
+### Verification proposal, sequence and Definition of Done
+
+After design and exact execution authority, implement in dependency order:
+
+1. Owner read ports and bounded coherent OP work/material/activity DTOs; scoped
+   current-role admission and read negatives before UI actions.
+2. Fixed command adapter and separately encrypted intent/recovery, then core
+   no-leftover single-route journey, arrival/declaration and manager readback.
+3. Full partial-consumption, WIP/final, multi-source/split/merge and authorized
+   leftover/finalization forms; order progress/terminal controls and error UX.
+4. Complete verification, independent reviews/fixes, accurate delivery evidence,
+   Owner software acceptance; Git/release/deployment remain separately governed.
+
+DoD requires actual Windows pinned preflight/format/lint/boundaries/typecheck/build,
+unit and complete real PostgreSQL integration root gate, actual Chromium and
+independent Engineering/API, Database, Security and QA/UX review with all required
+findings closed. Hosted CI status must be explicit; no historical proof relabelled
+as fresh execution. Check the actual isolated disposable DB, distinct restricted
+runtime/owner roles, acknowledged reset and recovery admission before DB-changing
+tests; PostgreSQL termination cause remains unresolved environmental risk.
+
+Required observable proof includes:
+- Granted/foreign/missing customer/order/operation/Unit and repeated-Station routes;
+  revoked session/role/disposition, stale cursors/routes and private-error races;
+  no OP access to Planning commercial/material browse or manager commands.
+- Arrival/declaration/referral distinct timestamps with no quantity/lifecycle post;
+  all predecessor guards, empty-material completion, explicit order start/partial/
+  completion/PLAN close; declaration after posting rejected without false success.
+- Full/partial allocation consumption, own WIP carry-forward/finalization,
+  multi-parent capacity, exact mass balance, source/stock overflow, foreign WIP,
+  duplicate derived IDs and no invented loss, second Scrap stock-out or return.
+- Real-PG simultaneous same/different-key/principal completions and overlapping
+  material, issue/reservation/dispatch competition; current grants rechecked after
+  lock waits; audit/outcome/Inventory failures, actual process crash and uncertain
+  COMMIT recover the same key with atomic facts/Units/Ledger/Balance/audit/outcome.
+- Actual Chromium personal OP and permitted dual-grant disposition journeys,
+  manager readback, saved-intent reload/relogin/lost-response and competing-tab
+  negatives; keyboard/focus/Tab, RTL timestamps, mobile/desktop 200%/400% reflow,
+  accessible field errors and P4a-P5a navigation/interlock regressions.
+
+D2 proposal for approval: reuse P5a's absolute API p95<=2s/p99<=4s and browser
+view/full lookup p95<=3s/p99<=6s, zero correctness/isolation failures. Five-minute
+writer baseline, five-minute 20-lookups/min normal and 40/min peak, 20 sessions
+(19 HTTP + one actual Chromium), 100/200 lookups with 5/10 actual browser journeys
+included. Use independent valid stateful fixtures: each of eight proposed commands
+once/minute, plus unchanged P5a and Sales/Receiving/reservation/Dispatch writer
+classes at their approved baseline rates/budgets; never count rejected impossible
+state transitions as successful workload. Retain raw samples/counts/pacing/locks/
+plans and distinguish sparse command tails from population estimates.
+
+History/skew: reuse 20000 orders across ten customers and 20000 allocations,
+10000 under one selected order, interleaved foreign rows, 1/4/16-operation routes
+and repeated Stations; 30 additional lookups. Add the largest valid completion fitting the unchanged 4096-byte HTTP envelope
+as success/performance proof, plus list-limit and 32-input/32-derived oversize
+rejection cases. Exercise large paged activity/consumption histories with
+incomplete/overflow negatives. Verify every completion effect atomically, including high-contention
+and permitted no-material paths. Existing indexes first; no silent schema/index,
+threshold change, workload reduction or factory-capacity claim. Retain P5a accepted
+snapshot/evidence; a changed shared surface requires affected regression plus the
+final mandatory gate, not reopening accepted P5a business decisions.
+
+### Only required Owner decisions and current readiness
+
+**D1 — approve this bounded functional/disclosure design:** personal exact-customer
+OP Station-filtered work visibility (not station ACL/assigned-person queue), minimal
+OP material/WIP/activity reads and PLAN manager readback/terminal controls; unchanged
+commands and same-account disposition. This is new browser disclosure approval,
+not a claim that a new business policy is required. If station-only access,
+personnel assignment, automatic referral enforcement or separate-manager approval
+is actually mandatory, identify that requirement before approving this design;
+those unsupported branches require their own bounded decision and contract work.
+
+**D2 — approve the verification/workload proposal above.** Then prepare exact P5b
+implementation path/command manifest and required matching governance authority;
+do not begin runtime/API/SQL/UI/test implementation from discovery permission.
+Routine owner-port/DTO/UX implementation choices within approved D1 need no repeated
+Owner approval. New schema/index/dependency or changed policy still needs separate
+explicit authority if evidence demonstrates it is necessary.
+
+The core slice is technically design-ready on existing business contracts; no
+unresolved normal mass-balance/route/disposition business rule was found that
+requires guessing. It is NOT implementation-authorized, operationally configured,
+software accepted or pilot-ready. Catalogue/location setup and actual people/grants
+remain factory preparation; no named personnel are fabricated. Separate immutable
+P5a acceptance archival path approval is documented in P5a delivery and does not
+block this discovery. Independent planning review and closure: PASS, 2026-11-17.
+`p5b_plan_review` independently inspected Engineering/API/Database/Security contracts
+and acceptance controls; `p5b_ux_plan_review` independently inspected QA/UX/factory
+source trace and verification feasibility. Both rechecked corrected text and closed
+all required findings: explicit completion-state versus source-timestamp provenance,
+and 4096-byte HTTP success/oversize boundaries with no split posting. These are
+static planning reviews, not product/runtime/browser verification or software
+acceptance. Local skill verification passed all 75 files; all 880 local file
+references in the seven closure/planning pages resolve; git diff --check passed.
+Read-only closure rechecked 83 source/compiled hashes and the compact source digest;
+protected gate/unlock hashes and retained evidence are unchanged. No product suites,
+DB changes, Git writes or optional P5a improvements were performed.
+
 
 ## Current P4d — software accepted; not deployed
 

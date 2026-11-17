@@ -726,6 +726,67 @@ export class SalesService {
       })),
     });
   }
+  /** Narrow browser-only MAKE projection; no Sales write authority is conferred. */
+  async planningRead(
+    context: SalesContext,
+    kind: 'customer' | 'orders' | 'order',
+    id: string | undefined,
+    afterId?: string,
+    take = 26,
+  ): Promise<unknown> {
+    if (
+      context.actor.actorRole !== 'ACT-PLAN' ||
+      context.actor.temporary === true ||
+      !validUuid(context.actor.customerScope) ||
+      !(await this.policy.canReadPlanning?.(context)) ||
+      (id !== undefined && !validUuid(id)) ||
+      (afterId !== undefined && !validUuid(afterId))
+    )
+      reject('GUARD_ACTOR', 'Planning read admission required');
+    if (kind === 'customer') {
+      if (id !== context.actor.customerScope) reject('GUARD_ACTOR', 'Planning customer differs');
+      const customer = await this.store.customer(context, id);
+      return { customerId: id, displayName: customer?.displayName ?? id };
+    }
+    if (kind === 'orders') {
+      if (!this.store.planningOrders || ![11, 26, 51].includes(take))
+        throw new TechnicalError('incompatible');
+      const rows = await this.store.planningOrders(context, id, afterId, take);
+      if (rows.some((r) => r.validBinding !== true)) throw new TechnicalError('incompatible');
+      return rows.map(({ orderId, state, confirmedAt }) => ({ orderId, state, confirmedAt }));
+    }
+    if (kind !== 'order' || !validUuid(id) || !this.store.reservationAssessment)
+      throw new TechnicalError('incompatible');
+    const order = await this.store.order(context, id);
+    if (
+      !order ||
+      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
+      !order.confirmedAssessmentId ||
+      !validTime(order.confirmedAt)
+    )
+      return undefined;
+    const assessment = await this.store.reservationAssessment(
+      context,
+      order.confirmedAssessmentId,
+      context.actor.customerScope,
+    );
+    if (!assessment || assessment.state !== 'RECORDED' || assessment.mode !== 'MAKE')
+      return undefined;
+    if (assessment.orderId !== order.id || assessment.orderBinding !== order.binding)
+      throw new TechnicalError('incompatible');
+    return frozen({
+      orderId: order.id,
+      customerId: order.customerId,
+      state: order.state,
+      confirmedAt: order.confirmedAt!,
+      items: order.items.map(({ id, type, demandedKg, allowPartialShipment }) => ({
+        id,
+        type,
+        demandedKg,
+        allowPartialShipment,
+      })),
+    });
+  }
   /** Narrow MAKE demand port; never trusts finished-stock availability or changes Sales on registration. */
   async productionDemand(
     supplied: SalesContext,

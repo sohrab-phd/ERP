@@ -53,6 +53,14 @@ export interface FulfillmentAssessment {
 }
 /** Sales-owned persistence; all lookups are customer-scoped on the supplied transaction. */
 export interface SalesStore {
+  planningOrders?(
+    context: SalesContext,
+    orderId: string | undefined,
+    afterId: string | undefined,
+    take: number,
+  ): Promise<
+    readonly { orderId: string; state: string; confirmedAt: string; validBinding: boolean }[]
+  >;
   shippingOrders?(
     context: SalesContext,
     orderId: string | undefined,
@@ -144,6 +152,7 @@ export interface ProductionDemandView {
   items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
 }
 export interface SalesPolicy {
+  canReadPlanning?(context: SalesContext): Promise<boolean>;
   canReadShipping?(context: SalesContext): Promise<boolean>;
   canReadReservationDemand?(context: SalesContext): Promise<boolean>;
   canRecordInvoiceEvidence?(context: SalesContext): Promise<boolean>;

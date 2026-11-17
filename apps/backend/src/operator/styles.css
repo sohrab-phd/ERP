@@ -515,6 +515,48 @@ footer {
   border: 1px solid #8baba0;
   min-width: 0;
 }
+.production-workspace section {
+  margin-block: 20px;
+  padding: 16px;
+  border: 1px solid #8baba0;
+  min-width: 0;
+}
+.production-workspace button {
+  margin-inline-end: 8px;
+  margin-block: 6px;
+}
+.production-workspace label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 12px;
+}
+.production-workspace .exact-value {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  margin-inline: 6px;
+}
+.production-workspace li,
+.production-workspace p {
+  overflow-wrap: anywhere;
+}
+.production-workspace .production-allocation {
+  border-block-end: 1px solid #8baba0;
+  padding-block: 12px;
+}
+@media (max-width: 600px) {
+  .production-workspace section {
+    padding: 10px;
+  }
+  .production-workspace label > input,
+  .production-workspace label > select {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
 .shipping-workspace section > button {
   margin-inline-end: 8px;
   margin-block: 6px;

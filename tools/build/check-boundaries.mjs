@@ -44,6 +44,13 @@ for (const file of files) {
     'inventory-shipping-read-store.ts',
   );
   const shippingDocumentRead = ownerSelectSource(file, source.text, 'shipping-read-store.ts');
+  // APR-057 admits only these exact owner SELECT adapters, preserving all writers.
+  const inventoryProductionRead = ownerSelectSource(
+    file,
+    source.text,
+    'inventory-production-discovery-store.ts',
+  );
+  const productionDocumentRead = ownerSelectSource(file, source.text, 'production-read-store.ts');
   const check = (value) => {
     if (!ts.isStringLiteralLike(value)) {
       issues.push(relative(root, file) + ': nonliteral import');
@@ -71,6 +78,8 @@ for (const file of files) {
           'production-store.ts',
           'inventory-production-store.ts',
           'inventory-discovery-store.ts',
+          'inventory-production-discovery-store.ts',
+          'production-read-store.ts',
         ].some((name) => target === resolve('apps/backend/src/infrastructure/postgresql', name)) &&
         file.startsWith(resolve('apps/backend/src') + sep) &&
         file !== resolve('apps/backend/src/composition-root.ts')
@@ -123,6 +132,7 @@ for (const file of files) {
       file.startsWith(resolve('apps/backend/src') + sep) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-store.ts') &&
       !inventoryShippingRead &&
+      !inventoryProductionRead &&
       !discoveryRead(file, node.text) &&
       !(
         file ===
@@ -137,6 +147,7 @@ for (const file of files) {
       /\binventory\.material_lot\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-receipt-store.ts') &&
+      !inventoryProductionRead &&
       !discoveryRead(file, node.text)
     )
       issues.push(relative(root, file) + ': inventory origin SQL outside persistence owner');
@@ -204,6 +215,7 @@ for (const file of files) {
       /\binventory\.reservation_request\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       !inventoryShippingRead &&
+      !inventoryProductionRead &&
       file !==
         resolve('apps/backend/src/infrastructure/postgresql/inventory-reservation-store.ts') &&
       !(
@@ -232,6 +244,7 @@ for (const file of files) {
         node.text,
       ) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
+      !productionDocumentRead &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/production-store.ts')
     )
       issues.push(relative(root, file) + ': Production SQL outside owner');
@@ -239,6 +252,7 @@ for (const file of files) {
       (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       /\binventory\.production_(issue|origin)\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
+      !inventoryProductionRead &&
       file !==
         resolve('apps/backend/src/infrastructure/postgresql/inventory-production-store.ts') &&
       !discoveryRead(file, node.text)

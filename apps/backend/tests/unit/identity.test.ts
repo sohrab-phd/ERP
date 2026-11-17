@@ -6,7 +6,11 @@ import {
   validatePassword,
   humanRoles,
   IdentityError,
+  IdentityService,
+  type IdentityStore,
 } from '../../src/modules/identity/index.js';
+import { randomUUID } from 'node:crypto';
+import type { TransactionPort } from '@navard/shared-kernel';
 
 void test('password validation counts Unicode code points and bounds UTF8 bytes without truncation', () => {
   for (const invalid of [
@@ -83,4 +87,24 @@ void test('human role vocabulary excludes shared operator, service inventory and
   );
   for (const role of ['ACT-QC', 'ACT-IPS', 'admin', 'operator', 'station'])
     assert.ok(!humanRoles.some((actual) => actual === role));
+});
+
+void test('Planning opaque reader rejects structurally forged principals before persistence', async () => {
+  const service = new IdentityService(
+    {} as IdentityStore,
+    {} as TransactionPort,
+    randomUUID(),
+    randomUUID(),
+  );
+  const forged = {
+    installationId: randomUUID(),
+    authorityScopeId: randomUUID(),
+    accountId: randomUUID(),
+    personId: randomUUID(),
+    sessionDigest: '0'.repeat(64),
+  };
+  await assert.rejects(
+    service.authorizePlanningReader(forged),
+    (error: unknown) => error instanceof IdentityError && error.kind === 'forbidden',
+  );
 });

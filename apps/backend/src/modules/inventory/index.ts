@@ -10,3 +10,4 @@ export * from './discovery.js';
 export * from './sales-discovery.js';
 export * from './reservation-reads.js';
 export * from './shipping-reads.js';
+export * from './production-discovery.js';

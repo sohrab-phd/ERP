@@ -29,6 +29,28 @@ function record<T>(row: object | undefined): T | undefined {
 }
 /** All resource lookups bind installation, authority AND customer; only Sales writes these records. */
 export class PostgresSalesStore implements SalesStore {
+  async planningOrders(
+    ctx: SalesContext,
+    orderId: string | undefined,
+    afterId: string | undefined,
+    take: number,
+  ) {
+    const result = await transactionClient(ctx.transaction).query<{
+      orderId: string;
+      state: string;
+      confirmedAt: Date;
+      validBinding: boolean;
+    }>(
+      `SELECT o.order_id AS "orderId",o.state,o.confirmed_at AS "confirmedAt",(a.order_id=o.order_id AND a.order_binding=o.binding) AS "validBinding" FROM sales.sales_order o
+       JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.customer_id,a.assessment_id)=(o.installation_id,o.authority_scope,o.customer_id,o.confirmed_assessment_id)
+       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.customer_id=$3 AND o.state IN('CONFIRMED','IN_PRODUCTION')
+       AND a.state='RECORDED' AND a.fulfillment_mode='MAKE'
+       AND ($4::uuid IS NULL OR o.order_id=$4) AND ($5::uuid IS NULL OR o.order_id>$5)
+       ORDER BY o.order_id LIMIT $6`,
+      [...scope(ctx), orderId ?? null, afterId ?? null, take],
+    );
+    return result.rows.map((r) => ({ ...r, confirmedAt: r.confirmedAt.toISOString() }));
+  }
   async shippingOrders(
     ctx: SalesContext,
     orderId: string | undefined,

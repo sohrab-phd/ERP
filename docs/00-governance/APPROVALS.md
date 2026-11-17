@@ -3,15 +3,47 @@ id: GOV-APPROVALS-001
 title: Approval and Checkpoint Register
 phase: 00-governance
 status: in_review
-version: 0.45.2
+version: 0.45.3
 owners: [project-sponsor, chief-solution-architect]
-depends_on: [APR-056, APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
-last_reviewed: 2026-11-16
+depends_on: [APR-057, APR-056, APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-GATES-001]
+last_reviewed: 2026-11-17
 approval: null
 supersedes: null
 ---
 
 # Approval and Checkpoint Register
+
+## Current P5a accepted; P5b discovery and detailed planning authorized
+
+**P5a SOFTWARE ACCEPTED BY OWNER on 2026-11-17; NOT DEPLOYED.** The actual
+Owner issued **OWNER DIRECTIVE — FORMAL P5a SOFTWARE ACCEPTANCE AND NEXT-PHASE
+AUTHORIZATION** after reviewing the final delivery and evidence integrity under
+[APR-057](approved-baselines/APR-057-p5a-production-planning-ui-implementation-authorization.md).
+The [P5a delivery record](../12-implementation-planning/P5A_PRODUCTION_PLANNING_DELIVERY.md#formal-owner-software-acceptance--2026-11-17)
+records the exact accepted snapshot, evidence, limits and closure procedure.
+Accepted local results: 374 unit tests, 464 real PostgreSQL integration tests,
+15 actual Chromium journeys, complete final-candidate D2, accessibility/reflow,
+and independent Engineering/API, Database, Security and QA/UX reviews with required
+findings closed. Closure read-only verification matched all 83 source/compiled
+entries and the report's source digest. These are retained results, not fresh test
+runs. Hosted CI was not executed. Historical PostgreSQL control-event termination
+cause remains unresolved operational/environmental risk.
+
+**P5b discovery and detailed planning ONLY are authorized immediately.** The
+[maintained P5b plan](../12-implementation-planning/IMPLEMENTATION_BACKLOG.md#p5b-personal-operator-execution--discovery-and-detailed-plan)
+reuses accepted Production contracts; implementation awaits design/governance
+approval and exact matching controls. P5c implementation is not authorized.
+No staging, commit, push, release, deployment, production database changes,
+factory pilot/UAT, P5a expansion or optional improvements are authorized.
+P4a deployment gate remains OPEN; P4d remains accepted/NOT DEPLOYED.
+
+Current APR-057 gate/unlock and immutable approval baselines remain untouched.
+The standalone immutable acceptance record is pending a separate one-path unlock
+addition proposed in P5a delivery; the actual Owner acceptance itself is recorded
+here and is effective. Existing allowed documentation paths suffice for this
+recording and P5b planning. Earlier scope sections retain historical context;
+this latest actual Owner decision controls current status.
+
 
 ## Current P4d Owner software acceptance — 2026-11-16
 

@@ -18,6 +18,8 @@ const assets = new Map([
   ['/operator/reservation-intent.js', ['reservation-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/shipping.js', ['shipping.js', 'text/javascript; charset=utf-8']],
   ['/operator/shipping-intent.js', ['shipping-intent.js', 'text/javascript; charset=utf-8']],
+  ['/operator/production.js', ['production.js', 'text/javascript; charset=utf-8']],
+  ['/operator/production-intent.js', ['production-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ]);
 export function browserHeaders(response: ServerResponse, secure: boolean) {
@@ -45,6 +47,7 @@ export function createBrowserHandler(
     sales?: Handler;
     reservations?: Handler;
     shipping?: Handler;
+    production?: Handler;
   },
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -121,6 +124,17 @@ export function createBrowserHandler(
           '/shipping/v1/shipments/detail',
           '/shipping/v1/commands',
         ].includes(route);
+      const production =
+        handlers.production !== undefined &&
+        [
+          '/production/v1/customers/query',
+          '/production/v1/demand/query',
+          '/production/v1/demand/detail',
+          '/production/v1/orders/query',
+          '/production/v1/orders/detail',
+          '/production/v1/materials/query',
+          '/production/v1/commands',
+        ].includes(route);
       if (
         !identity &&
         !inbound &&
@@ -128,7 +142,8 @@ export function createBrowserHandler(
         !inventory &&
         !sales &&
         !reservations &&
-        !shipping
+        !shipping &&
+        !production
       ) {
         respond(response, 404, { error: 'not-found' });
         request.resume();
@@ -154,7 +169,9 @@ export function createBrowserHandler(
                   ? handlers.reservations!
                   : shipping
                     ? handlers.shipping!
-                    : handlers.receiving
+                    : production
+                      ? handlers.production!
+                      : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

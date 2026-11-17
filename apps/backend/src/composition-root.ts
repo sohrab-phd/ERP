@@ -13,6 +13,19 @@ import { ShippingReadCursors } from './transport/shipping-cursors.js';
 import { createShippingBrowserHandler } from './transport/shipping-browser-http.js';
 import type { ShippingBrowserPrincipal } from './modules/identity/index.js';
 import { IdentityError } from './modules/identity/index.js';
+import {
+  ProductionBrowserReads,
+  ProductionReadError,
+  parseProductionRead,
+  type ProductionReadContext,
+  type ProductionReadKind,
+} from './modules/production/index.js';
+import { InventoryProductionDiscoveryService } from './modules/inventory/index.js';
+import { PostgresInventoryProductionDiscoveryStore } from './infrastructure/postgresql/inventory-production-discovery-store.js';
+import { PostgresProductionReadStore } from './infrastructure/postgresql/production-read-store.js';
+import { ProductionReadCursors } from './transport/production-cursors.js';
+import { createProductionBrowserHandler } from './transport/production-browser-http.js';
+import type { PlanningBrowserPrincipal } from './modules/identity/index.js';
 
 import { randomUUID } from 'node:crypto';
 import {
@@ -226,6 +239,7 @@ export function compose(config: Readonly<Config>) {
   const salesStore = new PostgresSalesStore();
   const reservationReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
   const shippingReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
+  const planningReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
   const salesCurrent = (ctx: SalesContext, customerId = ctx.actor.customerScope) =>
     ctx.actor.actorRole === 'ACT-SALES' &&
     validUuid(customerId) &&
@@ -385,6 +399,13 @@ export function compose(config: Readonly<Config>) {
       readStock: (ctx, ids) => inventory.availability(ctx, ids),
     },
     {
+      canReadPlanning: (ctx) =>
+        Promise.resolve(
+          planningReadAdmissions.get(ctx.transaction) === ctx.actor &&
+            ctx.actor.actorRole === 'ACT-PLAN' &&
+            ctx.actor.temporary !== true &&
+            validUuid(ctx.actor.customerScope),
+        ),
       canReadShipping: (ctx) =>
         Promise.resolve(
           shippingReadAdmissions.get(ctx.transaction) === ctx.actor &&
@@ -1646,6 +1667,200 @@ export function compose(config: Readonly<Config>) {
     return response;
   };
 
+  const planningReadTransactions = new PostgresTransactions(pool, {
+    deadlineMs: 8000,
+    acquireTimeoutMs: 5000,
+    statementTimeoutMs: 4000,
+    lockTimeoutMs: 1000,
+  });
+  const planningSalesContext = (ctx: ProductionReadContext, id: string): SalesContext => ({
+    ...ctx,
+    request: {
+      command: 'planning-read:query',
+      contract_version: 1,
+      idempotency_key: randomUUID(),
+      target: { kind: 'query', id },
+      payload: {},
+      preconditions: {},
+    },
+  });
+  const planningInventory = new InventoryProductionDiscoveryService(
+    new PostgresInventoryProductionDiscoveryStore(),
+    (ctx, id) => planningBrowserReads.materialReadAllowed(ctx, id),
+  );
+  const planningBrowserReads: ProductionBrowserReads = new ProductionBrowserReads(
+    new PostgresProductionReadStore(),
+    {
+      demand: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'order', id),
+      demandList: (ctx, id, after, take) =>
+        sales.planningRead(
+          planningSalesContext(ctx, id ?? ctx.actor.customerScope!),
+          'orders',
+          id,
+          after,
+          take,
+        ),
+      materials: (ctx, id, unitId, after, take) =>
+        planningInventory.discover(ctx, id, unitId, after, take),
+    },
+    (ctx) => planningReadAdmissions.get(ctx.transaction) === ctx.actor,
+  );
+  const planningCursors = new ProductionReadCursors(
+    config.browser?.secret ?? randomUUID(),
+    config.browser?.origin ?? '',
+  );
+  const productionReadQuery = async (
+    kind: ProductionReadKind,
+    raw: unknown,
+    principal: PlanningBrowserPrincipal,
+    customerId: string | undefined,
+    signal: AbortSignal,
+  ) => {
+    const input = parseProductionRead(kind, raw),
+      roster = kind === 'customers/query';
+    if ((roster && customerId !== undefined) || (!roster && !validUuid(customerId)))
+      throw new ProductionReadError(400, 'invalid');
+    const binding = planningCursors.binding({
+      principal,
+      actorRole: 'ACT-PLAN',
+      customerId: customerId ?? null,
+      kind,
+      input: { ...input, cursor: null },
+      policy: 1,
+    });
+    const cursor = planningCursors.read(input.cursor, binding);
+    let freshCustomers = customerId ? [customerId] : [];
+    await identity.authorizePlanningReader(principal, freshCustomers, undefined, signal);
+    const actor = customerId
+      ? await identity.planningContext(principal, customerId, signal)
+      : undefined;
+    const tx = await planningReadTransactions.begin('read-snapshot', signal);
+    let result: unknown, failure: unknown, snapshotAt: string | undefined;
+    try {
+      snapshotAt = (await tx.decisionTime()).toISOString();
+      await identity.authorizePlanningReader(principal, freshCustomers, tx.context);
+      if (roster) {
+        const candidates = await identity.planningCustomers(
+          principal,
+          cursor.afterId,
+          input.limit + 1,
+          input.filters.customerId,
+          tx.context,
+        );
+        freshCustomers = candidates.map((r) => r.customerId);
+        const rows = [];
+        for (const r of candidates) {
+          const member = await identity.planningContext(
+            principal,
+            r.customerId,
+            signal,
+            tx.context,
+          );
+          planningReadAdmissions.set(tx.context, member);
+          rows.push(
+            await sales.planningRead(
+              planningSalesContext({ actor: member, transaction: tx.context }, r.customerId),
+              'customer',
+              r.customerId,
+            ),
+          );
+        }
+        result = rows;
+      } else {
+        planningReadAdmissions.set(tx.context, actor!);
+        result = await Promise.race([
+          planningBrowserReads.query(
+            { actor: actor!, transaction: tx.context },
+            kind,
+            input,
+            cursor.afterId,
+          ),
+          tx.aborted,
+        ]);
+      }
+      await tx.commit();
+    } catch (error) {
+      failure = error;
+      try {
+        await tx.rollback();
+      } catch {
+        /* unavailable */
+      }
+    } finally {
+      planningReadAdmissions.delete(tx.context);
+      await tx.release();
+    }
+    // Reevaluate outside the released RR snapshot for success AND private errors.
+    signal.throwIfAborted();
+    await identity.authorizePlanningReader(principal, freshCustomers, undefined, signal);
+    signal.throwIfAborted();
+    if (failure !== undefined) {
+      if (failure instanceof IdentityError || failure instanceof ProductionReadError) throw failure;
+      throw new ProductionReadError(503, 'unavailable');
+    }
+    if (result === undefined || !snapshotAt) throw new ProductionReadError(503, 'unavailable');
+    const page = (rows: unknown, key: string) => {
+      if (!Array.isArray(rows) || rows.length > input.limit + 1)
+        throw new ProductionReadError(503, 'unavailable');
+      let previous = cursor.afterId ?? '';
+      const records: Record<string, unknown>[] = [];
+      for (const raw of rows as unknown[]) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+          throw new ProductionReadError(503, 'unavailable');
+        const row = raw as Record<string, unknown>;
+        const id = row[key];
+        if (!validUuid(id) || id <= previous) throw new ProductionReadError(503, 'unavailable');
+        previous = id;
+        records.push(row);
+      }
+      const items = records.slice(0, input.limit);
+      return {
+        items,
+        ...(rows.length > input.limit
+          ? {
+              nextCursor: planningCursors.next(
+                items.at(-1)![key] as string,
+                cursor.issuedAt,
+                binding,
+              ),
+            }
+          : {}),
+      };
+    };
+    let data: unknown = result;
+    if (kind.endsWith('/query'))
+      data = page(
+        result,
+        roster
+          ? 'customerId'
+          : kind === 'demand/query'
+            ? 'orderId'
+            : kind === 'materials/query'
+              ? 'unitId'
+              : 'id',
+      );
+    if (kind === 'orders/detail') {
+      const detail = result as Record<string, unknown>,
+        allocations = detail.allocations as { items: unknown };
+      data = { ...detail, allocations: page(allocations.items, 'id') };
+    }
+    const response = {
+      data,
+      observation: {
+        snapshotAt,
+        respondedAt: new Date(Math.max(Date.now(), Date.parse(snapshotAt))).toISOString(),
+        consistency: 'PAGE_SNAPSHOT',
+      },
+    };
+    if (Buffer.byteLength(JSON.stringify(response)) > 131072)
+      throw new ProductionReadError(503, 'unavailable');
+    return response;
+  };
+  const productionBrowser = createProductionBrowserHandler({
+    identity,
+    command,
+    query: productionReadQuery,
+  });
   const identityHandler = createIdentityHandler(identity);
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
   const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
@@ -1665,6 +1880,7 @@ export function compose(config: Readonly<Config>) {
                 command,
                 query: shippingBrowserQuery,
               }),
+              production: productionBrowser,
               reservations: createReservationBrowserHandler({
                 identity,
                 command,
@@ -1696,6 +1912,8 @@ export function compose(config: Readonly<Config>) {
     registry: ports.registry,
     production,
     productionQuery,
+    productionReadQuery,
+    productionBrowser,
     genealogyQuery,
     identity,
     inventory,

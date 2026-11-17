@@ -47,6 +47,11 @@ const files = [
   'production-recovery',
   'production-security',
   'production-integrity',
+  'production-planning-reads',
+  'production-planning-browser',
+  'production-planning-recovery',
+  'production-planning-concurrency',
+  'production-planning-security',
   'genealogy',
   'genealogy-security',
 ].map((f) => 'apps/backend/dist/tests/integration/' + f + '.test.js');

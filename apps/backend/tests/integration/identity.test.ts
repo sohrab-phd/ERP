@@ -54,6 +54,79 @@ async function personal(service: IdentityService, admin: string, username = 'fix
   return { accountId, personId, token: (await service.login(username, password)).token };
 }
 
+void test('Planning browser capabilities admit exact personal grants, bounded roster and fresh revocation without broad grant disclosure', async () => {
+  await withDatabase(async (db) => {
+    const { service, admin } = await setup(db),
+      user = await personal(service, admin, 'fixture.planner');
+    await service.setGrant(admin, {
+      accountId: user.accountId,
+      actorRole: 'ACT-PLAN',
+      enabled: true,
+    });
+    assert.equal((await service.browserSelf(user.token)).hasCustomerPlanning, false);
+    const initial = await service.planningReader(user.token);
+    await assert.rejects(service.authorizePlanningReader(initial), denied('forbidden'));
+    const customers = [randomUUID(), randomUUID(), randomUUID()].sort();
+    for (const customerScope of customers)
+      await service.setGrant(admin, {
+        accountId: user.accountId,
+        actorRole: 'ACT-PLAN',
+        customerScope,
+        enabled: true,
+      });
+    const self = await service.browserSelf(user.token);
+    assert.equal(self.hasCustomerPlanning, true);
+    assert.equal(
+      self.grants.some((g) => g.actorRole === 'ACT-PLAN'),
+      false,
+    );
+    const principal = await service.planningReader(user.token);
+    await service.authorizePlanningReader(principal, [customers[0]!]);
+    await assert.rejects(
+      service.authorizePlanningReader({ ...principal }, [customers[0]!]),
+      denied('forbidden'),
+    );
+    await assert.rejects(
+      service.authorizePlanningReader(principal, [randomUUID()]),
+      denied('forbidden'),
+    );
+    const tx = await db.transactions.begin();
+    try {
+      assert.deepEqual(
+        await service.planningCustomers(principal, undefined, 11, undefined, tx.context),
+        customers.map((customerId) => ({ customerId })),
+      );
+      assert.deepEqual(
+        await service.planningCustomers(principal, customers[0], 11, customers[2], tx.context),
+        [{ customerId: customers[2] }],
+      );
+      await tx.commit();
+    } finally {
+      await tx.release();
+    }
+    const context = await service.planningContext(principal, customers[0]!);
+    assert.equal(context.actorRole, 'ACT-PLAN');
+    assert.equal(await service.isCurrent(context), true);
+    await service.setGrant(admin, {
+      accountId: user.accountId,
+      actorRole: 'ACT-PLAN',
+      customerScope: customers[0]!,
+      enabled: false,
+    });
+    assert.equal(await service.isCurrent(context), false);
+    await assert.rejects(
+      service.authorizePlanningReader(principal, [customers[0]!]),
+      denied('forbidden'),
+    );
+    await service.authorizePlanningReader(principal, [customers[1]!]);
+    await service.logout(user.token);
+    await assert.rejects(
+      service.authorizePlanningReader(principal, [customers[1]!]),
+      denied('unauthenticated'),
+    );
+  });
+});
+
 void test('personal sessions store only digests, attribute distinct humans, and logout/revocation remove access', async () => {
   await withDatabase(async (db) => {
     const { service, admin, personId } = await setup(db);
