@@ -20,6 +20,8 @@ const assets = new Map([
   ['/operator/shipping-intent.js', ['shipping-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/production.js', ['production.js', 'text/javascript; charset=utf-8']],
   ['/operator/production-intent.js', ['production-intent.js', 'text/javascript; charset=utf-8']],
+  ['/operator/execution.js', ['execution.js', 'text/javascript; charset=utf-8']],
+  ['/operator/execution-intent.js', ['execution-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/styles.css', ['styles.css', 'text/css; charset=utf-8']],
 ]);
 export function browserHeaders(response: ServerResponse, secure: boolean) {
@@ -48,6 +50,7 @@ export function createBrowserHandler(
     reservations?: Handler;
     shipping?: Handler;
     production?: Handler;
+    execution?: Handler;
   },
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -124,6 +127,16 @@ export function createBrowserHandler(
           '/shipping/v1/shipments/detail',
           '/shipping/v1/commands',
         ].includes(route);
+      const execution =
+        handlers.execution !== undefined &&
+        [
+          '/production-execution/v1/customers/query',
+          '/production-execution/v1/work/query',
+          '/production-execution/v1/work/detail',
+          '/production-execution/v1/materials/query',
+          '/production-execution/v1/activity/query',
+          '/production-execution/v1/commands',
+        ].includes(route);
       const production =
         handlers.production !== undefined &&
         [
@@ -143,7 +156,8 @@ export function createBrowserHandler(
         !sales &&
         !reservations &&
         !shipping &&
-        !production
+        !production &&
+        !execution
       ) {
         respond(response, 404, { error: 'not-found' });
         request.resume();
@@ -169,9 +183,11 @@ export function createBrowserHandler(
                   ? handlers.reservations!
                   : shipping
                     ? handlers.shipping!
-                    : production
-                      ? handlers.production!
-                      : handlers.receiving
+                    : execution
+                      ? handlers.execution!
+                      : production
+                        ? handlers.production!
+                        : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

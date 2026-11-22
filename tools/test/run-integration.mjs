@@ -48,6 +48,8 @@ const files = [
   'production-security',
   'production-integrity',
   'production-planning-reads',
+  'production-execution-browser',
+  'production-execution-reads',
   'production-planning-browser',
   'production-planning-recovery',
   'production-planning-concurrency',

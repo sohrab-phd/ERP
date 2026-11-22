@@ -13,6 +13,42 @@ supersedes: null
 
 # Current Phase Authorization
 
+## Standing development authorization — latest Owner directive
+
+The actual Owner's **FINAL PROJECT OWNER DIRECTIVE — Simplify Development and
+Resume Implementation** supersedes recurring milestone APR/unlock/reconciliation
+ceremonies and stops all Git Helper proposals. Standing authorization covers
+normal implementation, testing, independent review, incremental commits and
+continuation within the established roadmap; the only active delivery target is
+DEMO_GATE_P5B_INTEGRATED_UI. Do not begin P5c before that demo gate or resume
+post-demo expansion without explicit Owner direction. Preserve the Pilot roadmap.
+
+The Owner authorizes retirement of the redundant milestone gate through one
+manual change: replace `.cursor/hooks.json` with
+`{"version":1,"hooks":{"preToolUse":[],"beforeShellExecution":[]}}`.
+**RETIREMENT APPLIED BY OWNER AND VERIFIED.** Both Cursor registration arrays
+and the project Codex PreToolUse array were inspected empty after the Owner
+reported the manual change. No protected file was edited by Codex. After removal of those Cursor
+registrations, the old gate/unlock/APR packages remain historical records, not
+routine implementation prerequisites. Do not activate replacement hooks or delete
+history. Existing protected files remain human-only; no agent changes them.
+
+Implement -> Test -> Review -> Commit -> Continue. Keep application authentication,
+authorization/customer isolation, module ownership, ACT-IPS-only inventory posting,
+Ledger/Balance integrity, exact kg/mass balance, nonnegative stock, PostgreSQL
+transactions, recovery/audit, Windows verification and independent reviews intact.
+No destructive Git/history rewrite, unsupported business rules or security-sensitive
+expansion is implied. Use ordinary permitted Git; provide manual commit commands
+if necessary without blocking software development. No new approval template,
+authorization tool or milestone-specific ceremony is required by this directive.
+
+## Active demo implementation
+
+The product baseline is `d0e8e604b0af26e647b5d9edc69ba12a4a2b8cec`. The Owner confirmed
+existing customer-scoped ACT-OP access to Station-routed work. See [P5b delivery
+evidence](../12-implementation-planning/IMPLEMENTATION_BACKLOG.md#p5b-implementation-and-rehearsal-evidence--2026-11-22)
+for the implementation, rehearsal and remaining checks.
+
 ## Current P5a accepted; P5b discovery and detailed planning authorized
 
 **P5a SOFTWARE ACCEPTED BY OWNER on 2026-11-17; NOT DEPLOYED.** The actual

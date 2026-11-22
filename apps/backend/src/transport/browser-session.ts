@@ -117,6 +117,7 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
       hasCustomerSales: session.hasCustomerSales === true,
       hasCustomerShipping: session.hasCustomerShipping === true,
       hasCustomerPlanning: session.hasCustomerPlanning === true,
+      hasCustomerExecution: session.hasCustomerExecution === true,
       ...(grants.some((g) => g.actorRole === 'ACT-WH') && a.config.receivingLocation
         ? { receivingLocation: a.config.receivingLocation }
         : {}),
@@ -124,7 +125,8 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
       ...(grants.length ||
       session.hasCustomerSales === true ||
       session.hasCustomerShipping === true ||
-      session.hasCustomerPlanning === true
+      session.hasCustomerPlanning === true ||
+      session.hasCustomerExecution === true
         ? {
             recoveryKey: mac(
               a.config,

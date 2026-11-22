@@ -13,6 +13,17 @@ supersedes: null
 
 # Architecture Documentation Index
 
+## Current revised P5b integrated demo gate — 2026-11-17
+
+The Owner authorized **DEMO_GATE_P5B_INTEGRATED_UI** under
+[standing development authority](00-governance/CURRENT_PHASE.md#standing-development-authorization--latest-owner-directive).
+The pre-demo baseline with accepted P5a is `d0e8e604b0af26e647b5d9edc69ba12a4a2b8cec`.
+
+The Owner cancelled the Git Helper proposal and retired the milestone hook
+registrations. P5b proceeds under standing development authorization. The
+[implementation and rehearsal evidence](12-implementation-planning/IMPLEMENTATION_BACKLOG.md#p5b-implementation-and-rehearsal-evidence--2026-11-22)
+records product progress and outstanding validation.
+
 ## Current P5a accepted; P5b discovery and detailed planning authorized
 
 **P5a SOFTWARE ACCEPTED BY OWNER on 2026-11-17; NOT DEPLOYED.** The actual

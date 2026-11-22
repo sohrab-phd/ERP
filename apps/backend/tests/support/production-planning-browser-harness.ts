@@ -23,8 +23,11 @@ export async function planningResponse(response: Response): Promise<PlanningRow>
 }
 
 /** Actual cookie host and accepted business-command setup in the acknowledged isolated DB. */
-export async function productionPlanningHarness(db: DatabaseFixture) {
-  const h = await reservationBrowserHarness(db);
+export async function productionPlanningHarness(
+  db: DatabaseFixture,
+  options?: Parameters<typeof reservationBrowserHarness>[1],
+) {
+  const h = await reservationBrowserHarness(db, options);
   await h.people.person('plan-foreign', 'ACT-PLAN', h.people.otherCustomerId);
   await h.people.person('plan-org', 'ACT-PLAN');
   await db.owner.query(

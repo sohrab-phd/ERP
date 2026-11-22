@@ -1,4 +1,21 @@
 import {
+  ExecutionBrowserReads,
+  parseExecutionRead,
+  type ExecutionReadContext,
+} from './modules/production/index.js';
+import { InventoryExecutionReadService } from './modules/inventory/index.js';
+import {
+  ProductionActivityService,
+  type ExecutionBrowserPrincipal,
+} from './modules/identity/index.js';
+import { PostgresProductionExecutionReadStore } from './infrastructure/postgresql/production-execution-read-store.js';
+import { PostgresInventoryExecutionReadStore } from './infrastructure/postgresql/inventory-production-execution-read-store.js';
+import { PostgresProductionActivityReadStore } from './infrastructure/postgresql/production-activity-read-store.js';
+import {
+  createProductionExecutionBrowserHandler,
+  type ExecutionBrowserReadKind,
+} from './transport/production-execution-browser-http.js';
+import {
   ShippingBrowserReads,
   ShippingReadError,
   parseShippingRead,
@@ -1861,6 +1878,153 @@ export function compose(config: Readonly<Config>) {
     command,
     query: productionReadQuery,
   });
+
+  const executionAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
+  const executionInventory = new InventoryExecutionReadService(
+    new PostgresInventoryExecutionReadStore(),
+    (ctx, id, ids) => executionReads.materialAuthorization(ctx, id, ids),
+    (ctx, id) => executionReads.materialReadAllowed(ctx, id),
+  );
+  const executionActivity = new ProductionActivityService(
+    new PostgresProductionActivityReadStore(),
+    (ctx, id) => executionAdmissions.get(ctx.transaction) === ctx.actor && validUuid(id),
+  );
+  const executionReads: ExecutionBrowserReads = new ExecutionBrowserReads(
+    new PostgresProductionExecutionReadStore(),
+    {
+      materials: (ctx, id, after, take) => executionInventory.discover(ctx, id, after, take),
+      activity: (ctx, id, ids, after, take) =>
+        executionActivity.activity(ctx, id, ids, after, take),
+    },
+    (ctx: ExecutionReadContext) => executionAdmissions.get(ctx.transaction) === ctx.actor,
+  );
+  // Namespace and selected current role are included in every signed cursor binding.
+  const executionCursors = new ProductionReadCursors(
+    config.browser?.secret ?? randomUUID(),
+    config.browser?.origin ?? '',
+  );
+  const executionReadQuery = async (
+    kind: ExecutionBrowserReadKind,
+    raw: unknown,
+    principal: ExecutionBrowserPrincipal,
+    customerId: string | undefined,
+    signal: AbortSignal,
+  ) => {
+    const roster = kind === 'customers/query';
+    const input = roster
+      ? parseProductionRead('customers/query', raw)
+      : parseExecutionRead(kind, raw);
+    if ((roster && customerId !== undefined) || (!roster && !validUuid(customerId)))
+      throw new ProductionReadError(400, 'invalid');
+    const binding = executionCursors.binding({
+      principal,
+      actorRole: principal.actorRole,
+      customerId: customerId ?? null,
+      kind: 'execution:' + kind,
+      input: { ...input, cursor: null },
+      policy: 1,
+    });
+    const cursor = executionCursors.read(input.cursor, binding);
+    let freshCustomers = customerId ? [customerId] : [];
+    await identity.authorizeExecutionReader(principal, freshCustomers, undefined, signal);
+    const actor = customerId
+      ? await identity.executionContext(principal, customerId, signal)
+      : undefined;
+    const tx = await planningReadTransactions.begin('read-snapshot', signal);
+    let result: unknown, failure: unknown, snapshotAt: string | undefined;
+    try {
+      snapshotAt = (await tx.decisionTime()).toISOString();
+      await identity.authorizeExecutionReader(principal, freshCustomers, tx.context, signal);
+      if (roster) {
+        result = await identity.executionCustomers(
+          principal,
+          cursor.afterId,
+          input.limit + 1,
+          'customerId' in input.filters ? input.filters.customerId : undefined,
+          tx.context,
+        );
+        freshCustomers = (result as { customerId: string }[]).map((r) => r.customerId);
+      } else {
+        executionAdmissions.set(tx.context, actor!);
+        result = await Promise.race([
+          executionReads.query(
+            { actor: actor!, transaction: tx.context },
+            kind,
+            input,
+            cursor.afterId,
+          ),
+          tx.aborted,
+        ]);
+      }
+      await tx.commit();
+    } catch (error) {
+      failure = error;
+      try {
+        await tx.rollback();
+      } catch {
+        /* unavailable */
+      }
+    } finally {
+      executionAdmissions.delete(tx.context);
+      await tx.release();
+    }
+    signal.throwIfAborted();
+    await identity.authorizeExecutionReader(principal, freshCustomers, undefined, signal);
+    signal.throwIfAborted();
+    if (failure !== undefined) {
+      if (failure instanceof IdentityError || failure instanceof ProductionReadError) throw failure;
+      throw new ProductionReadError(503, 'unavailable');
+    }
+    if (result === undefined || !snapshotAt) throw new ProductionReadError(503, 'unavailable');
+    let data: unknown = result;
+    if (kind.endsWith('/query')) {
+      if (!Array.isArray(result) || result.length > input.limit + 1)
+        throw new ProductionReadError(503, 'unavailable');
+      const key = roster
+        ? 'customerId'
+        : kind === 'work/query'
+          ? 'operationId'
+          : kind === 'materials/query'
+            ? 'unitId'
+            : 'id';
+      let previous = cursor.afterId ?? '';
+      for (const row of result as Record<string, unknown>[]) {
+        if (!row || !validUuid(row[key]) || row[key] <= previous)
+          throw new ProductionReadError(503, 'unavailable');
+        previous = row[key];
+      }
+      const items = result.slice(0, input.limit) as Record<string, unknown>[];
+      data = {
+        items,
+        ...(result.length > input.limit
+          ? {
+              nextCursor: executionCursors.next(
+                items.at(-1)![key] as string,
+                cursor.issuedAt,
+                binding,
+              ),
+            }
+          : {}),
+      };
+    }
+    const response = {
+      data,
+      observation: {
+        snapshotAt,
+        respondedAt: new Date(Math.max(Date.now(), Date.parse(snapshotAt))).toISOString(),
+        consistency: 'PAGE_SNAPSHOT',
+      },
+    };
+    if (Buffer.byteLength(JSON.stringify(response)) > 131072)
+      throw new ProductionReadError(503, 'unavailable');
+    return response;
+  };
+  const executionBrowser = createProductionExecutionBrowserHandler({
+    identity,
+    command,
+    query: executionReadQuery,
+  });
+
   const identityHandler = createIdentityHandler(identity);
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
   const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
@@ -1881,6 +2045,7 @@ export function compose(config: Readonly<Config>) {
                 query: shippingBrowserQuery,
               }),
               production: productionBrowser,
+              execution: executionBrowser,
               reservations: createReservationBrowserHandler({
                 identity,
                 command,
@@ -1913,6 +2078,8 @@ export function compose(config: Readonly<Config>) {
     production,
     productionQuery,
     productionReadQuery,
+    executionReadQuery,
+    executionBrowser,
     productionBrowser,
     genealogyQuery,
     identity,

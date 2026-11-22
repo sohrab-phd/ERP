@@ -1,3 +1,5 @@
+import { validExecutionBody } from '../../src/operator/execution.js';
+import * as executionIntent from '../../src/operator/execution-intent.js';
 import * as productionIntent from '../../src/operator/production-intent.js';
 import * as shippingIntent from '../../src/operator/shipping-intent.js';
 import assert from 'node:assert/strict';
@@ -135,11 +137,13 @@ async function harness() {
   let monotonic = 0;
   let sequence = 0;
   const timers = new Map<number, { at: number; callback: () => void; repeat?: number }>();
-  const requests: { path: string; body: unknown }[] = [];
+  const requests: { path: string; body: unknown; headers?: Record<string, string> }[] = [];
   const pages: Page[] = [];
   const arrivalPages: Page[] = [];
   const state = {
     productionStorageMode: 'ok' as 'ok' | 'drop' | 'mismatch' | 'readback-throw',
+    executionStorageMode: 'ok' as 'ok' | 'drop' | 'mismatch' | 'readback-throw',
+    executionRemoveFailure: false,
     shippingStorageMode: 'ok' as 'ok' | 'drop' | 'mismatch' | 'readback-throw',
     actor: person(),
     status: 200,
@@ -158,6 +162,8 @@ async function harness() {
     ...reservationIntent,
     ...shippingIntent,
     ...productionIntent,
+    ...executionIntent,
+    validExecutionBody,
     textValue,
     document: Object.assign(document, {
       visibilityState: 'visible',
@@ -198,6 +204,12 @@ async function harness() {
         )
           throw new Error('controlled Planning readback failure');
         if (
+          key === executionIntent.executionPendingSlot &&
+          state.executionStorageMode === 'readback-throw' &&
+          storage.has(key)
+        )
+          throw new Error('controlled Execution readback failure');
+        if (
           key === shippingIntent.shippingPendingSlot &&
           state.shippingStorageMode === 'readback-throw' &&
           storage.has(key)
@@ -219,6 +231,13 @@ async function harness() {
             return;
           }
         }
+        if (key === executionIntent.executionPendingSlot) {
+          if (state.executionStorageMode === 'drop') return;
+          if (state.executionStorageMode === 'mismatch') {
+            storage.set(key, 'controlled altered ciphertext');
+            return;
+          }
+        }
         if (key === reservationIntent.reservationPendingSlot) {
           if (state.reservationStorageMode === 'drop') return;
           if (state.reservationStorageMode === 'mismatch') {
@@ -235,13 +254,21 @@ async function harness() {
         }
         storage.set(key, value);
       },
-      removeItem: (key: string) => storage.delete(key),
+      removeItem: (key: string) => {
+        if (key === executionIntent.executionPendingSlot && state.executionRemoveFailure)
+          throw new Error('controlled Execution cleanup failure');
+        return storage.delete(key);
+      },
     },
     AbortController,
     crypto,
     TextEncoder,
-    fetch: async (path: string, options: { body?: string }) => {
-      requests.push({ path, body: options.body ? JSON.parse(options.body) : undefined });
+    fetch: async (path: string, options: { body?: string; headers?: Record<string, string> }) => {
+      requests.push({
+        path,
+        body: options.body ? JSON.parse(options.body) : undefined,
+        ...(options.headers ? { headers: options.headers } : {}),
+      });
       if (state.hold) return state.hold;
       if (state.status !== 200) return new Response('{}', { status: state.status });
       if (path.endsWith('/identity/session')) return Response.json(state.actor);
@@ -262,6 +289,7 @@ async function harness() {
         path.endsWith('/receiving/confirm') ||
         path.endsWith('/shipping/v1/commands') ||
         path.endsWith('/production/v1/commands') ||
+        path.endsWith('/production-execution/v1/commands') ||
         path.endsWith('/reservations/v1/commands')
       ) {
         if (state.dropCommand) throw new Error('controlled response loss');
@@ -1810,4 +1838,224 @@ void test('Production accepted reply arriving after session lock retains ciphert
   assert.equal(h.run('productionPending'), undefined);
   assert.equal(h.storage.get(productionIntent.productionPendingSlot), encrypted);
   assert.equal(h.run('writeBlocked()'), true);
+});
+
+void test('Execution-only app recovery preserves exact material/key after a lost reply and blocks every other workspace', async () => {
+  const h = await harness(),
+    customer = randomUUID();
+  h.run(
+    "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+      JSON.stringify(customer),
+  );
+  const body = JSON.stringify({
+    command: 'StartProductionOrder',
+    contract_version: 1,
+    idempotency_key: randomUUID(),
+    target: { kind: 'production-order', id: randomUUID() },
+    payload: {},
+    preconditions: {},
+  });
+  h.state.dropCommand = true;
+  assert.equal(
+    await h.run<Promise<string>>(
+      'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+    ),
+    'uncertain',
+  );
+  const saved = h.storage.get(executionIntent.executionPendingSlot);
+  assert.ok(saved);
+  assert.ok(!saved.includes(body));
+  const count = h.requests.length;
+  assert.equal(h.run('writeBlocked()'), true);
+  assert.equal(h.run('executionDiscardAllowed()'), false);
+  await h.run<Promise<void>>('startCommand("/purchasing/receiving/confirm","{}")');
+  assert.equal(h.requests.length, count);
+  h.state.dropCommand = false;
+  assert.equal(await h.run<Promise<string>>('dispatchExecutionPending()'), 'accepted');
+  assert.equal(
+    h.element('message').textContent,
+    'فرمان اجرای تولید قطعی شد؛ وضعیت فعلی را از سرور دریافت کنید.',
+  );
+  const sends = h.requests.filter((r) => r.path.endsWith('/production-execution/v1/commands'));
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends[0]?.body, sends[1]?.body);
+  assert.equal(h.storage.has(executionIntent.executionPendingSlot), false);
+  assert.equal(h.run('executionPending'), undefined);
+  assert.equal(h.run('writeBlocked()'), false);
+});
+void test('Execution persist/readback failures never publish or send an intent and retain the global interlock', async () => {
+  for (const mode of ['drop', 'mismatch', 'readback-throw'] as const) {
+    const h = await harness(),
+      customer = randomUUID();
+    h.state.executionStorageMode = mode;
+    h.run(
+      "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+        JSON.stringify(customer),
+    );
+    const body = JSON.stringify({
+      command: 'StartProductionOrder',
+      contract_version: 1,
+      idempotency_key: randomUUID(),
+      target: { kind: 'production-order', id: randomUUID() },
+      payload: {},
+      preconditions: {},
+    });
+    const before = h.requests.length;
+    assert.equal(
+      await h.run<Promise<string>>(
+        'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+      ),
+      'uncertain',
+    );
+    assert.equal(h.requests.length, before);
+    assert.equal(h.run('executionPending'), undefined);
+    assert.equal(h.run('lockedExecutionPending'), true);
+    assert.equal(h.run('writeBlocked()'), true);
+  }
+});
+void test('unreadable Execution ciphertext remains hidden and blocks all new writes without automatic replay', async () => {
+  const h = await harness();
+  h.storage.set(executionIntent.executionPendingSlot, 'damaged foreign ciphertext');
+  const before = h.requests.length;
+  await h.run<Promise<void>>('restorePending()');
+  h.run('updateControls()');
+  assert.equal(h.run('lockedExecutionPending'), true);
+  assert.equal(h.run('executionPending'), undefined);
+  assert.equal(h.run('writeBlocked()'), true);
+  assert.equal(h.requests.length, before);
+  assert.equal(h.storage.get(executionIntent.executionPendingSlot), 'damaged foreign ciphertext');
+});
+
+void test('Execution encryption completion cannot publish or send after session, role, customer or revocation fences', async () => {
+  for (const change of [
+    "lock('session changed')",
+    "epoch++;role='ACT-WH'",
+    "epoch++;executionCustomer='99999999-9999-4999-8999-999999999999'",
+    'epoch++;self.browser.hasCustomerExecution=false',
+  ]) {
+    const h = await harness(),
+      customer = randomUUID();
+    h.run(
+      "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+        JSON.stringify(customer),
+    );
+    const body = JSON.stringify({
+      command: 'StartProductionOrder',
+      contract_version: 1,
+      idempotency_key: randomUUID(),
+      target: { kind: 'production-order', id: randomUUID() },
+      payload: {},
+      preconditions: {},
+    });
+    const before = h.requests.length,
+      pending = h.run<Promise<string>>(
+        'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+      );
+    h.run(change);
+    assert.equal(await pending, 'rejected');
+    assert.equal(h.requests.length, before);
+    assert.equal(h.storage.has(executionIntent.executionPendingSlot), false);
+    assert.equal(h.run('executionPending'), undefined);
+  }
+});
+void test('Execution accepted reply arriving after session lock retains ciphertext without clearing or resurrecting private state', async () => {
+  const h = await harness(),
+    customer = randomUUID();
+  h.run(
+    "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+      JSON.stringify(customer),
+  );
+  const body = JSON.stringify({
+    command: 'StartProductionOrder',
+    contract_version: 1,
+    idempotency_key: randomUUID(),
+    target: { kind: 'production-order', id: randomUUID() },
+    payload: {},
+    preconditions: {},
+  });
+  let finish: (response: Response) => void = () => {};
+  h.state.hold = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const count = h.requests.length,
+    pending = h.run<Promise<string>>(
+      'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+    );
+  for (let attempt = 0; attempt < 100 && h.requests.length === count; attempt++)
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  assert.equal(h.requests.length, count + 1);
+  const encrypted = h.storage.get(executionIntent.executionPendingSlot);
+  assert.ok(encrypted);
+  h.run("lock('session changed')");
+  finish(Response.json({ status: 'completed', result: { outcome: 'accepted' } }));
+  assert.equal(await pending, 'uncertain');
+  assert.equal(h.run('self'), undefined);
+  assert.equal(h.run('executionPending'), undefined);
+  assert.equal(h.storage.get(executionIntent.executionPendingSlot), encrypted);
+  assert.equal(h.run('writeBlocked()'), true);
+});
+
+void test('Execution terminal cleanup retries never resubmit the accepted production command', async () => {
+  const h = await harness(),
+    customer = randomUUID();
+  h.run(
+    "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+      JSON.stringify(customer),
+  );
+  const body = JSON.stringify({
+    command: 'StartProductionOrder',
+    contract_version: 1,
+    idempotency_key: randomUUID(),
+    target: { kind: 'production-order', id: randomUUID() },
+    payload: {},
+    preconditions: {},
+  });
+  h.state.executionRemoveFailure = true;
+  assert.equal(
+    await h.run<Promise<string>>(
+      'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+    ),
+    'accepted',
+  );
+  assert.ok(h.storage.has(executionIntent.executionPendingSlot));
+  assert.equal(h.run('writeBlocked()'), true);
+  assert.equal(h.run('executionDiscardAllowed()'), true);
+  const sends = h.requests.filter((r) => r.path.endsWith('/production-execution/v1/commands'));
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0]?.headers?.['x-erp-execution-role'], 'ACT-OP');
+  assert.equal(sends[0]?.headers?.['x-erp-role'], undefined);
+  h.state.executionRemoveFailure = false;
+  assert.equal(await h.run<Promise<string>>('dispatchExecutionPending()'), 'accepted');
+  assert.equal(
+    h.requests.filter((r) => r.path.endsWith('/production-execution/v1/commands')).length,
+    1,
+  );
+  assert.equal(h.storage.has(executionIntent.executionPendingSlot), false);
+  assert.equal(h.run('writeBlocked()'), false);
+});
+void test('Execution shell rejects manager-only close under OP before persisting or sending', async () => {
+  const h = await harness(),
+    customer = randomUUID();
+  h.run(
+    "self.accountId='11111111-1111-4111-8111-111111111111';self.personId='22222222-2222-4222-8222-222222222222';self.browser.installationId='44444444-4444-4444-8444-444444444444';self.browser.authorityScopeId='55555555-5555-4555-8555-555555555555';role='ACT-OP';self.grants=[];self.browser.hasCustomerSales=false;self.browser.hasCustomerExecution=true;executionCustomer=" +
+      JSON.stringify(customer),
+  );
+  const body = JSON.stringify({
+    command: 'CloseProductionOrder',
+    contract_version: 1,
+    idempotency_key: randomUUID(),
+    target: { kind: 'production-order', id: randomUUID() },
+    payload: {},
+    preconditions: {},
+  });
+  const before = h.requests.length;
+  assert.equal(
+    await h.run<Promise<string>>(
+      'startExecutionCommand(' + JSON.stringify(body) + ',' + JSON.stringify(customer) + ')',
+    ),
+    'rejected',
+  );
+  assert.equal(h.requests.length, before);
+  assert.equal(h.storage.has(executionIntent.executionPendingSlot), false);
+  assert.equal(h.run('lockedExecutionPending'), false);
 });

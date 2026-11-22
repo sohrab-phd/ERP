@@ -65,6 +65,28 @@ export interface IdentityStore {
     customers: readonly string[],
     tx?: TransactionContext,
   ): Promise<boolean>;
+  executionCustomers?(
+    installation: string,
+    authority: string,
+    digest: string,
+    accountId: string,
+    personId: string,
+    role: 'ACT-OP' | 'ACT-PLAN',
+    afterId: string | undefined,
+    take: number,
+    customerId: string | undefined,
+    tx: TransactionContext,
+  ): Promise<readonly { customerId: string }[]>;
+  executionAccess?(
+    installation: string,
+    authority: string,
+    digest: string,
+    accountId: string,
+    personId: string,
+    role: 'ACT-OP' | 'ACT-PLAN',
+    customers: readonly string[],
+    tx?: TransactionContext,
+  ): Promise<boolean>;
   shippingCustomers?(
     installation: string,
     authority: string,
@@ -87,6 +109,7 @@ export interface IdentityStore {
     hasCustomerSales: boolean;
     hasCustomerShipping?: boolean;
     hasCustomerPlanning?: boolean;
+    hasCustomerExecution?: boolean;
   }>;
   readSession?(
     installation: string,

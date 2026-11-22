@@ -50,7 +50,14 @@ for (const file of files) {
     source.text,
     'inventory-production-discovery-store.ts',
   );
-  const productionDocumentRead = ownerSelectSource(file, source.text, 'production-read-store.ts');
+  const productionDocumentRead =
+    ownerSelectSource(file, source.text, 'production-read-store.ts') ||
+    ownerSelectSource(file, source.text, 'production-execution-read-store.ts');
+  const inventoryExecutionRead = ownerSelectSource(
+    file,
+    source.text,
+    'inventory-production-execution-read-store.ts',
+  );
   const check = (value) => {
     if (!ts.isStringLiteralLike(value)) {
       issues.push(relative(root, file) + ': nonliteral import');
@@ -80,6 +87,9 @@ for (const file of files) {
           'inventory-discovery-store.ts',
           'inventory-production-discovery-store.ts',
           'production-read-store.ts',
+          'production-execution-read-store.ts',
+          'inventory-production-execution-read-store.ts',
+          'production-activity-read-store.ts',
         ].some((name) => target === resolve('apps/backend/src/infrastructure/postgresql', name)) &&
         file.startsWith(resolve('apps/backend/src') + sep) &&
         file !== resolve('apps/backend/src/composition-root.ts')
@@ -133,6 +143,7 @@ for (const file of files) {
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-store.ts') &&
       !inventoryShippingRead &&
       !inventoryProductionRead &&
+      !inventoryExecutionRead &&
       !discoveryRead(file, node.text) &&
       !(
         file ===
@@ -148,6 +159,7 @@ for (const file of files) {
       file.startsWith(resolve('apps/backend/src') + sep) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-receipt-store.ts') &&
       !inventoryProductionRead &&
+      !inventoryExecutionRead &&
       !discoveryRead(file, node.text)
     )
       issues.push(relative(root, file) + ': inventory origin SQL outside persistence owner');
@@ -216,6 +228,7 @@ for (const file of files) {
       file.startsWith(resolve('apps/backend/src') + sep) &&
       !inventoryShippingRead &&
       !inventoryProductionRead &&
+      !inventoryExecutionRead &&
       file !==
         resolve('apps/backend/src/infrastructure/postgresql/inventory-reservation-store.ts') &&
       !(
@@ -253,6 +266,7 @@ for (const file of files) {
       /\binventory\.production_(issue|origin)\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       !inventoryProductionRead &&
+      !inventoryExecutionRead &&
       file !==
         resolve('apps/backend/src/infrastructure/postgresql/inventory-production-store.ts') &&
       !discoveryRead(file, node.text)

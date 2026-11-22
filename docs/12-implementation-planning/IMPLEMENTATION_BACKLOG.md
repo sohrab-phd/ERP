@@ -48,10 +48,110 @@ this latest actual Owner decision controls current status.
 
 ## P5b Personal operator execution — discovery and detailed plan
 
-Planning revision P5b-r1, 2026-11-17. **DISCOVERY/DETAILED PLANNING AUTHORIZED;
-DESIGN PROPOSED; IMPLEMENTATION NOT AUTHORIZED.** Maintained here because this
-backlog is already an exact allowed documentation path. No new product/control
-path is borrowed from APR-057. This is the single P5b plan, not delivered behavior.
+### DEMO_GATE_P5B_INTEGRATED_UI — continuation and execution packet
+
+#### P5b implementation and rehearsal evidence — 2026-11-22
+
+The native execution workspace is integrated with the existing browser host.
+Individual operators choose the customer covered by their ACT-OP grant and can
+filter current-route work by Station, view prerequisites, record arrival and
+declaration, start orders and operations, and complete operations with actual
+inputs, outputs, residuals, scrap and intact WIP finalization. Manager routing,
+issue and referral use the existing Planning workspace. Manager execution
+readback includes completed orders awaiting closure. Existing account and
+customer grants govern every read and command. Encrypted browser recovery
+replays the original request after an uncertain result.
+
+The execution browser endpoints are under `/ui-api/production-execution/v1`.
+Production owns current-route, allocation, consumption and work views. Inventory
+owns issued materials, WIP, Ledger and Balance evidence. The audit projection
+reports original accepted command decision times and actor attribution. The
+existing completion command owns posting and state changes. The browser
+requires exact decimal quantities and server-confirmed results.
+
+The four new PostgreSQL tests passed. They cover scoped work lookup, role and
+customer denials, grant revocation for reads and retries, remaining allocation
+vs physical weight, original accepted audit receipts including no-material
+completion, issued input through WIP to final output, replay and manager closure.
+On 2026-11-23 all 468 PostgreSQL integration tests passed. The final unit rerun
+passed all 400 tests. Build, formatting, lint and import boundaries passed.
+
+The final Chromium rehearsal passed on Chrome 157 with disposable PostgreSQL
+18.6. Warehouse registers a 110 kg Coil and finds it in Inventory. Sales creates
+and confirms MAKE demand. Planning creates the order and route, assigns and
+issues that Coil. An individual operator selects Station work, starts the order
+and operation, records station events and posts 110 kg of Sheet. The test drops
+the completion response after commit. Recovery in the UI replays the same
+request once without reposting stock. Planning closes the order.
+
+A separate confirmed STOCK demand lets Sales request and activate a reservation
+in the UI. Ledger and Balance agree at 110 kg on hand and 110 kg reserved. In a
+second issued order, the authorized operator posts 96 kg output, 11 kg reusable
+residual and 3 kg scrap. The output and residual have stock balances. Scrap
+has a source fact and no stock unit. A 390 px RTL viewport check passed. The
+harness supplies synthetic accounts, catalogue, customer, separate STOCK demand
+and issued order. Database queries observe the posted facts and quantities.
+
+Reproduce with the pinned Windows runtime and isolated DB described in the
+[developer workflow](../../README.md#developer-workflow). Build with
+`npm run build`, set `NODE_ENV=test` and run
+`node --env-file=.env.local tools/test/p5b-chromium.mjs`. The harness checks
+the disposable database before setup. Evidence is written to the ignored
+`artifacts/tests/p5b-implementation` directory. Independent review findings
+for switching active orders and retiring used pagination controls were fixed
+and rechecked. Factory-scale load and wider accessibility coverage remain open
+for operational qualification.
+
+#### Baseline and confirmed scope
+
+The pre-demo source baseline is `d0e8e604b0af26e647b5d9edc69ba12a4a2b8cec`
+(`chore(checkpoint): preserve accepted ERP state before factory demo`). It includes
+accepted P5a and P4a–P4d. P5b development uses Node 24.21.0, npm 11.19.0 and
+PostgreSQL 18.6. The latest tracked migration is
+`0019_inventory_visibility_indexes.sql`. The Pilot roadmap remains the source of
+next-slice sequencing after the demo. P5c awaits explicit Owner direction.
+
+The Owner confirmed customer-scoped ACT-OP work filtered by Station. Each
+operator uses an individual account. Recording residual or scrap requires OP
+and the same customer’s PLAN `productionDisposition=true` on that account.
+Stock for MAKE is issued without a STOCK reservation. The demo presents STOCK
+reservation separately so that physical on-hand weight can be observed directly.
+
+#### Acceptance register and rehearsal seed
+
+The local rehearsal evidence below covers the integrated demo workflow. The
+Owner controls client presentation and operational rollout.
+
+| Criteria | Current evidence |
+| --- | --- |
+| AC-01 | Chromium logged in and out as Warehouse, Sales, Planning and an individual operator. |
+| AC-02..03 | Chromium posted a Coil receipt. The test reconciled 110 kg in Inventory. |
+| AC-04..05 | Chromium created and confirmed MAKE demand and activated a reservation for separate STOCK demand. Physical stock remained 110 kg. |
+| AC-06..07 | Chromium created and released a linked order with a selected route. Scoped multi-operation results are covered by PostgreSQL tests. |
+| AC-08..13 | Chromium opened customer-scoped station work, started an operation and posted actual consumption, output and completion. |
+| AC-14 | PostgreSQL tests verified WIP transfer, final output and material limits. Chromium recovered a lost completion response without duplicate stock posting. |
+| AC-15 | PostgreSQL tests verified original actor/time evidence, including empty operation completion. Chromium recorded entry and declaration for Station work. |
+| AC-16 | The main Chromium journey uses the normal browser interface from receipt through closure. Synthetic setup and the separate confirmed STOCK order use the test fixture. |
+| AC-17 | Build, all 400 unit tests, all 468 PostgreSQL integration tests and the final Chromium rehearsal passed. |
+| AC-18 | Repeated Chromium rehearsals passed on the disposable Windows/PostgreSQL fixture. Factory-scale qualification remains open. |
+
+Initial presentation script: initialize only approved synthetic configuration and
+individual accounts/grants in an isolated acknowledged test environment; log in
+as warehouse and receive material; inspect physical kg; as Sales create demand
+and demonstrate reservation on a separate stock branch; as manager create and
+route a production order, allocate/issue unreserved material and refer work; as
+an individually authorized operator inspect station work, start the order and
+operation, record actual input/output and permitted leftovers, complete operations
+in the chosen route; as manager inspect attributable receipts and complete/close
+the order. Reconcile canonical inventory and state, then repeat from isolated
+setup. Perform the core business steps through the UI. Use test setup for accounts,
+catalogue and customer data, and the separate confirmed STOCK order.
+
+The Owner retired recurring milestone hook registrations. Standing development
+authorization covers this work and the existing APR records remain historical.
+
+The original P5b-r1 design follows for traceability. The implementation evidence
+and current authority above govern delivery.
 
 ### Goal, users, source trace and boundaries
 

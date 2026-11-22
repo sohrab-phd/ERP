@@ -1,6 +1,10 @@
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const files = [
+  'apps/backend/dist/tests/unit/production-execution-ui.test.js',
+  'apps/backend/dist/tests/unit/production-execution-intent.test.js',
+  'apps/backend/dist/tests/unit/execution-reads.test.js',
+  'apps/backend/dist/tests/unit/inventory-execution-reads.test.js',
   'packages/shared-kernel/dist/tests/unit/binding.test.js',
   'packages/shared-kernel/dist/tests/unit/canonical-json.test.js',
   'packages/shared-kernel/dist/tests/unit/execute.test.js',

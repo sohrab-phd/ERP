@@ -34,6 +34,7 @@ export interface SelfSession {
   hasCustomerSales?: boolean;
   hasCustomerShipping?: boolean;
   hasCustomerPlanning?: boolean;
+  hasCustomerExecution?: boolean;
   installationId?: string;
   authorityScopeId?: string;
 }
@@ -47,6 +48,9 @@ export interface SalesBrowserPrincipal {
 }
 export type ShippingBrowserPrincipal = SalesBrowserPrincipal;
 export type PlanningBrowserPrincipal = SalesBrowserPrincipal;
+export interface ExecutionBrowserPrincipal extends SalesBrowserPrincipal {
+  readonly actorRole: 'ACT-OP' | 'ACT-PLAN';
+}
 const authenticatedContexts = new WeakSet<ExecutionContext>();
 
 /** A distinct person is evidence only; business approval authority remains owner policy. */
@@ -98,6 +102,7 @@ export class IdentityService {
   private readonly issued = new WeakMap<ExecutionContext, Issuance>();
   private readonly salesReaders = new WeakSet<SalesBrowserPrincipal>();
   private readonly shippingReaders = new WeakSet<ShippingBrowserPrincipal>();
+  private readonly executionReaders = new WeakSet<ExecutionBrowserPrincipal>();
   private readonly planningReaders = new WeakSet<PlanningBrowserPrincipal>();
   constructor(
     private readonly store: IdentityStore,
@@ -448,6 +453,7 @@ export class IdentityService {
         hasCustomerSales: projection.hasCustomerSales,
         hasCustomerShipping: projection.hasCustomerShipping === true,
         hasCustomerPlanning: projection.hasCustomerPlanning === true,
+        hasCustomerExecution: projection.hasCustomerExecution === true,
         installationId: this.installationId,
         authorityScopeId: this.authorityScopeId,
       };
@@ -753,6 +759,129 @@ export class IdentityService {
       principal.sessionDigest,
       principal.accountId,
       principal.personId,
+      afterId,
+      take,
+      customerId,
+      tx,
+    );
+    if (
+      rows.length > take ||
+      rows.some((r) => !validUuid(r.customerId)) ||
+      new Set(rows.map((r) => r.customerId)).size !== rows.length
+    )
+      throw new IdentityError('busy');
+    return rows;
+  }
+
+  async executionReader(
+    token: string,
+    role: 'ACT-OP' | 'ACT-PLAN',
+    signal?: AbortSignal,
+  ): Promise<ExecutionBrowserPrincipal> {
+    if (!['ACT-OP', 'ACT-PLAN'].includes(role)) throw new IdentityError('forbidden');
+    const sessionDigest = digest(token);
+    if (!this.store.readSession) throw new IdentityError('busy');
+    const session = await this.transaction((tx) => this.requireSession(tx, sessionDigest, true), {
+      signal,
+    });
+    const principal = Object.freeze({
+      installationId: this.installationId,
+      authorityScopeId: this.authorityScopeId,
+      accountId: session.accountId,
+      personId: session.personId,
+      sessionDigest,
+      actorRole: role,
+    });
+    this.executionReaders.add(principal);
+    return principal;
+  }
+
+  async authorizeExecutionReader(
+    principal: ExecutionBrowserPrincipal,
+    customers: readonly string[] = [],
+    tx?: TransactionContext,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (tx === undefined && this.salesQueryTransactions)
+      return this.transaction(
+        (inner) => this.authorizeExecutionReader(principal, customers, inner, signal),
+        { readOnly: true, signal },
+      );
+    if (
+      !this.executionReaders.has(principal) ||
+      !this.store.executionAccess ||
+      customers.length > 51 ||
+      customers.some((id) => !validUuid(id))
+    )
+      throw new IdentityError('forbidden');
+    if (!this.store.readSession) throw new IdentityError('busy');
+    const session = await this.store.readSession(this.installationId, principal.sessionDigest, tx);
+    if (
+      !session ||
+      session.accountId !== principal.accountId ||
+      session.personId !== principal.personId
+    )
+      throw new IdentityError('unauthenticated');
+    if (
+      !(await this.store.executionAccess(
+        this.installationId,
+        this.authorityScopeId,
+        principal.sessionDigest,
+        principal.accountId,
+        principal.personId,
+        principal.actorRole,
+        customers,
+        tx,
+      ))
+    )
+      throw new IdentityError('forbidden');
+  }
+
+  async executionContext(
+    principal: ExecutionBrowserPrincipal,
+    customerId: string,
+    signal?: AbortSignal,
+    tx?: TransactionContext,
+  ): Promise<ExecutionContext> {
+    await this.authorizeExecutionReader(principal, [customerId], tx, signal);
+    const context: ExecutionContext = Object.freeze({
+      installationId: this.installationId,
+      authorityScopeId: this.authorityScopeId,
+      principal: Object.freeze({
+        issuer: `local:${this.installationId}`,
+        subject: principal.personId,
+      }),
+      actorRole: principal.actorRole,
+      requestId: randomUUID(),
+      customerScope: customerId,
+    });
+    this.issued.set(context, { digest: principal.sessionDigest, accountId: principal.accountId });
+    authenticatedContexts.add(context);
+    return context;
+  }
+
+  async executionCustomers(
+    principal: ExecutionBrowserPrincipal,
+    afterId: string | undefined,
+    take: number,
+    customerId: string | undefined,
+    tx: TransactionContext,
+  ): Promise<readonly { customerId: string }[]> {
+    await this.authorizeExecutionReader(principal, [], tx);
+    if (
+      !this.store.executionCustomers ||
+      ![11, 26, 51].includes(take) ||
+      (afterId !== undefined && !validUuid(afterId)) ||
+      (customerId !== undefined && !validUuid(customerId))
+    )
+      throw new IdentityError('invalid');
+    const rows = await this.store.executionCustomers(
+      this.installationId,
+      this.authorityScopeId,
+      principal.sessionDigest,
+      principal.accountId,
+      principal.personId,
+      principal.actorRole,
       afterId,
       take,
       customerId,

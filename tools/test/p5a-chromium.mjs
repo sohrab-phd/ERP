@@ -105,7 +105,7 @@ function assertP5aSandboxArguments(args) {
   );
 }
 /** Attach only the separately Owner-started disposable P5a browser. No existing tab is used. */
-async function attachP5aOwnerBrowser(origin) {
+async function attachP5aOwnerBrowser(origin, output) {
   const debugPort = 9400,
     base = 'http://127.0.0.1:9400';
   let response;
@@ -256,8 +256,9 @@ async function attachP5aOwnerBrowser(origin) {
     throw error;
   }
 }
-export async function startP5aBrowser(origin) {
-  const attached = await attachP5aOwnerBrowser(origin);
+export async function startP5aBrowser(origin, logDirectory = output) {
+  const output = logDirectory;
+  const attached = await attachP5aOwnerBrowser(origin, output);
   if (attached) return attached;
   const executable = [
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
