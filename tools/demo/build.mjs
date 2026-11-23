@@ -9,7 +9,6 @@ import {
   realpath,
   rename,
   rm,
-  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
@@ -106,6 +105,55 @@ async function removeScratch(scratch) {
   if ((await realpath(scratch)) !== scratch)
     throw new Error('Refusing to remove redirected staging directory.');
   await rm(scratch, { recursive: true, maxRetries: 3, retryDelay: 200 });
+}
+
+async function zipFiles(directory, list, destination) {
+  const powershell = join(
+    process.env.SystemRoot,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe',
+  );
+  // Create entries from sorted names and content. Windows tar adds volatile
+  // filesystem timestamps to ZIP extra fields even with a fixed modification time.
+  const script = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$stamp = [DateTimeOffset]::new(2026, 1, 1, 12, 0, 0, [TimeSpan]::Zero)
+$zip = [IO.Compression.ZipFile]::Open($env:NAVARD_DEMO_ZIP, [IO.Compression.ZipArchiveMode]::Create)
+try {
+  foreach ($path in [IO.File]::ReadAllLines($env:NAVARD_DEMO_ZIP_LIST)) {
+    $entry = $zip.CreateEntry($path, [IO.Compression.CompressionLevel]::Optimal)
+    $entry.LastWriteTime = $stamp
+    $inputFile = [IO.File]::OpenRead([IO.Path]::Combine($env:NAVARD_DEMO_ZIP_ROOT, $path))
+    try {
+      $outputFile = $entry.Open()
+      try { $inputFile.CopyTo($outputFile) } finally { $outputFile.Dispose() }
+    } finally { $inputFile.Dispose() }
+  }
+} finally { $zip.Dispose() }
+`;
+  // EncodedCommand preserves the fixed multi-line script through Windows
+  // native argument parsing. Paths go through literal .NET file APIs.
+  await work(
+    powershell,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-EncodedCommand',
+      Buffer.from(script, 'utf16le').toString('base64'),
+    ],
+    {
+      env: {
+        ...process.env,
+        NAVARD_DEMO_ZIP: destination,
+        NAVARD_DEMO_ZIP_LIST: list,
+        NAVARD_DEMO_ZIP_ROOT: directory,
+      },
+    },
+  );
 }
 
 const tar = join(process.env.SystemRoot, 'System32', 'tar.exe');
@@ -250,11 +298,7 @@ try {
     );
   }
   const payload = {};
-  const stamp = new Date('2026-01-01T12:00:00Z');
-  for (const path of await files(packageDir)) {
-    payload[path] = await digest(join(packageDir, path));
-    await utimes(join(packageDir, path), stamp, stamp);
-  }
+  for (const path of await files(packageDir)) payload[path] = await digest(join(packageDir, path));
   const releaseManifest = 'release-manifest.json';
   await writeFile(
     join(packageDir, releaseManifest),
@@ -272,13 +316,10 @@ try {
       2,
     ) + '\n',
   );
-  await utimes(join(packageDir, releaseManifest), stamp, stamp);
   const zipPaths = join(scratch, 'package-files.txt');
   await writeFile(zipPaths, (await files(packageDir)).join('\n') + '\n');
   const zip = join(scratch, archiveName);
-  await work(tar, ['-a', '-cf', zip, '-C', packageDir, '-T', zipPaths], {
-    env: { ...process.env, TZ: 'UTC' },
-  });
+  await zipFiles(packageDir, zipPaths, zip);
   const hash = await digest(zip);
   const sidecar = archiveName + '.sha256';
   await writeFile(join(scratch, sidecar), `${hash}  ${archiveName}\n`);

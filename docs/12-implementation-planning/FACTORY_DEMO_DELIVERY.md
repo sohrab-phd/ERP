@@ -57,7 +57,8 @@ ZIP and SHA-256 sidecar beneath the ignored `artifacts/tests/factory-demo/releas
 directory. The manifest binds the commit, source inventory, runtime input hashes and
 payload hashes. `--candidate` packages the current bounded working files and marks
 the manifest accordingly. The builder can fetch lockfile entries into its separate
-cache. Installation, data reset and operation use local payloads.
+cache. ZIP members are sorted and use fixed timestamps, independent of staging
+file metadata. Installation, data reset and operation use local payloads.
 
 After a repository build, run the same-host ZIP rehearsal from the repository
 root with `node tools/test/factory-demo-package.mjs PATH_TO_ZIP`. It verifies
