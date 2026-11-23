@@ -91,6 +91,8 @@ const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElem
 const input = (id: string) => el<HTMLInputElement>(id).value;
 const show = (id: string, visible: boolean) => {
   el(id).hidden = !visible;
+  if (id === 'workspace')
+    el('skip-link').setAttribute('href', visible ? '#workspace-content' : '#main-content');
 };
 const kinds: Kind[] = ['MATERIAL_TYPE', 'QUALITY_GRADE', 'COLOR'];
 const kindNames = { MATERIAL_TYPE: 'نوع کالا', QUALITY_GRADE: 'کیفیت', COLOR: 'رنگ' };
@@ -366,7 +368,9 @@ async function api<T>(
       if ((response.status === 401 || response.status === 403) && path !== '/identity/login') {
         lock(
           response.status === 401
-            ? 'نشست پایان یافته است. برای ادامه و پیگیری عملیات با همان حساب وارد شوید.'
+            ? path === '/identity/session' && !self
+              ? ''
+              : 'نشست پایان یافته است. برای ادامه و پیگیری عملیات با همان حساب وارد شوید.'
             : 'مجوز عملیات معتبر نیست. اطلاعات پنهان شد؛ دسترسی خود را با ورود مجدد بررسی کنید.',
         );
         throw new Stale();
@@ -1137,6 +1141,12 @@ function navigate(panel: string, userNavigation = false) {
     });
     receivingEditor.show();
     updateControls();
+  }
+  const active = panel === 'arrival-panel' ? 'lookup-panel' : panel;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('nav button[aria-controls]')) {
+    if (button.getAttribute('aria-controls') === active && !el(panel).hidden)
+      button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
   }
 }
 const fieldDefinitions = [
@@ -2593,8 +2603,11 @@ for (const [id, panel] of [
   ['show-shipping', 'shipping-panel'],
   ['show-production', 'production-panel'],
   ['show-execution', 'execution-panel'],
-] as const)
-  el(id).addEventListener('click', () => navigate(panel, true));
+] as const) {
+  const button = el(id);
+  button.setAttribute('aria-controls', panel);
+  button.addEventListener('click', () => navigate(panel, true));
+}
 el('role').addEventListener('change', () => {
   if (
     (salesView && !salesView.canLeave()) ||

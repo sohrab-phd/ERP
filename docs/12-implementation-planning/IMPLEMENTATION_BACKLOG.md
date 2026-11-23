@@ -50,6 +50,10 @@ this latest actual Owner decision controls current status.
 
 ### DEMO_GATE_P5B_INTEGRATED_UI — continuation and execution packet
 
+See the [Windows factory demo delivery record](FACTORY_DEMO_DELIVERY.md) for
+the current distribution, verification and external clean-install status. The
+historical rehearsal results below remain the P5b implementation baseline.
+
 #### P5b implementation and rehearsal evidence — 2026-11-22
 
 The native execution workspace is integrated with the existing browser host.

@@ -12,7 +12,8 @@ import { p5aActions, p5aUntil, startP5aBrowser } from './p5a-chromium.mjs';
 
 assert.equal(process.platform, 'win32');
 await validateTestDatabase();
-const output = resolve('artifacts/tests/p5b-implementation');
+const output = resolve(process.env.P5B_BROWSER_OUTPUT ?? 'artifacts/tests/p5b-implementation');
+const baseline = process.env.P5B_BROWSER_BASELINE === '1';
 mkdirSync(output, { recursive: true });
 const report = { scope: 'Coil receipt through production closure in the native UI', passed: false };
 try {
@@ -42,6 +43,30 @@ try {
       const { cdp } = browser,
         a = p5aActions(cdp),
         panel = '#execution-panel';
+      const viewport = (width, height) =>
+        cdp.call('Emulation.setDeviceMetricsOverride', {
+          width,
+          height,
+          deviceScaleFactor: 1,
+          mobile: width < 600,
+        });
+      async function shot(name, dimensions, selector) {
+        await cdp.evaluate(
+          selector
+            ? `document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'start'})`
+            : 'window.scrollTo(0, 0)',
+        );
+        const capture = await cdp.call('Page.captureScreenshot', { format: 'png' });
+        const png = Buffer.from(capture.data, 'base64');
+        if (dimensions) assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], dimensions);
+        writeFileSync(join(output, name + '.png'), png);
+      }
+      async function settled() {
+        await p5aUntil(
+          () => cdp.evaluate('window.__p5a.inflight === 0'),
+          'Browser reads did not settle',
+        );
+      }
       cdp.on('Runtime.exceptionThrown', (error) =>
         errors.push(error.exceptionDetails.exception?.description ?? error.exceptionDetails.text),
       );
@@ -80,8 +105,32 @@ try {
         await a.wait('#p5b-confirm');
         await a.click('#p5b-send');
         await p5aUntil(observed, 'Missing database readback for ' + action);
+        await p5aUntil(
+          () => cdp.evaluate("sessionStorage.getItem('navard-p5b-execution-pending-v1')===null"),
+          'Execution recovery slot did not settle for ' + action,
+        );
       }
       report.stage = 'receipt';
+      await viewport(1366, 768);
+      await a.wait('#username');
+      if (!baseline) {
+        assert.equal(await cdp.evaluate("document.querySelector('#message').textContent"), '');
+        await cdp.call('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Tab',
+          code: 'Tab',
+          windowsVirtualKeyCode: 9,
+        });
+        await cdp.call('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Tab',
+          code: 'Tab',
+          windowsVirtualKeyCode: 9,
+        });
+        assert.equal(await cdp.evaluate('document.activeElement.id'), 'skip-link');
+        await cdp.evaluate('document.activeElement.blur()');
+      }
+      await shot('login-1366');
       await login('receipt.act-wh', 'ACT-WH', browserTestPassword);
       await a.click('#show-receive');
       const receivingField = (prefix) => '#receiving-panel [id^="' + prefix + '"]';
@@ -92,6 +141,7 @@ try {
           `[...document.querySelector(${JSON.stringify(material)}).options].find(e=>e.textContent==='COIL')?.value`,
         );
       await p5aUntil(coilOption, 'Synthetic Coil catalogue option missing');
+      await shot('receiving-1366');
       const coil = await coilOption();
       const code = 'P5B-UI-' + randomUUID();
       await a.value('#receive-arrivalDateJalali', '1405-08-14');
@@ -137,6 +187,7 @@ try {
           ),
         'Warehouse did not see its posted Coil',
       );
+      await shot('inventory-1366');
       await logout();
 
       report.stage = 'sales';
@@ -172,6 +223,8 @@ try {
           )
         ).rows[0];
       await p5aUntil(salesOrder, 'Sales confirmation missing');
+      await settled();
+      await shot('sales-1366');
       const demand = await salesOrder();
       await logout();
 
@@ -201,6 +254,7 @@ try {
       await a.confirm();
       await a.action('issue', allocationId);
       await a.confirm();
+      await shot('planning-1366');
       await logout();
 
       report.stage = 'execution';
@@ -209,6 +263,10 @@ try {
         await a.click('#p5b-customer-' + h.people.customerId);
         await a.value('#p5b-station', 'PUNCH', 'change');
         await a.click('#p5b-work-' + selectedOperation);
+        await p5aUntil(
+          () => cdp.evaluate("document.activeElement.id==='p5b-detail'"),
+          'Selected order and its readbacks did not settle',
+        );
       }
       await login('sales.p5b-chromium-op', 'ACT-OP');
       await openExecution();
@@ -235,35 +293,85 @@ try {
             [operationId, kind],
           )
         ).rowCount === 1;
+      if (!baseline) {
+        await cdp.evaluate(`(() => {
+          const send = window.fetch.bind(window);
+          let committed = false;
+          window.fetch = async (path, init) => {
+            if (committed && path === '/ui-api/production-execution/v1/work/query') {
+              window.fetch = send;
+              throw new TypeError('Synthetic readback failure after acceptance');
+            }
+            const result = await send(path, init);
+            if (path === '/ui-api/production-execution/v1/commands'
+                && JSON.parse(init.body).command === 'RecordStationEntry' && result.ok)
+              committed = true;
+            return result;
+          };
+        })()`);
+      }
       await execute('RecordStationEntry', () => factExists('ENTRY'));
+      if (!baseline) {
+        await p5aUntil(
+          () =>
+            cdp.evaluate(
+              "document.querySelector('#p5b-status').textContent.includes('بازخوانی کامل نشد')",
+            ),
+          'Recorded command did not explain failed readback',
+        );
+        assert.equal(await cdp.evaluate('document.activeElement.id'), 'p5b-status');
+        await a.click('#p5b-refresh-work');
+      }
       await execute('DeclareStationCompletion', () => factExists('DECLARATION'));
-      const shot = async (name) => {
-        const capture = await cdp.call('Page.captureScreenshot', { format: 'png' });
-        writeFileSync(join(output, name), Buffer.from(capture.data, 'base64'));
-      };
+      if (!baseline) {
+        await p5aUntil(
+          () =>
+            cdp.evaluate(
+              "document.querySelector('#p5b-status').textContent.includes('اطلاعات جاری بازخوانی شد')",
+            ),
+          'Successful command did not finish readback',
+        );
+        assert.equal(await cdp.evaluate('document.activeElement.id'), 'p5b-detail');
+      }
       await a.wait('#p5b-add-inputs');
-      await shot('rtl-desktop.png');
-      await cdp.call('Emulation.setDeviceMetricsOverride', {
-        width: 390,
-        height: 844,
-        deviceScaleFactor: 1,
-        mobile: true,
-      });
-      await p5aUntil(
-        () => cdp.evaluate('document.documentElement.clientWidth === 390'),
-        'Narrow viewport did not settle',
-      );
-      assert.ok(
-        await cdp.evaluate('document.documentElement.scrollWidth <= 390'),
-        'Execution workspace overflows a narrow screen',
-      );
-      await shot('rtl-mobile.png');
-      await cdp.call('Emulation.setDeviceMetricsOverride', {
-        width: 1440,
-        height: 1050,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
+      await settled();
+      if (!baseline) {
+        assert.equal(
+          await cdp.evaluate("document.querySelector('nav [aria-current=true]').id"),
+          'show-execution',
+        );
+        await cdp.evaluate("document.querySelector('#skip-link').focus()");
+        await cdp.call('Input.dispatchKeyEvent', {
+          type: 'keyDown',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+        await cdp.call('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          key: 'Enter',
+          code: 'Enter',
+          windowsVirtualKeyCode: 13,
+        });
+        assert.equal(await cdp.evaluate('document.activeElement.id'), 'workspace-content');
+      }
+      for (const [width, height] of [
+        [1920, 1080],
+        [1366, 768],
+        [390, 844],
+        [683, 384],
+      ]) {
+        await viewport(width, height);
+        await shot('execution-' + width, [width, height]);
+        const layout = await cdp.evaluate(
+          '({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth})',
+        );
+        assert.ok(
+          layout.viewport <= width && layout.content <= layout.viewport + 1,
+          'Execution workspace overflows at ' + width + ': ' + JSON.stringify(layout),
+        );
+      }
+      await viewport(1366, 768);
       await a.click('#p5b-add-inputs');
       await a.click('#p5b-add-outputs');
       const weightIds = await cdp.evaluate(
@@ -292,6 +400,15 @@ try {
       })()`);
       await a.click('#p5b-send');
       await p5aUntil(() => operationState('COMPLETED'), 'Operation completion missing');
+      await a.wait('#recover');
+      await viewport(390, 844);
+      if (!baseline)
+        assert.ok(
+          await cdp.evaluate('document.documentElement.scrollWidth <= 390'),
+          'Recovery reference overflows',
+        );
+      await shot('recovery-390');
+      await viewport(1366, 768);
       await a.click('#recover');
       await p5aUntil(
         () => cdp.evaluate("sessionStorage.getItem('navard-p5b-execution-pending-v1')===null"),
@@ -306,6 +423,14 @@ try {
       await login('sales.plan', 'ACT-PLAN');
       await openExecution();
       await execute('CloseProductionOrder', () => orderState('CLOSED'));
+      await p5aUntil(
+        () =>
+          cdp.evaluate(
+            "document.querySelector('#p5b-status').textContent.includes('اطلاعات جاری بازخوانی شد')",
+          ),
+        'Manager closure readback did not settle',
+      );
+      await shot('manager-closure-1366', undefined, '#p5b-detail');
       const { rows } = await db.runtime.query(
         `SELECT o.state, f.data->>'kg' AS kg, b.on_hand::text AS "onHand", b.unit_id AS "unitId"
          FROM production.production_order o
@@ -367,6 +492,7 @@ try {
       assert.equal(Number(reservedStock.physical), 110);
       assert.equal(Number(reservedStock.ledgerPhysical), 110);
       assert.equal(Number(reservedStock.ledgerReserved), 110);
+      await shot('reservation-1366');
 
       report.stage = 'material disposition';
       const second = await h.prepare({ steps: 1, issue: true, kg: '110' });
@@ -394,6 +520,20 @@ try {
         'StartProductionOperation',
         async () => (await secondOperationState()) === 'IN_PROGRESS',
       );
+      if (!baseline) {
+        const otherWork = await h.prepare({ steps: 1, issue: true, kg: '110' });
+        await a.click('#p5b-refresh-work');
+        await a.wait('#p5b-work-' + otherWork.ops[0]);
+        await a.click('#p5b-add-inputs');
+        await a.value(panel + ' input[id^="p5b-kg-"]', '87');
+        await a.click('#p5b-work-' + otherWork.ops[0]);
+        assert.equal(await cdp.evaluate("document.querySelector('[id^=p5b-kg-]').value"), '87');
+        await a.click('#p5b-discard-completion');
+        await a.click('#p5b-work-' + otherWork.ops[0]);
+        await a.wait('#p5b-operation-' + otherWork.ops[0]);
+        assert.equal(await cdp.evaluate("document.querySelectorAll('[id^=p5b-kg-]').length"), 0);
+        await a.click('#p5b-work-' + secondOperation);
+      }
       for (const group of ['inputs', 'outputs', 'residuals', 'scraps'])
         await a.click('#p5b-add-' + group);
       const dispositionForm = await cdp.evaluate(

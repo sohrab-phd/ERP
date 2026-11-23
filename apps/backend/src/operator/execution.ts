@@ -620,6 +620,7 @@ export function createExecution(deps: ExecutionDependencies) {
             operation = op;
             renderDetail();
             renderCompletion();
+            document.getElementById('p5b-operation-' + op.id)?.focus();
             await loadActivity(detail!.order.id);
           },
         ),
@@ -962,13 +963,23 @@ export function createExecution(deps: ExecutionDependencies) {
         ['residuals', 'باقیمانده'],
         ['scraps', 'ضایعات'],
       ] as const) {
-        const values = payload[kind] as { kg: string; unitId?: string; sourceUnitId?: string }[];
+        const values = payload[kind] as {
+          kg: string;
+          unitId?: string;
+          sourceUnitId?: string;
+          sourceUnitIds?: string[];
+          kind?: string;
+          locationId?: string;
+        }[];
         confirmRegion.append(node('h4', title));
         if (!values.length) confirmRegion.append(node('p', 'بدون ردیف'));
         for (const row of values) {
           line(confirmRegion, 'وزن kg', row.kg);
-          if (row.unitId ?? row.sourceUnitId)
-            line(confirmRegion, 'واحد', (row.unitId ?? row.sourceUnitId)!);
+          if (row.unitId) line(confirmRegion, 'شناسه واحد', row.unitId);
+          if (row.kind) line(confirmRegion, 'نوع محصول یا باقیمانده', row.kind);
+          if (row.locationId) line(confirmRegion, 'شناسه محل', row.locationId);
+          if (row.sourceUnitId) line(confirmRegion, 'شناسه واحد مبدأ', row.sourceUnitId);
+          for (const id of row.sourceUnitIds ?? []) line(confirmRegion, 'شناسه واحد مبدأ', id);
         }
       }
       const finalized = payload.finalizeUnitIds as string[];
@@ -996,7 +1007,6 @@ export function createExecution(deps: ExecutionDependencies) {
             if (g !== generation || customer?.customerId !== c || !permitted()) return;
             if (result === 'accepted') {
               await refreshAfterCommand(saved.body);
-              note('عملیات ثبت شد و اطلاعات جاری بازخوانی شد.');
             } else
               note(
                 result === 'uncertain'
@@ -1031,8 +1041,20 @@ export function createExecution(deps: ExecutionDependencies) {
     confirmation = undefined;
     dirty = false;
     confirmRegion.hidden = true;
-    await loadWork();
-    if (orderId) await loadDetail(orderId, opId);
+    const current = generation;
+    detailRegion.focus();
+    const reloads = [loadWork()];
+    if (orderId) reloads.push(loadDetail(orderId, opId));
+    const results = await Promise.allSettled(reloads);
+    if (!permitted() || generation !== current) return;
+    if (results.some((result) => result.status === 'rejected')) {
+      note(
+        'عملیات ثبت شد. بازخوانی کامل نشد؛ فهرست کار را تازه‌سازی و سفارش را دوباره باز کنید.',
+        true,
+      );
+      return;
+    }
+    note('عملیات ثبت شد و اطلاعات جاری بازخوانی شد.');
   }
   function update() {
     for (const b of writes)

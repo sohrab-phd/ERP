@@ -13,6 +13,12 @@ supersedes: null
 
 # Architecture Documentation Index
 
+## Windows factory demonstration
+
+The [demo delivery record](12-implementation-planning/FACTORY_DEMO_DELIVERY.md)
+links the Persian installation and presentation guides, UI/UX changes, package
+build and qualification evidence.
+
 ## Current revised P5b integrated demo gate — 2026-11-17
 
 The Owner authorized **DEMO_GATE_P5B_INTEGRATED_UI** under

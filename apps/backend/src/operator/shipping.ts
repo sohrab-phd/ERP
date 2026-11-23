@@ -365,7 +365,7 @@ export function createShipping(deps: ShippingDependencies) {
     if (!page.items.length) customers.append(node('p', 'مشتری مجاز برای نقش ارسال وجود ندارد.'));
     for (const c of page.items) {
       const b = button(c.displayName, () => chooseCustomer(c));
-      b.append(id(' — ' + c.customerId));
+      b.append(node('span', ' · '), id(c.customerId));
       customers.append(b);
     }
     customerCursor = page.nextCursor;

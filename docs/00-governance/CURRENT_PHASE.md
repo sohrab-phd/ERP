@@ -13,6 +13,16 @@ supersedes: null
 
 # Current Phase Authorization
 
+## Windows factory demonstration finishing — 2026-11-23
+
+The Owner authorized P5b demo finishing, UI/UX corrections, a synthetic Windows
+distribution, verification, documentation and local commits. See the
+[demo delivery record](../12-implementation-planning/FACTORY_DEMO_DELIVERY.md).
+P5b is implemented. Formal P5b Owner software acceptance remains open.
+`CLEAN_WINDOWS_INSTALLATION: PENDING EXTERNAL VERIFICATION` under the Owner's
+clean Windows environment decision. P5c, the P4a deployment gate, factory UAT,
+production deployment and any remote push remain outside this authorization.
+
 ## Standing development authorization — latest Owner directive
 
 The actual Owner's **FINAL PROJECT OWNER DIRECTIVE — Simplify Development and

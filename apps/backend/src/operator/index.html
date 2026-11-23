@@ -3,20 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f3f5f2" />
     <title>عملیات کارخانه | نوردکاران</title>
     <link rel="stylesheet" href="/operator/styles.css" />
     <script type="module" src="/operator/app.js"></script>
   </head>
   <body>
+    <a id="skip-link" class="skip-link" href="#main-content">رفتن به محتوای اصلی</a>
     <header>
       <div>
-        <p class="eyebrow">نوردکاران · ERP–MES</p>
+        <p class="eyebrow">نوردکاران · <bdi translate="no">ERP–MES</bdi></p>
         <h1>عملیات کارخانه</h1>
       </div>
       <p id="identity">در حال بررسی نشست…</p>
       <button id="logout" hidden type="button">خروج امن</button>
     </header>
-    <main>
+    <main id="main-content" tabindex="-1">
       <p id="message" role="status" aria-live="polite" tabindex="-1"></p>
       <button id="retry-session" type="button" hidden>بررسی دوبارهٔ ارتباط و نشست</button>
       <section id="login-panel" hidden aria-labelledby="login-title">
@@ -31,6 +33,8 @@
                 name="username"
                 dir="ltr"
                 autocomplete="username"
+                autocapitalize="none"
+                spellcheck="false"
                 required
                 maxlength="64"
             /></label>
@@ -61,6 +65,7 @@
           <button type="button" id="show-execution" hidden>اجرای تولید و کار ایستگاه</button>
           <button type="button" id="show-reservation" hidden>رزروها</button>
         </nav>
+        <div id="workspace-content" tabindex="-1"></div>
         <section id="recovery" hidden aria-labelledby="recovery-title">
           <h2 id="recovery-title">پیگیری عملیات قبلی</h2>
           <p id="recovery-note"></p>
