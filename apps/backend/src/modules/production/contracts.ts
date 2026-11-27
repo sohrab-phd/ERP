@@ -51,12 +51,17 @@ export interface ProductionTraceSourcePort {
     id: string,
   ): Promise<readonly ProductionTraceFact[]>;
 }
+export interface PlanningMaterialBasis {
+  plannedInputKg: string;
+  basis: string;
+}
 export interface ProductionOrder {
   id: string;
   salesOrderId: string;
   itemId: string;
   customerId: string;
   orderBinding: string;
+  materialBasis?: PlanningMaterialBasis;
   state:
     | 'DRAFT'
     | 'PLANNED'
@@ -66,7 +71,25 @@ export interface ProductionOrder {
     | 'COMPLETED'
     | 'CLOSED';
   routeVersion: number;
-  route: readonly { id: string; station: Station }[];
+  route: readonly { id: string; station: Station; branchId?: string }[];
+  /** Independent split-demand paths. Missing metadata is the historical single route. */
+  branches?: readonly { id: string; name: string; requestedPieces: string }[];
+}
+export function routePredecessor(order: Pick<ProductionOrder, 'route'>, operationId: string) {
+  const index = order.route.findIndex((row) => row.id === operationId);
+  if (index < 0) return undefined;
+  const branch = order.route[index]!.branchId;
+  return order.route
+    .slice(0, index)
+    .filter((row) => row.branchId === branch)
+    .at(-1);
+}
+export function routeLeaf(order: Pick<ProductionOrder, 'route'>, operationId: string) {
+  const index = order.route.findIndex((row) => row.id === operationId);
+  return (
+    index >= 0 &&
+    !order.route.slice(index + 1).some((row) => row.branchId === order.route[index]!.branchId)
+  );
 }
 export interface ProductionOperation {
   id: string;
@@ -74,6 +97,29 @@ export interface ProductionOperation {
   index: number;
   station: Station;
   state: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED';
+}
+export interface StationInstruction {
+  description: string;
+  mode: 'PROCESS' | 'TRANSFORM';
+  input: { kind: 'ISSUED' | 'PREDECESSOR'; unitIds?: readonly string[] };
+  maxInputKg?: string;
+  output?: {
+    kind: string;
+    description: string;
+    dimensionsMm?: { thickness?: string; width?: string; length?: string };
+    pieces?: string;
+    locationId?: string;
+  };
+  notes?: string;
+}
+export type StationInstructionRevision = StationInstruction & { revision: number };
+export type StationEventKind = 'BLOCKED' | 'RESOLVED' | 'RESULT';
+export interface StationEvent {
+  revision: number;
+  kind: StationEventKind;
+  data: JsonObject;
+  occurredAt: string;
+  actor: { issuer: string; subject: string; role: string };
 }
 export interface MaterialAllocation {
   id: string;
@@ -100,8 +146,33 @@ export interface ProductionFact {
   occurredAt?: string;
 }
 export interface ProductionStore {
+  stationInstruction?(
+    ctx: ProductionContext,
+    operation: ProductionOperation,
+  ): Promise<StationInstructionRevision | undefined>;
+  saveStationInstruction?(
+    ctx: ProductionContext,
+    operation: ProductionOperation,
+    value: StationInstructionRevision,
+  ): Promise<void>;
+  stationEvent?(
+    ctx: ProductionContext,
+    operation: ProductionOperation,
+  ): Promise<StationEvent | undefined>;
+  saveStationEvent?(
+    ctx: ProductionContext,
+    operation: ProductionOperation,
+    revision: number,
+    kind: StationEventKind,
+    data: JsonObject,
+  ): Promise<void>;
   batch(ctx: ProductionContext, id: string, orderId: string, operationId: string): Promise<void>;
   lockSalesOrder(ctx: ProductionContext, id: string): Promise<void>;
+  hasUnfinishedOrderForLine?(
+    ctx: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+  ): Promise<boolean>;
   lockOrder(ctx: ProductionContext, id: string): Promise<void>;
   order(ctx: ProductionContext, id: string): Promise<ProductionOrder | undefined>;
   saveOrder(ctx: ProductionContext, value: ProductionOrder, create?: boolean): Promise<void>;
@@ -127,7 +198,14 @@ export interface ProductionDemand {
   customerId: string;
   binding: string;
   confirmedAt: string;
-  items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
+  items: readonly ({
+    id: string;
+    type: string;
+    allowPartialShipment: boolean;
+  } & (
+    | { demandedKg: string; requestedPieces?: never }
+    | { requestedPieces: string; demandedKg?: never }
+  ))[];
 }
 export interface ProductionDemandPort {
   demand(
@@ -145,6 +223,7 @@ export interface ProductionDemandPort {
 export interface ProductionPolicy {
   current(ctx: ProductionContext): Promise<boolean>;
   canDispose(ctx: ProductionContext): Promise<boolean>;
+  canOperateStation?(ctx: ProductionContext, station: Station): Promise<boolean>;
 }
 export interface ProductionMaterial {
   unitId: string;
@@ -172,6 +251,11 @@ export interface ProductionBatch {
   readonly finalizeUnitIds?: readonly string[];
 }
 export interface ProductionInventoryPort {
+  closureReady?(
+    ctx: ProductionContext,
+    orderId: string,
+    unitIds: readonly string[],
+  ): Promise<boolean>;
   inspect(
     ctx: ProductionContext,
     orderId: string,

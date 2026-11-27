@@ -29,9 +29,37 @@ function batch() {
     finalizeUnitIds: [],
   };
 }
+void test('station instructions preserve exact actuals and deny all legacy operator authorities', () => {
+  const unitId = randomUUID();
+  const body = executionCommandBody('ConfirmStationInstruction', randomUUID(), {
+    revision: 2,
+    inputs: [{ unitId, kg: '110.000000000000000001' }],
+    output: { kg: '100.000000000000000001' },
+    remainder: [{ sourceUnitId: unitId, kg: '7' }],
+    scrap: [{ sourceUnitId: unitId, kg: '3' }],
+  });
+  assert.equal(validExecutionBody(body, 'ACT-OP'), true);
+  assert.equal(validExecutionBody(body, 'ACT-PLAN'), false);
+  for (const command of [
+    'StartProductionOrder',
+    'StartProductionOperation',
+    'RecordStationEntry',
+    'CompleteProductionOperation',
+    'CompleteProductionOrder',
+    'CloseProductionOrder',
+  ] as const)
+    assert.equal(executionRoleAllows(command, 'ACT-OP'), false);
+  assert.ok(body.includes('110.000000000000000001'));
+});
 void test('execution envelope preserves exact actual kg and existing role/target semantics', () => {
   const body = executionCommandBody('CompleteProductionOperation', randomUUID(), batch());
-  assert.ok(validExecutionBody(body, 'ACT-OP'));
+  assert.equal(validExecutionBody(body, 'ACT-OP'), false);
+  assert.ok(
+    validExecutionBody(
+      executionCommandBody('ConfirmStationInstruction', randomUUID(), { revision: 1 }),
+      'ACT-OP',
+    ),
+  );
   assert.equal(validExecutionBody(body, 'ACT-PLAN'), false);
   assert.ok(
     validExecutionBody(executionCommandBody('CompleteProductionOperation', randomUUID(), empty())),
@@ -125,6 +153,7 @@ class Element {
   value = '';
   id = '';
   checked = false;
+  required = false;
   disabled = false;
   hidden = false;
   dir = '';
@@ -159,13 +188,27 @@ class Element {
   setAttribute(key: string, value: string) {
     this.attributes.set(key, value);
   }
+  removeAttribute(key: string) {
+    this.attributes.delete(key);
+  }
   addEventListener(event: string, callback: () => void) {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), callback]);
   }
   emit(event: string) {
-    for (const callback of this.listeners.get(event) ?? []) callback();
+    for (const callback of this.listeners.get(event) ?? [])
+      (callback as (event: { preventDefault(): void }) => void)({ preventDefault() {} });
   }
   focus() {}
+  contains(el: Element): boolean {
+    return this === el || this.children.some((row) => row.contains(el));
+  }
+  after(el: Element) {
+    if (this.parent) {
+      const at = this.parent.children.indexOf(this);
+      el.parent = this.parent;
+      this.parent.children.splice(at + 1, 0, el);
+    }
+  }
   remove() {
     if (this.parent) this.parent.children = this.parent.children.filter((r) => r !== this);
     this.parent = undefined;
@@ -173,8 +216,16 @@ class Element {
 }
 const all = (root: Element): Element[] => [root, ...root.children.flatMap(all)];
 const spin = () => new Promise<void>((resolve) => setImmediate(resolve));
-function harness() {
+function harness(
+  options: {
+    approvedPieces?: string;
+    maxInputKg?: string;
+    sourceCount?: 1 | 2;
+    waiting?: boolean;
+  } = {},
+) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document'),
+    previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window'),
     root = new Element('main');
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
@@ -183,6 +234,10 @@ function harness() {
       getElementById: (id: string) => all(root).find((r) => r.id === id),
     },
   });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { confirm: () => true },
+  });
   const customerId = randomUUID(),
     orderId = randomUUID(),
     opId = randomUUID(),
@@ -190,14 +245,29 @@ function harness() {
     nextOpId = randomUUID(),
     unitId = randomUUID(),
     locationId = randomUUID();
+  const unitIds = options.sourceCount === 2 ? [unitId, randomUUID()] : [unitId];
+  const instruction = {
+    revision: 1,
+    description: 'دستور مصوب',
+    mode: 'TRANSFORM',
+    input: { kind: 'ISSUED' },
+    maxInputKg: options.maxInputKg ?? '10',
+    output: {
+      kind: 'SHEET',
+      description: 'خروجی مصوب',
+      ...(options.approvedPieces === undefined ? {} : { pieces: options.approvedPieces }),
+    },
+  };
   const sends: string[] = [],
     calls: string[] = [];
   let blocked = false,
     allowed = true,
     role: 'ACT-OP' | 'ACT-PLAN' = 'ACT-OP';
+  let outcome: Awaited<ReturnType<ExecutionDependencies['command']>> = 'uncertain';
   let pendingCustomers: Promise<unknown> | undefined;
   let pendingMaterials: Promise<unknown> | undefined;
   let paginateWork = false;
+  let failMaterialsOnce = false;
   const deps: ExecutionDependencies = {
     root: root as unknown as HTMLElement,
     role: () => role,
@@ -207,8 +277,8 @@ function harness() {
     error: (e) => (e instanceof Error ? e.message : 'خطا'),
     command: (body) => {
       sends.push(body);
-      blocked = true;
-      return Promise.resolve('uncertain');
+      if (outcome === 'uncertain') blocked = true;
+      return Promise.resolve(outcome);
     },
     api: async <T>(path: string, body: object) => {
       calls.push(path);
@@ -227,9 +297,11 @@ function harness() {
               itemId: randomUUID(),
               station: 'PUNCH',
               index: 0,
-              state: 'IN_PROGRESS',
+              state: options.waiting ? 'PLANNED' : 'IN_PROGRESS',
               orderState: 'IN_PROGRESS',
-              predecessorComplete: true,
+              predecessorComplete: !options.waiting,
+              customerId,
+              instruction,
             },
             {
               operationId: nextOpId,
@@ -238,9 +310,11 @@ function harness() {
               itemId: randomUUID(),
               station: 'PUNCH',
               index: 0,
-              state: 'IN_PROGRESS',
+              state: options.waiting ? 'PLANNED' : 'IN_PROGRESS',
               orderState: 'IN_PROGRESS',
-              predecessorComplete: true,
+              predecessorComplete: !options.waiting,
+              customerId,
+              instruction,
             },
           ].filter((row) => !paginateWork || row.operationId === (nextPage ? nextOpId : opId)),
           ...(paginateWork && !nextPage ? { nextCursor: 'page-two' } : {}),
@@ -260,26 +334,30 @@ function harness() {
               id: second ? nextOpId : opId,
               station: 'PUNCH',
               index: 0,
-              state: 'IN_PROGRESS',
-              predecessorComplete: true,
+              state: options.waiting ? 'PLANNED' : 'IN_PROGRESS',
+              predecessorComplete: !options.waiting,
+              customerId,
+              instruction,
             },
           ],
         };
       } else if (path.endsWith('materials/query')) {
+        if (failMaterialsOnce) {
+          failMaterialsOnce = false;
+          throw new Error('Synthetic read unavailable');
+        }
         if (pendingMaterials) return (await pendingMaterials) as T;
         data = {
-          items: [
-            {
-              unitId,
-              kind: 'COIL',
-              locationId,
-              kg: '12',
-              remainingAuthorizedKg: '10',
-              state: 'ISSUED_TO_PRODUCTION',
-              source: 'ISSUED',
-              canFinalize: false,
-            },
-          ],
+          items: unitIds.map((id) => ({
+            unitId: id,
+            kind: 'COIL',
+            locationId,
+            kg: '12',
+            remainingAuthorizedKg: '10',
+            state: 'ISSUED_TO_PRODUCTION',
+            source: 'ISSUED',
+            canFinalize: false,
+          })),
         };
       } else if (path.endsWith('activity/query'))
         data = {
@@ -314,12 +392,14 @@ function harness() {
   async function open() {
     view.show();
     await spin();
-    await click('p5b-customer-' + customerId);
+    await click(options.waiting ? 'p5b-tab-waiting' : 'p5b-tab-active');
     await click('p5b-work-' + opId);
   }
   function restore() {
     if (previous) Object.defineProperty(globalThis, 'document', previous);
     else Reflect.deleteProperty(globalThis, 'document');
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
   }
   return {
     root,
@@ -327,6 +407,7 @@ function harness() {
     calls,
     sends,
     unitId,
+    unitIds,
     locationId,
     find,
     click,
@@ -336,6 +417,7 @@ function harness() {
     block: () => {
       blocked = true;
     },
+    opId,
     role: () => {
       role = 'ACT-PLAN';
     },
@@ -348,137 +430,250 @@ function harness() {
     deferMaterials: (p: Promise<unknown>) => {
       pendingMaterials = p;
     },
+    failMaterials: () => {
+      failMaterialsOnce = true;
+    },
     paginate: () => {
       paginateWork = true;
     },
+    rejectWrites: () => {
+      outcome = 'rejected';
+    },
   };
 }
-void test('operator completion form validates exact quantities and preserves one reviewed envelope through uncertain outcome', async () => {
-  const h = harness();
-  try {
-    await h.open();
-    assert.match(h.root.textContent, /<unsafe>/);
-    assert.ok(h.calls.every((r) => r.startsWith('/production-execution/v1/')));
-    await h.click('p5b-add-inputs');
-    await h.click('p5b-add-outputs');
-    const weights = all(h.root).filter((r) => r.id.startsWith('p5b-kg-') && r.tagName === 'input');
-    assert.equal(weights.length, 2);
-    weights[0]!.value = '11';
-    weights[1]!.value = '10';
-    const kind = all(h.root).find((r) => r.id.startsWith('p5b-kind-') && r.tagName === 'input')!;
-    kind.value = 'SHEET';
-    const source = all(h.root).find(
-      (r) => r.id.startsWith('p5b-source-') && r.tagName === 'input',
-    )!;
-    source.checked = true;
-    await h.click('p5b-review-completion');
-    assert.equal(h.sends.length, 0);
-    assert.equal(weights[0]!.attributes.get('aria-invalid'), 'true');
-    assert.equal(h.view.canLeave(), false);
-    weights[0]!.value = '10';
-    await h.click('p5b-review-completion');
-    assert.equal(h.find('p5b-confirm').hidden, false);
-    await h.click('p5b-send');
-    assert.equal(h.sends.length, 1);
-    assert.ok(validExecutionBody(h.sends[0]!, 'ACT-OP'));
-    const parsed = JSON.parse(h.sends[0]!) as { payload: { outputs: { unitId: string }[] } };
-    assert.ok(parsed.payload.outputs[0]!.unitId);
-    assert.equal(weights[0]!.value, '10');
-    assert.equal(h.find('p5b-send').disabled, true);
-    assert.match(h.root.textContent, /نتیجه نامشخص/);
-  } finally {
-    h.restore();
-  }
-});
 
-void test('switching active orders removes the old completion form while new materials are unavailable', async () => {
-  const h = harness();
-  let fail!: (reason: Error) => void;
-  const pending = new Promise<unknown>((resolve, reject) => {
-    void resolve;
-    fail = reject;
-  });
-  try {
-    await h.open();
-    const previous = h.find('p5b-review-completion');
-    h.deferMaterials(pending);
-    await h.click('p5b-work-' + h.nextOpId);
-    assert.ok(!all(h.root).some((element) => element.id === 'p5b-review-completion'));
-    previous.emit('click');
-    await spin();
-    assert.equal(h.find('p5b-confirm').hidden, true);
-    fail(Error('Materials unavailable'));
-    await spin();
-    assert.ok(!all(h.root).some((element) => element.id === 'p5b-review-completion'));
-    assert.equal(h.sends.length, 0);
-  } finally {
-    h.restore();
-  }
-});
-
-void test('fetching the final work page retires its cursor button and keeps each row once', async () => {
-  const h = harness();
-  try {
-    h.paginate();
-    await h.open();
-    await h.click('p5b-more-work');
-    const rows = all(h.root);
-    assert.equal(rows.filter((element) => element.id.startsWith('p5b-work-')).length, 2);
-    assert.ok(!rows.some((element) => element.id === 'p5b-more-work'));
-    assert.equal(rows.filter((element) => element.id === 'p5b-work-' + h.nextOpId).length, 1);
-  } finally {
-    h.restore();
-  }
-});
-void test('draft completion blocks navigation until explicit discard; foreign management commands remain unavailable to operator', async () => {
+void test('operator sees approved instruction and sends measured results through one uncertain request', async () => {
   const h = harness();
   try {
     await h.open();
+    assert.equal(h.view.hasUnsavedWork(), false);
+    await h.click('p5b-result');
     assert.equal(
-      all(h.root).some((r) => r.id === 'p5b-CloseProductionOrder'),
+      all(h.root).filter((el) => el.attributes.get('aria-current') === 'step').length,
+      1,
+    );
+    assert.equal(h.view.hasUnsavedWork(), true);
+    assert.ok(h.root.textContent.includes('خروجی تعریف‌شده'));
+    assert.equal(
+      all(h.root).some((el) => el.id.startsWith('p5b-kind-')),
       false,
     );
-    await h.click('p5b-add-inputs');
-    assert.equal(h.view.canLeave(), false);
-    await h.click('p5b-discard-completion');
-    assert.equal(h.view.canLeave(), true);
-    h.block();
-    h.view.update();
-    assert.equal(h.find('p5b-review-completion').disabled, true);
-  } finally {
-    h.restore();
-  }
-});
-void test('late customer read after session clear cannot restore private work or customer data', async () => {
-  const h = harness();
-  let finish!: (value: unknown) => void;
-  const pending = new Promise<unknown>((resolve) => {
-    finish = resolve;
-  });
-  try {
-    h.defer(pending);
-    h.view.show();
-    h.view.clear();
-    finish({
-      data: { items: [{ customerId: randomUUID() }] },
-      observation: { snapshotAt: '2026-11-17T00:00:00Z' },
-    });
+    h.find('p5b-actual-input-' + h.unitId).value = '10';
+    h.find('p5b-actual-output').value = '9';
+    const form = all(h.root).find((el) => el.tagName === 'form')!;
+    form.emit('submit');
     await spin();
-    assert.equal(h.root.children.length, 0);
-    assert.equal(h.view.getCustomer(), undefined);
+    assert.equal(h.sends.length, 0);
+    assert.equal(h.find('p5b-actual-output').attributes.get('aria-invalid'), 'true');
+    h.find('p5b-actual-output').value = '10';
+    form.emit('submit');
+    await spin();
+    await h.click('p5b-confirm');
+    assert.equal(h.sends.length, 1);
+    assert.ok(validExecutionBody(h.sends[0]!, 'ACT-OP'));
+    assert.deepEqual((JSON.parse(h.sends[0]!) as { payload: unknown }).payload, {
+      revision: 1,
+      inputs: [{ unitId: h.unitId, kg: '10' }],
+      output: { kg: '10' },
+    });
+    assert.equal(h.find('p5b-confirm').disabled, true);
+    assert.equal(h.view.hasUnsavedWork(), false);
   } finally {
     h.restore();
   }
 });
-void test('saved-intent write interlock permits authorized customer selection for read-only recovery context', async () => {
+void test('a failed detail refresh preserves the station snapshot and a successful retry clears the read error', async () => {
+  const h = harness();
+  try {
+    await h.open();
+    h.failMaterials();
+    await h.click('p5b-refresh-detail');
+    assert.ok(h.find('p5b-result'));
+    assert.ok(h.find('p5b-refresh-detail'));
+    assert.match(h.find('p5b-status').textContent, /Synthetic read unavailable/u);
+    assert.equal(h.sends.length, 0);
+    await h.click('p5b-refresh-detail');
+    assert.equal(h.find('p5b-status').textContent, '');
+    assert.equal(h.find('p5b-result').disabled, false);
+    assert.equal(h.sends.length, 0);
+  } finally {
+    h.restore();
+  }
+});
+void test('a planned successor is visibly waiting for its predecessor and exposes no execution action', async () => {
+  const h = harness({ waiting: true });
+  try {
+    h.view.show();
+    await spin();
+    await h.click('p5b-tab-waiting');
+    const card = all(h.root).find((el) => el.className === 'mes-task');
+    assert.ok(card);
+    assert.match(card.textContent, /در انتظار ایستگاه پیشین/u);
+    assert.doesNotMatch(card.textContent, /آماده انجام/u);
+    await h.click('p5b-work-' + h.opId);
+    assert.match(h.find('p5b-detail').textContent, /در انتظار ایستگاه پیشین/u);
+    assert.equal(
+      all(h.root).some((el) => ['p5b-begin', 'p5b-result'].includes(el.id)),
+      false,
+    );
+    assert.equal(h.sends.length, 0);
+  } finally {
+    h.restore();
+  }
+});
+void test('operator sees the piece-count field error until actual pieces match the approved instruction', async () => {
+  const h = harness({ approvedPieces: '12' });
+  try {
+    await h.open();
+    await h.click('p5b-result');
+    h.find('p5b-actual-input-' + h.unitId).value = '10';
+    h.find('p5b-actual-output').value = '10';
+    const pieces = h.find('p5b-actual-pieces');
+    assert.equal(pieces.required, true);
+    const form = all(h.root).find((element) => element.tagName === 'form')!;
+    for (const value of ['', '11']) {
+      pieces.value = value;
+      form.emit('submit');
+      assert.equal(pieces.attributes.get('aria-invalid'), 'true');
+      const describedBy = pieces.attributes.get('aria-describedby');
+      assert.ok(describedBy);
+      assert.match(h.find(describedBy).textContent, /تعداد واقعی.*دستور مصوب/u);
+      assert.equal(
+        all(h.root).some((element) => element.id === 'p5b-confirm'),
+        false,
+      );
+      assert.equal(h.sends.length, 0);
+    }
+    pieces.value = '12';
+    form.emit('submit');
+    await h.click('p5b-confirm');
+    assert.equal(h.sends.length, 1);
+    assert.deepEqual((JSON.parse(h.sends[0]!) as { payload: { output: unknown } }).payload.output, {
+      kg: '10',
+      pieces: '12',
+    });
+  } finally {
+    h.restore();
+  }
+});
+void test('operator cannot review balanced actuals over the exact instruction ceiling for one or multiple sources', async () => {
+  const maxInputKg = '8.000000000000000001';
+  for (const quantities of [['8.000000000000000002'], ['4', '4.000000000000000002']]) {
+    const h = harness({ maxInputKg, sourceCount: quantities.length === 1 ? 1 : 2 });
+    try {
+      await h.open();
+      await h.click('p5b-result');
+      const inputs = h.unitIds.map((id) => h.find('p5b-actual-input-' + id));
+      inputs.forEach((field, index) => (field.value = quantities[index]!));
+      const output = h.find('p5b-actual-output');
+      output.value = '8.000000000000000002';
+      const form = all(h.root).find((element) => element.tagName === 'form')!;
+      form.emit('submit');
+      const invalid = inputs.find((field) => field.attributes.get('aria-invalid') === 'true');
+      const describedBy = invalid?.attributes.get('aria-describedby');
+      assert.ok(describedBy);
+      assert.match(h.find(describedBy).textContent, /مجموع مصرف.*سقف مصوب دستور/u);
+      assert.equal(
+        all(h.root).some((element) => element.id === 'p5b-confirm'),
+        false,
+      );
+      assert.equal(h.sends.length, 0);
+      inputs.at(-1)!.value = inputs.length === 1 ? maxInputKg : '4.000000000000000001';
+      output.value = maxInputKg;
+      form.emit('submit');
+      await h.click('p5b-confirm');
+      assert.equal(h.sends.length, 1);
+      assert.deepEqual(
+        (JSON.parse(h.sends[0]!) as { payload: { output: unknown } }).payload.output,
+        {
+          kg: maxInputKg,
+        },
+      );
+    } finally {
+      h.restore();
+    }
+  }
+});
+void test('definitive rejection leaves measured results editable for the same operation', async () => {
+  const h = harness();
+  try {
+    h.rejectWrites();
+    await h.open();
+    await h.click('p5b-result');
+    h.find('p5b-actual-input-' + h.unitId).value = '10';
+    h.find('p5b-actual-output').value = '9';
+    h.find('p5b-actual-pieces').value = '3';
+    const scrap = h.find('p5b-has-scrap-' + h.unitId);
+    scrap.checked = true;
+    scrap.emit('change');
+    h.find('p5b-actual-scrap-' + h.unitId).value = '1';
+    all(h.root)
+      .find((element) => element.tagName === 'form')!
+      .emit('submit');
+    await spin();
+    await h.click('p5b-confirm');
+    assert.equal(h.sends.length, 1);
+    assert.equal(h.view.hasUnsavedWork(), true);
+    await h.click('p5b-edit-result');
+    assert.equal(h.find('p5b-actual-input-' + h.unitId).value, '10');
+    assert.equal(h.find('p5b-actual-output').value, '9');
+    assert.equal(h.find('p5b-actual-pieces').value, '3');
+    assert.equal(h.find('p5b-has-scrap-' + h.unitId).checked, true);
+    assert.equal(h.find('p5b-actual-scrap-' + h.unitId).value, '1');
+    assert.equal(h.sends.length, 1);
+  } finally {
+    h.restore();
+  }
+});
+void test('discarding a reviewed result does not prefill the next operation', async () => {
+  const h = harness();
+  try {
+    await h.open();
+    await h.click('p5b-result');
+    h.find('p5b-actual-input-' + h.unitId).value = '10';
+    h.find('p5b-actual-output').value = '10';
+    h.find('p5b-actual-pieces').value = '3';
+    all(h.root)
+      .find((element) => element.tagName === 'form')!
+      .emit('submit');
+    await spin();
+    assert.equal(h.view.hasUnsavedWork(), true);
+    await h.click('p5b-back');
+    assert.equal(h.view.hasUnsavedWork(), false);
+    await h.click('p5b-work-' + h.nextOpId);
+    await h.click('p5b-result');
+    assert.equal(h.find('p5b-actual-input-' + h.unitId).value, '');
+    assert.equal(h.find('p5b-actual-output').value, '');
+    assert.equal(h.find('p5b-actual-pieces').value, '');
+    assert.equal(h.sends.length, 0);
+  } finally {
+    h.restore();
+  }
+});
+void test('blocked write recovery still permits station scoped readback without exposing manager actions', async () => {
   const h = harness();
   try {
     h.block();
     await h.open();
     assert.ok(h.view.getCustomer());
-    assert.ok(h.calls.some((path) => path.endsWith('work/query')));
-    assert.equal(h.find('p5b-review-completion').disabled, true);
+    assert.equal(h.find('p5b-result').disabled, true);
     assert.equal(h.sends.length, 0);
+    assert.equal(
+      all(h.root).some((el) => el.id === 'p5b-complete-order'),
+      false,
+    );
+  } finally {
+    h.restore();
+  }
+});
+void test('cleared session fences a late work response and drops private state', async () => {
+  const h = harness();
+  try {
+    h.view.show();
+    h.view.clear();
+    await spin();
+    assert.equal(h.root.children.length, 0);
+    assert.equal(h.view.getCustomer(), undefined);
   } finally {
     h.restore();
   }

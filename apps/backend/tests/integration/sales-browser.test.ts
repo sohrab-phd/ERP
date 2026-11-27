@@ -438,6 +438,34 @@ void test('P4b real browser contracts, exact customer discovery, lifecycle, priv
         },
       );
       await t.test(
+        'multiline Sales draft replays and reads with unchanged descriptions',
+        async () => {
+          const multiline = salesCommand(h.people.customerId);
+          const first = (multiline.payload.items as JsonObject[])[0]!;
+          const description = 'ورق خط اول\r\nخط دوم\n' + '😀'.repeat(1950);
+          const draft = {
+            ...multiline,
+            payload: {
+              ...multiline.payload,
+              items: [
+                { ...first, description },
+                { ...first, id: randomUUID(), description },
+              ],
+            },
+          };
+          assert.ok(Buffer.byteLength(JSON.stringify(draft)) > 8192);
+          await execute(draft);
+          assert.equal((await execute(draft)).replayed, true);
+          const detail = await read(await call('orders/detail', { orderId: draft.target.id }));
+          assert.deepEqual(
+            (detail.items as Row[]).map((item) => item.description),
+            [description, description],
+          );
+          const tooLarge = follow(multiline, 'SubmitSalesOrder', { extra: 'x'.repeat(4096) });
+          assert.equal((await call('commands', tooLarge)).status, 400);
+        },
+      );
+      await t.test(
         'fresh customer grant revocation denies existing browser data and durable replay',
         async () => {
           await db.owner.query(
@@ -453,6 +481,142 @@ void test('P4b real browser contracts, exact customer discovery, lifecycle, priv
           );
         },
       );
+    } finally {
+      await h.app.stop();
+    }
+  }));
+
+void test('Sales customer creation is atomic, creator-only, duplicate-safe and recoverable', async () =>
+  withDatabase(async (db) => {
+    const h = await salesBrowserHarness(db);
+    try {
+      const creator = h.client(),
+        colleague = h.client('sales.second');
+      const self = await creator.login();
+      await colleague.login();
+      const original = h.people.customerId;
+      const candidate = salesCommand(original, {
+        command: 'CreateSalesCustomer',
+        target: { kind: 'sales-customer', id: randomUUID() },
+        payload: { customerCode: ' demo-client_2 ', displayName: 'مشتری آزمایشی' },
+      });
+      const call = (input: CommandRequest) => creator.call('/sales/v1/commands', input, original);
+      const created = await call(candidate);
+      assert.equal(created.status, 200);
+      assert.deepEqual(object(object(await created.json()).result).data, {
+        customerId: candidate.target.id,
+        displayName: 'مشتری آزمایشی',
+        customerCode: 'DEMO-CLIENT_2',
+        state: 'ACTIVE',
+      });
+      assert.equal(object(await (await call(candidate)).json()).replayed, true);
+      const creatorRoster = await read(await creator.call('/sales/v1/customers/query', {}));
+      assert.ok(
+        (creatorRoster.items as Row[]).some(
+          (row) => row.customerId === candidate.target.id && row.customerCode === 'DEMO-CLIENT_2',
+        ),
+      );
+      const colleagueRoster = await read(await colleague.call('/sales/v1/customers/query', {}));
+      assert.ok(
+        !(colleagueRoster.items as Row[]).some((row) => row.customerId === candidate.target.id),
+      );
+      const filter = { filters: { customerSearch: 'demo-client_2' } };
+      const found = await read(await creator.call('/sales/v1/customers/query', filter));
+      assert.deepEqual(
+        (found.items as Row[]).map((row) => row.customerId),
+        [candidate.target.id],
+      );
+      const hidden = await read(await colleague.call('/sales/v1/customers/query', filter));
+      assert.deepEqual(hidden.items, []);
+      assert.equal(
+        (await colleague.call('/sales/v1/orders/query', {}, candidate.target.id)).status,
+        403,
+      );
+      const duplicate = {
+        ...follow(candidate, 'CreateSalesCustomer', {
+          customerCode: 'DEMO-CLIENT_2',
+          displayName: 'دیگر',
+        }),
+        target: { ...candidate.target, id: randomUUID() },
+      };
+      const duplicateResponse = await colleague.call('/sales/v1/commands', duplicate, original);
+      assert.equal(duplicateResponse.status, 422);
+      const rejected = await duplicateResponse.text();
+      assert.ok(rejected.includes('GUARD_CONFLICT'));
+      assert.ok(!rejected.includes(candidate.target.id) && !rejected.includes('مشتری آزمایشی'));
+      const grants = await db.owner.query(
+        "SELECT account_id FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$1 AND actor_role='ACT-SALES' AND customer_scope=$2",
+        [installation, candidate.target.id],
+      );
+      assert.deepEqual(grants.rows, [{ account_id: self.accountId }]);
+      const audited = await db.owner.query(
+        "SELECT actor_person_id,target_person_id FROM identity.security_event WHERE installation_id=$1 AND kind='GRANT_CHANGED' AND safe_details->>'customerScope'=$2",
+        [installation, candidate.target.id],
+      );
+      assert.deepEqual(audited.rows, [
+        { actor_person_id: self.personId, target_person_id: self.personId },
+      ]);
+      const pregranted = {
+        ...follow(candidate, 'CreateSalesCustomer', {
+          customerCode: 'PREGRANTED-CODE',
+          displayName: 'آزمایشی',
+        }),
+        target: { ...candidate.target, id: randomUUID() },
+      };
+      await db.owner.query(
+        "INSERT INTO identity.role_grant(installation_id,authority_scope_id,account_id,actor_role,customer_scope) VALUES($1,$1,$2,'ACT-SALES',$3)",
+        [installation, self.accountId, pregranted.target.id],
+      );
+      assert.equal((await call(pregranted)).status, 422);
+      assert.equal(
+        (
+          await db.owner.query('SELECT 1 FROM sales.customer WHERE customer_id=$1', [
+            pregranted.target.id,
+          ])
+        ).rowCount,
+        0,
+      );
+      const blocked = {
+        ...follow(candidate, 'CreateSalesCustomer', {
+          customerCode: 'ROLLED-BACK',
+          displayName: 'آزمایشی',
+        }),
+        target: { ...candidate.target, id: randomUUID() },
+      };
+      // Force an Identity owner write to fail after the Sales insert.
+      await db.owner.query(
+        `ALTER TABLE identity.security_event ADD CONSTRAINT test_customer_grant_audit
+         CHECK (kind <> 'GRANT_CHANGED' OR safe_details->>'customerScope' <> '${blocked.target.id}')`,
+      );
+      try {
+        assert.equal((await call(blocked)).status, 503);
+        assert.equal(
+          (
+            await db.owner.query('SELECT 1 FROM sales.customer WHERE customer_id=$1', [
+              blocked.target.id,
+            ])
+          ).rowCount,
+          0,
+        );
+        assert.equal(
+          (
+            await db.owner.query('SELECT 1 FROM identity.role_grant WHERE customer_scope=$1', [
+              blocked.target.id,
+            ])
+          ).rowCount,
+          0,
+        );
+      } finally {
+        await db.owner.query(
+          'ALTER TABLE identity.security_event DROP CONSTRAINT test_customer_grant_audit',
+        );
+      }
+      assert.equal((await call(blocked)).status, 200);
+      await db.owner.query(
+        'DELETE FROM identity.role_grant WHERE account_id=$1 AND customer_scope=$2',
+        [self.accountId, candidate.target.id],
+      );
+      assert.equal((await call(candidate)).status, 403);
     } finally {
       await h.app.stop();
     }

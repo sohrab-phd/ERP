@@ -6,8 +6,10 @@ import type {
   InventoryReadLinks,
   InventorySelection,
   InventorySalesStockSelection,
+  InventorySalesMaterialFilters,
 } from '../../modules/inventory/index.js';
 import { transactionClient } from './transaction.js';
+import { INVENTORY_READ_STATES } from '../../modules/inventory/index.js';
 
 /** Inventory-owned SELECT projection. The caller supplies one authorized read-only snapshot. */
 export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore {
@@ -46,11 +48,48 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       context.actor.customerScope,
     );
   }
+  async materialCandidates(
+    context: InventoryReadContext,
+    selection: InventorySalesStockSelection & InventorySalesMaterialFilters,
+  ) {
+    const { kind, unitId, afterId, take, internalCode, ...specifications } = selection;
+    return this.selectCandidates(
+      context,
+      {
+        filters: { kind, ...(unitId ? { unitId } : {}), ...(internalCode ? { internalCode } : {}) },
+        states: ['AVAILABLE'],
+        ...(afterId ? { afterUnitId: afterId } : {}),
+        take,
+      },
+      context.actor.customerScope,
+      undefined,
+      specifications,
+    );
+  }
+  async makeCandidates(context: InventoryReadContext, unitIds: readonly string[]) {
+    return this.selectCandidates(
+      context,
+      { filters: {}, states: ['AVAILABLE'], take: 16 },
+      context.actor.customerScope,
+      unitIds,
+      {},
+    );
+  }
+  async makeSourceDetails(context: InventoryReadContext, unitIds: readonly string[]) {
+    return this.selectCandidates(
+      context,
+      { filters: {}, states: INVENTORY_READ_STATES, take: 16 },
+      context.actor.customerScope,
+      unitIds,
+      {},
+    );
+  }
   private async selectCandidates(
     context: InventoryReadContext,
     selection: InventorySelection,
     customerScope?: string,
     selectedUnitIds?: readonly string[],
+    specifications?: Omit<InventorySalesMaterialFilters, 'internalCode'>,
   ): Promise<readonly InventoryCandidate[]> {
     const values: unknown[] = [
       context.actor.installationId,
@@ -96,6 +135,18 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
         `u.unit_id IN (SELECT unit_id FROM inventory.material_lot WHERE installation_id=$1 AND authority_scope=$2 AND internal_code COLLATE "C"=${value} COLLATE "C" UNION ALL SELECT unit_id FROM inventory.inbound_unit_origin WHERE installation_id=$1 AND authority_scope=$2 AND internal_system_code COLLATE "C"=${value} COLLATE "C")`,
       );
     }
+    if (specifications) {
+      for (const [dimension, column] of [
+        ['widthM', 'width_m'],
+        ['thicknessMm', 'thickness_mm'],
+        ['lengthM', 'length_m'],
+      ] as const) {
+        const value = specifications[dimension];
+        if (value !== undefined) where.push(`r.${column}::numeric=${parameter(value)}::numeric`);
+      }
+      if (specifications.grade !== undefined)
+        where.push(`r.grade COLLATE "C"=${parameter(specifications.grade)} COLLATE "C"`);
+    }
     if (selection.afterUnitId !== undefined)
       where.push('u.unit_id>' + parameter(selection.afterUnitId) + '::uuid');
     const limit = parameter(selection.take);
@@ -106,10 +157,12 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       l.unit_id AS "legacyUnitId",l.lot_id AS "legacyLotId",l.material_id AS "legacyMaterialId",l.internal_code AS "legacyInternalCode",l.product_code AS "legacyProductCode",l.receipt_id AS "legacyReceiptId",l.measured_kg::text AS "legacyInitialKg",l.count::text AS "legacyCount",l.type AS "legacyType",l.location_id AS "legacyLocationId",
       i.unit_id AS "i2UnitId",i.lot_id AS "i2LotId",i.material_id AS "i2MaterialId",i.internal_system_code AS "i2InternalCode",i.product_number AS "i2ProductNumber",i.received_unit_id AS "i2ReceivedUnitId",i.arrival_id AS "i2ArrivalId",i.accepted_unit_weight_kg_text AS "i2InitialKg",i.material_type_option_id AS "i2MaterialTypeOptionId",i.classification_profile AS "i2ClassificationProfile",i.weight_basis AS "i2WeightBasis",i.type AS "i2Type",i.location_id AS "i2LocationId",
       p.unit_id AS "productionUnitId",p.product_batch_id AS "productionBatchId",p.customer_id AS "productionCustomerId",p.kg::text AS "productionInitialKg",p.disposition AS "productionDisposition"
+      ${specifications ? `,r.width_m AS "salesWidthM",r.thickness_mm AS "salesThicknessMm",r.length_m AS "salesLengthM",r.grade AS "salesGrade",r.color AS "salesColor"` : ''}
       FROM inventory.unit u
       LEFT JOIN inventory.material_lot l ON (l.installation_id,l.authority_scope,l.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       LEFT JOIN inventory.inbound_unit_origin i ON (i.installation_id,i.authority_scope,i.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       LEFT JOIN inventory.production_origin p ON (p.installation_id,p.authority_scope,p.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
+      ${specifications ? 'LEFT JOIN procurement.sales_source_specs r ON (r.installation_id,r.authority_scope,r.arrival_id,r.received_unit_id)=(i.installation_id,i.authority_scope,i.arrival_id,i.received_unit_id)' : ''}
       WHERE ${where.join(' AND ')} ORDER BY u.unit_id LIMIT ${limit}`,
         values,
       )

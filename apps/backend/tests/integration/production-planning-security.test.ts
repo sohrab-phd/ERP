@@ -30,6 +30,17 @@ void test('Planning browser denies role/org/customer/CSRF spoofing and invalid D
         assert.equal((await c.call('/production/v1/customers/query', {})).status, 403, username);
       }
       for (const [suffix, input, customer, headers, status] of [
+        ['orders/query', {}, undefined, {}, 403],
+        ['orders/detail', { productionOrderId: own.orderId }, undefined, {}, 403],
+        [
+          'materials/query',
+          { productionOrderId: own.orderId, filters: { unitIds: [randomUUID()] } },
+          undefined,
+          {},
+          403,
+        ],
+        ['demand/query', {}, undefined, { 'x-erp-role': 'ACT-PLAN' }, 403],
+        ['demand/query', {}, undefined, { 'x-customer-id': '*' }, 403],
         ['orders/detail', { productionOrderId: own.orderId }, h.people.otherCustomerId, {}, 403],
         ['orders/detail', { productionOrderId: foreign.orderId }, h.people.customerId, {}, 404],
         ['orders/detail', { productionOrderId: randomUUID() }, h.people.customerId, {}, 404],

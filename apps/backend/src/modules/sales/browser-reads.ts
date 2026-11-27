@@ -7,6 +7,7 @@ export type SalesReadKind =
   | 'orders/detail'
   | 'assessments/query'
   | 'assessments/detail'
+  | 'materials/query'
   | 'stock/query';
 export interface SalesReadInput {
   limit: number;
@@ -20,6 +21,12 @@ export interface SalesReadInput {
     itemType?: string;
     unitId?: string;
     internalCode?: string;
+    sourceKind?: string;
+    widthM?: string;
+    thicknessMm?: string;
+    lengthM?: string;
+    grade?: string;
+    customerSearch?: string;
   };
 }
 export class SalesReadError extends Error {
@@ -42,10 +49,16 @@ function names(value: Record<string, unknown>, allowed: readonly string[]) {
 }
 export function parseSalesRead(kind: SalesReadKind, value: unknown): SalesReadInput {
   const raw = object(value);
-  const lists = ['customers/query', 'orders/query', 'assessments/query', 'stock/query'];
+  const lists = [
+    'customers/query',
+    'orders/query',
+    'assessments/query',
+    'stock/query',
+    'materials/query',
+  ];
   const allowed =
-    kind === 'customers/query'
-      ? ['limit', 'cursor']
+    kind === 'customers/query' || kind === 'materials/query'
+      ? ['filters', 'limit', 'cursor']
       : kind === 'orders/query'
         ? ['filters', 'limit', 'cursor']
         : kind === 'orders/detail'
@@ -78,16 +91,34 @@ export function parseSalesRead(kind: SalesReadKind, value: unknown): SalesReadIn
     const filters = object(raw.filters);
     names(
       filters,
-      kind === 'orders/query' ? ['orderId', 'state', 'itemType'] : ['unitId', 'internalCode'],
+      kind === 'customers/query'
+        ? ['customerSearch']
+        : kind === 'orders/query'
+          ? ['orderId', 'state', 'itemType']
+          : kind === 'materials/query'
+            ? ['unitId', 'internalCode', 'sourceKind', 'widthM', 'thicknessMm', 'lengthM', 'grade']
+            : ['unitId', 'internalCode', 'sourceKind'],
     );
     for (const [key, value] of Object.entries(filters)) {
       if (key.endsWith('Id')) {
         if (!validUuid(value) || value.length !== 36) invalid();
       } else if (key === 'state') {
-        if (!['DRAFT', 'SUBMITTED', 'CONFIRMED', 'IN_PRODUCTION'].includes(value as string))
+        if (
+          !['DRAFT', 'SUBMITTED', 'CONFIRMED', 'IN_PRODUCTION', 'DECLINED'].includes(
+            value as string,
+          )
+        )
           invalid();
-      } else if (key === 'itemType') {
+      } else if (key === 'itemType' || key === 'sourceKind') {
         if (!['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(value as string)) invalid();
+      } else if (key === 'widthM' || key === 'thicknessMm' || key === 'lengthM') {
+        if (
+          typeof value !== 'string' ||
+          !/^(?:0|[1-9][0-9]{0,19})(?:\.[0-9]{1,18})?$/u.test(value) ||
+          !/[1-9]/u.test(value) ||
+          value !== value.trim()
+        )
+          invalid();
       } else if (
         typeof value !== 'string' ||
         !validUnicode(value) ||
@@ -100,6 +131,7 @@ export function parseSalesRead(kind: SalesReadKind, value: unknown): SalesReadIn
       Object.assign(result.filters, { [key]: value });
     }
   }
+  if (kind === 'materials/query' && !result.filters.sourceKind) invalid();
   return result;
 }
 
@@ -111,13 +143,14 @@ export interface SalesRosterPrincipal {
   readonly personId: string;
   readonly sessionDigest: string;
 }
-export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'assessment'> {
+export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'assessment' | 'review'> {
   customers(
     principal: SalesRosterPrincipal,
     tx: TransactionContext,
     afterId: string | undefined,
     take: number,
-  ): Promise<readonly { customerId: string; displayName: string }[]>;
+    search?: string,
+  ): Promise<readonly { customerId: string; displayName: string; customerCode?: string }[]>;
   orders(
     context: SalesContext,
     input: SalesReadInput,
@@ -150,6 +183,20 @@ export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'asses
   >;
 }
 export interface SalesStockReadPort {
+  discoverMaterials?(
+    context: SalesContext,
+    input: {
+      kind: string;
+      unitId?: string;
+      internalCode?: string;
+      widthM?: string;
+      thicknessMm?: string;
+      lengthM?: string;
+      grade?: string;
+      afterId?: string;
+      limit: number;
+    },
+  ): Promise<unknown>;
   discover(
     context: SalesContext,
     input: {
@@ -186,10 +233,26 @@ export class SalesBrowserReads {
     afterId?: string,
   ): Promise<unknown> {
     if (!this.admitted(context)) throw new SalesReadError(404, 'not-found');
+    if (kind === 'materials/query') {
+      if (!this.stock.discoverMaterials) throw new SalesReadError(503, 'unavailable');
+      const { sourceKind, ...filters } = input.filters;
+      this.stockAdmissions.add(context);
+      try {
+        return await this.stock.discoverMaterials(context, {
+          ...filters,
+          kind: sourceKind!,
+          limit: input.limit,
+          ...(afterId ? { afterId } : {}),
+        });
+      } finally {
+        this.stockAdmissions.delete(context);
+      }
+    }
     if (kind === 'orders/query') return this.store.orders(context, input, afterId);
     if (kind === 'orders/detail') {
       const row = await this.store.order(context, input.orderId!);
       if (!row) throw new SalesReadError(404, 'not-found');
+      const review = await this.store.review?.(context, row.id);
       return {
         id: row.id,
         customerId: row.customerId,
@@ -198,11 +261,24 @@ export class SalesBrowserReads {
           id: item.id,
           type: item.type,
           description: item.description,
-          demandedKg: item.demandedKg,
+          ...(item.demandedKg !== undefined
+            ? { demandedKg: item.demandedKg }
+            : {
+                requestedPieces: item.requestedPieces,
+                dimensionsMm: item.dimensionsMm,
+                ...(item.grade !== undefined ? { grade: item.grade } : {}),
+                ...(item.deliveryInstructions !== undefined
+                  ? { deliveryInstructions: item.deliveryInstructions }
+                  : {}),
+              }),
           allowPartialShipment: item.allowPartialShipment,
         })),
         commercialTerms: row.commercialTerms,
         state: row.state,
+        ...(row.declineReason && row.declinedAt
+          ? { decline: { reason: row.declineReason, decidedAt: row.declinedAt } }
+          : {}),
+        ...(review ? { review } : {}),
         ...(row.confirmedAt ? { confirmedAt: row.confirmedAt } : {}),
         ...(row.confirmedAssessmentId ? { confirmedAssessmentId: row.confirmedAssessmentId } : {}),
       };
@@ -235,6 +311,7 @@ export class SalesBrowserReads {
             }
           : {}),
         ...(row.observedAt ? { observedAt: row.observedAt } : {}),
+        ...(row.makeCandidates ? { makeCandidates: row.makeCandidates } : {}),
       };
     }
     const order = await this.store.order(context, input.orderId!);
@@ -247,7 +324,7 @@ export class SalesBrowserReads {
     this.stockAdmissions.add(context);
     try {
       return await this.stock.discover(context, {
-        kind: item.type,
+        kind: input.filters.sourceKind ?? item.type,
         limit: input.limit,
         ...(input.filters.unitId ? { unitId: input.filters.unitId } : {}),
         ...(input.filters.internalCode ? { internalCode: input.filters.internalCode } : {}),

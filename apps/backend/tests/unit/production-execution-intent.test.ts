@@ -18,13 +18,7 @@ function intent(): ExecutionIntent {
     customerId: randomUUID(),
     role: 'ACT-OP',
     path: '/production-execution/v1/commands',
-    body: executionCommandBody('CompleteProductionOperation', randomUUID(), {
-      inputs: [],
-      outputs: [],
-      residuals: [],
-      scraps: [],
-      finalizeUnitIds: [],
-    }),
+    body: executionCommandBody('ConfirmStationInstruction', randomUUID(), { revision: 1 }),
   };
 }
 void test('execution encrypted recovery preserves exact request and isolates Planning namespace, encryption key and tampering', async () => {

@@ -31,6 +31,11 @@ const accounts = {
   ],
 };
 export const usernames = Object.keys(accounts);
+export const stationAccounts = {
+  'demo.punch': 'PUNCH',
+  'demo.guillotine': 'GUILLOTINE_1M',
+  'demo.angle': 'ANGLE_SHEAR',
+};
 
 const role = { admin: 'demo_admin', owner: 'demo_owner', runtime: 'demo_runtime' };
 const database = 'navard_demo';
@@ -67,7 +72,10 @@ async function withPool(connectionString, work) {
   }
 }
 
-export function cluster(root, state, config) {
+export function cluster(root, state, config, development = false) {
+  const bin = development
+    ? join(root, 'artifacts/tests/i1-environment/postgres/pgsql/bin')
+    : join(root, 'runtime/postgres/bin');
   const data = join(state, 'data');
   const pidFile = join(data, 'postmaster.pid');
   const log = join(state, 'postgres.log');
@@ -75,7 +83,7 @@ export function cluster(root, state, config) {
     const toolLog = join(state, 'postgres-tools.log');
     const stream = await open(toolLog, 'a');
     try {
-      const child = spawn(join(root, 'runtime', 'postgres', 'bin', name + '.exe'), args, {
+      const child = spawn(join(bin, name + '.exe'), args, {
         cwd: state,
         windowsHide: true,
         stdio: ['ignore', stream.fd, stream.fd],
@@ -194,6 +202,51 @@ export function cluster(root, state, config) {
   };
 }
 
+export async function upgradeDemoSchema(config) {
+  await withPool(url(config, 'owner'), async (client) => {
+    await applyMigrations(client, await loadMigrations());
+    await grantRuntime(client, role.runtime);
+  });
+}
+
+export async function provisionDemoStations(config) {
+  await withPool(url(config, 'owner'), async (client) => {
+    await client.query('BEGIN');
+    try {
+      for (const [username, station] of Object.entries(stationAccounts)) {
+        const current = await client.query(
+          'SELECT 1 FROM identity.account WHERE installation_id=$1 AND username=$2',
+          [config.installation, username],
+        );
+        if (current.rowCount) continue;
+        const account = randomUUID();
+        await client.query(
+          'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) VALUES ($1,$2,$3,$4,$5)',
+          [
+            config.installation,
+            account,
+            randomUUID(),
+            username,
+            await hashPassword(config.users[username]),
+          ],
+        );
+        await client.query(
+          `INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES ($1,$2,$1,'ACT-OP',$3)`,
+          [config.installation, account, customer],
+        );
+        await client.query(
+          'INSERT INTO identity.operator_station_grant(installation_id,authority_scope_id,account_id,station_key) VALUES ($1,$1,$2,$3)',
+          [config.installation, account, station],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  });
+}
+
 export async function provision(config) {
   await withPool(url(config, 'admin', 'postgres'), async (client) => {
     for (const name of ['owner', 'runtime']) {
@@ -207,9 +260,8 @@ export async function provision(config) {
     await client.query(`REVOKE ALL ON DATABASE ${database} FROM PUBLIC`);
     await client.query(`GRANT CONNECT ON DATABASE ${database} TO ${role.runtime}`);
   });
+  await upgradeDemoSchema(config);
   await withPool(url(config, 'owner'), async (client) => {
-    await applyMigrations(client, await loadMigrations());
-    await grantRuntime(client, role.runtime);
     const i = config.installation;
     await client.query('BEGIN');
     try {

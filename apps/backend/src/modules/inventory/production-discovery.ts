@@ -24,13 +24,47 @@ export interface ProductionMaterialCandidate {
   evidenceCount: number;
   hasReservation: boolean;
   hasIssue: boolean;
+  internalCode?: string | null;
+  productCode?: string | null;
+  widthM?: string | null;
+  thicknessMm?: string | null;
+  lengthM?: string | null;
+  grade?: string | null;
+  color?: string | null;
 }
+export type ProductionMaterialFilters = Partial<
+  Record<'internalCode' | 'kind' | 'widthM' | 'thicknessMm' | 'lengthM' | 'grade', string>
+> & { unitIds?: readonly string[] };
+export type ProductionSourceEvidence = Pick<
+  ProductionMaterialCandidate,
+  | 'unitId'
+  | 'kind'
+  | 'locationId'
+  | 'internalCode'
+  | 'productCode'
+  | 'widthM'
+  | 'thicknessMm'
+  | 'lengthM'
+  | 'grade'
+  | 'color'
+> & {
+  physicalKg: string | null;
+  physicalIssuedKg: string | null;
+  custody: 'ACTIVE' | 'COMPLETED' | null;
+  issuedAt: Date | null;
+};
 export interface InventoryProductionDiscoveryStore {
+  sourceEvidence?(
+    ctx: ProductionMaterialReadContext,
+    productionOrderId: string,
+    unitIds: readonly string[],
+  ): Promise<readonly ProductionSourceEvidence[]>;
   candidates(
     ctx: ProductionMaterialReadContext,
     unitId: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters?: ProductionMaterialFilters,
   ): Promise<readonly ProductionMaterialCandidate[]>;
 }
 export class InventoryProductionDiscoveryService {
@@ -40,13 +74,61 @@ export class InventoryProductionDiscoveryService {
       ctx: ProductionMaterialReadContext,
       productionOrderId: string,
     ) => boolean,
+    private readonly receivingLocation?: { id: string; label: string },
   ) {}
+  async sourceEvidence(
+    ctx: ProductionMaterialReadContext,
+    orderId: string,
+    unitIds: readonly string[],
+  ) {
+    if (
+      !this.canRead(ctx, orderId) ||
+      ctx.actor.actorRole !== 'ACT-PLAN' ||
+      ctx.actor.temporary === true ||
+      !validUuid(ctx.actor.customerScope) ||
+      !validUuid(orderId)
+    )
+      throw new BusinessRejection({
+        family: 'GUARD_ACTOR',
+        message: 'Planning material read admission required',
+      });
+    if (unitIds.length === 0) return [];
+    if (
+      unitIds.length > 51 ||
+      unitIds.some((id) => !validUuid(id)) ||
+      new Set(unitIds).size !== unitIds.length ||
+      !this.store.sourceEvidence
+    )
+      throw new Error('Material evidence unavailable');
+    const allowed = new Set(unitIds);
+    const rows = await this.store.sourceEvidence(ctx, orderId, unitIds);
+    if (
+      rows.some((row) => !allowed.has(row.unitId) || !validUuid(row.locationId)) ||
+      new Set(rows.map((row) => row.unitId)).size !== rows.length
+    )
+      throw new Error('Material evidence unavailable');
+    return rows.map((row) => ({
+      unitId: row.unitId,
+      kind: row.kind,
+      locationId: row.locationId,
+      ...materialDetails(row, this.receivingLocation),
+      ...(row.physicalKg === null ? {} : { physicalKg: Kg.parse(row.physicalKg).toString() }),
+      ...(row.custody !== null && row.physicalIssuedKg !== null && row.issuedAt !== null
+        ? {
+            physicalIssuedKg: Kg.parse(row.physicalIssuedKg).toString(),
+            custody: row.custody,
+            issuedAt: row.issuedAt.toISOString(),
+          }
+        : {}),
+    }));
+  }
   async discover(
     ctx: ProductionMaterialReadContext,
     productionOrderId: string,
     unitId: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters?: ProductionMaterialFilters,
   ) {
     if (
       !this.canRead(ctx, productionOrderId) ||
@@ -62,18 +144,25 @@ export class InventoryProductionDiscoveryService {
     if (
       ![11, 26, 51].includes(take) ||
       (unitId !== undefined && !validUuid(unitId)) ||
-      (afterId !== undefined && !validUuid(afterId))
+      (afterId !== undefined && !validUuid(afterId)) ||
+      (filters?.unitIds !== undefined &&
+        (unitId !== undefined ||
+          filters.unitIds.length < 1 ||
+          filters.unitIds.length > 16 ||
+          filters.unitIds.some((id) => !validUuid(id)) ||
+          new Set(filters.unitIds).size !== filters.unitIds.length))
     )
       throw new BusinessRejection({
         family: 'GUARD_INVARIANT',
         message: 'Invalid bounded material query',
       });
-    const rows = await this.store.candidates(ctx, unitId, afterId, take);
+    const rows = await this.store.candidates(ctx, unitId, afterId, take, filters);
     if (rows.length > take || new Set(rows.map((r) => r.unitId)).size !== rows.length)
       throw new Error('Material evidence unavailable');
     return rows.map((r) => {
       if (
         !validUuid(r.unitId) ||
+        (filters?.unitIds !== undefined && !filters.unitIds.includes(r.unitId)) ||
         !validUuid(r.locationId) ||
         r.state !== 'AVAILABLE' ||
         (r.customerScope !== '' && r.customerScope !== ctx.actor.customerScope) ||
@@ -106,7 +195,49 @@ export class InventoryProductionDiscoveryService {
         locationId: r.locationId,
         state: 'AVAILABLE' as const,
         kg: onHand.toString(),
+        ...materialDetails(r, this.receivingLocation),
       };
     });
   }
+}
+function materialDetails(
+  r: Pick<
+    ProductionMaterialCandidate,
+    | 'locationId'
+    | 'internalCode'
+    | 'productCode'
+    | 'widthM'
+    | 'thicknessMm'
+    | 'lengthM'
+    | 'grade'
+    | 'color'
+  >,
+  location?: { id: string; label: string },
+) {
+  return {
+    ...Object.fromEntries(
+      (['internalCode', 'productCode', 'grade', 'color'] as const).flatMap((key) => {
+        const value = r[key];
+        return typeof value === 'string' &&
+          value.trim() &&
+          validUnicode(value) &&
+          Buffer.byteLength(value) <= 512 &&
+          !/\p{Cc}/u.test(value)
+          ? [[key, value]]
+          : [];
+      }),
+    ),
+    ...Object.fromEntries(
+      (['widthM', 'thicknessMm', 'lengthM'] as const).flatMap((key) => {
+        const value = r[key];
+        return typeof value === 'string' &&
+          /^(0|[1-9][0-9]{0,19})(\.[0-9]{1,18})?$/u.test(value) &&
+          value === value.trim() &&
+          /[1-9]/u.test(value)
+          ? [[key, value]]
+          : [];
+      }),
+    ),
+    ...(location?.id === r.locationId ? { locationLabel: location.label } : {}),
+  };
 }

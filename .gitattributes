@@ -1,5 +1,6 @@
 # Stable authored migration bytes and product formatting across Windows/Linux.
 /apps/** text eol=lf
+/apps/backend/src/operator/vazirmatn.woff2 -text
 /packages/** text eol=lf
 /tools/** text eol=lf
 /database/migrations/*.sql text eol=lf

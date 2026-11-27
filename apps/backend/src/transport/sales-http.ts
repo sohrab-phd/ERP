@@ -18,13 +18,29 @@ export interface SalesHttpPorts {
   ): Promise<unknown>;
 }
 const commands = [
+  'CreateSalesCustomer',
   'DraftSalesOrder',
+  'ApproveMakeDemand',
   'SubmitSalesOrder',
   'DraftFulfillmentAssessment',
   'RecordFulfillmentStock',
   'RecordFulfillmentMake',
   'ConfirmSalesOrder',
+  'DeclineSalesOrder',
+  'ReferSalesOrder',
 ];
+/** Only Sales commands with full demand lines need the larger bounded request. */
+export async function salesCommandJson(request: IncomingMessage) {
+  const input = await requestJson(request, 128 * 1024);
+  if (
+    typeof input.command !== 'string' ||
+    !commands.includes(input.command) ||
+    (!['DraftSalesOrder', 'ApproveMakeDemand'].includes(input.command) &&
+      Number(request.headers['content-length']) > 4096)
+  )
+    throw new IdentityError('invalid');
+  return input;
+}
 /** Customer selector is checked against current grants; never a caller-supplied identity or wildcard. */
 export function createSalesHandler(ports: SalesHttpPorts) {
   let active = 0;
@@ -59,9 +75,7 @@ export function createSalesHandler(ports: SalesHttpPorts) {
         throw new IdentityError('forbidden');
       const context = await ports.identity.context(sessionToken(request), 'ACT-SALES', customer);
       if (post) {
-        const input = await requestJson(request);
-        if (typeof input.command !== 'string' || !commands.includes(input.command))
-          throw new IdentityError('invalid');
+        const input = await salesCommandJson(request);
         const result = await ports.command(JSON.stringify(input), context);
         const status =
           result.status === 'completed'

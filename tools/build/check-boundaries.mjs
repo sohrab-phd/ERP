@@ -65,7 +65,9 @@ for (const file of files) {
     }
     const name = value.text;
     if (name.startsWith('.')) {
-      const target = resolve(dirname(file), name.replace(/\.js$/, '.ts'));
+      const implementation = resolve(dirname(file), name.replace(/\.js$/, '.ts'));
+      const declaration = resolve(dirname(file), name.replace(/\.js$/, '.d.ts'));
+      const target = existsSync(implementation) ? implementation : declaration;
       if (
         [
           'inventory-store.ts',
@@ -212,6 +214,8 @@ for (const file of files) {
       /\binventory\.inbound_unit_origin\b/i.test(node.text) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/inventory-receiving-store.ts') &&
+      !inventoryProductionRead &&
+      !inventoryExecutionRead &&
       !discoveryRead(file, node.text)
     )
       issues.push(relative(root, file) + ': receiving origin SQL outside Inventory owner');

@@ -6,7 +6,8 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { Pool } from 'pg';
-import { p5aUntil, p5aActions, startP5aBrowser } from './p5a-chromium.mjs';
+import { openLegacySalesDraft, p5aUntil, p5aActions, startP5aBrowser } from './p5a-chromium.mjs';
+import { fillUnlinkedReceipt, receiptStock } from './receiving-browser.mjs';
 const exec = promisify(execFile);
 const zip = resolve(process.argv[2]);
 const output = resolve('artifacts/tests/factory-demo');
@@ -148,43 +149,34 @@ try {
       await logout();
       await login('demo.warehouse', 'ACT-WH');
       await a.click('#show-receive');
-      const f = (prefix) => '#receiving-panel [id^="' + prefix + '"]';
-      const material = f('materialTypeOptionId-');
-      await a.wait(material);
-      const option = () =>
-        cdp.evaluate(
-          `[...document.querySelector(${JSON.stringify(material)}).options].find(e=>e.textContent==='COIL')?.value`,
-        );
-      await p5aUntil(option, 'Coil catalogue option missing');
-      await a.value('#receive-arrivalDateJalali', '1405-08-14');
-      await a.value('#receive-originNetKg', '110');
-      await a.value(f('waybill-'), 'PACKAGE-W1');
-      await a.value(f('receipt-'), 'PACKAGE-R1');
-      await a.value(f('system-'), 'PACKAGE-COIL-01');
-      await a.value(f('product-'), 'PACKAGE-COIL');
-      await a.value(f('association-'), 'UNLINKED', 'change');
-      await a.value(material, await option(), 'change');
-      await a.value(f('widthM-'), '1.25');
-      await a.value(f('thicknessMm-'), '1');
-      await a.value(f('unitWeightKg-'), '110');
-      await a.click(f('accept-confirmed-'));
-      await a.click(f('accept-unordered-'));
-      await a.click('#receiving-panel form:last-of-type button[type=submit]');
+      await fillUnlinkedReceipt(a, cdp, {
+        code: 'PACKAGE-COIL-01',
+        product: 'PACKAGE-PROD-01',
+        waybill: 'PACKAGE-W1',
+        receipt: 'PACKAGE-R1',
+        calendar: async () => {
+          const shot = await cdp.call('Page.captureScreenshot', { format: 'png' });
+          await writeFile(
+            join(scratch, 'receiving-calendar.png'),
+            Buffer.from(shot.data, 'base64'),
+          );
+        },
+      });
+      pass(
+        'Extracted Goods Receipt uses a local Persian font, Jalali day selection and precise acknowledgment validation',
+      );
       await a.click('#confirm-receiving');
-      const stock = async () =>
-        (
-          await db.query(
-            'SELECT b.unit_id AS id,b.on_hand::text AS kg FROM inventory.balance b JOIN inventory.inbound_unit_origin i USING(installation_id,authority_scope,unit_id) WHERE i.internal_system_code=$1',
-            ['PACKAGE-COIL-01'],
-          )
-        ).rows[0];
+      const stock = () => receiptStock(db, 'PACKAGE-COIL-01');
       await p5aUntil(stock, 'Coil receipt missing');
       await p5aUntil(
         () => cdp.evaluate("sessionStorage.getItem('navard-p1-pending-v1')===null"),
         'Receipt recovery slot did not settle',
       );
       const unit = await stock();
-      assert.equal(Number(unit.kg), 110);
+      assert.deepEqual(
+        { kg: unit.kg, available: unit.available, effects: unit.effects, posted: unit.posted },
+        { kg: '110', available: '110', effects: 1, posted: '110' },
+      );
       await a.click('#show-inventory');
       await a.wait('#inventory-filters [name="unitId"]');
       await a.value('#inventory-filters [name="unitId"]', unit.id);
@@ -197,10 +189,10 @@ try {
       await cdp.evaluate(
         `[...document.querySelectorAll('.sales-customers li')].find(e=>e.textContent.includes('${customer}')).querySelector('button').click()`,
       );
-      await a.click('#sales-new-order');
+      await openLegacySalesDraft(cdp, a.click);
       await a.wait('#sales-lines');
       await a.value('#sales-lines select[id$="-type"]', 'SHEET');
-      await a.value('#sales-lines input[id$="-description"]', 'نمونهٔ نصب مستقل');
+      await a.value('#sales-lines :is(input,textarea)[id$="-description"]', 'نمونهٔ نصب مستقل');
       await a.value('#sales-lines input[id$="-kg"]', '110');
       await a.value('#sales-lines select[id$="-partial"]', 'true');
       await cdp.evaluate(
@@ -229,28 +221,15 @@ try {
       await a.idle();
       await a.customer(customer);
       await a.demand(demand.id);
-      await a.action('draft');
-      await a.confirm();
+      await a.commit('draft');
       const command = async (name) =>
         (await a.log()).findLast((row) => row.input?.command === name).input;
       const orderId = (await command('DraftProductionOrder')).target.id;
       await a.value('#p5a-route-station', 'PUNCH', 'change');
       await a.action('add-route');
-      await a.action('save-route');
-      await a.confirm();
+      await a.commit('save-route');
       const operation = (await command('PlanProductionOrder')).payload.route[0].id;
-      await a.action('release-order');
-      await a.confirm();
-      await a.action('materials');
-      await a.action('select-material', unit.id);
-      await a.value('#p5a-allocation-kg', '110');
-      await a.action('plan-allocation');
-      await a.confirm();
-      const allocation = (await command('PlanMaterialAllocation')).target.id;
-      await a.action('assign', allocation);
-      await a.confirm();
-      await a.action('issue', allocation);
-      await a.confirm();
+      await a.prepareMaterial(unit.id, '110');
       await logout();
       async function execution() {
         await a.click('#show-execution');

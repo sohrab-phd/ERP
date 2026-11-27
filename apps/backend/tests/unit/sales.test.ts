@@ -247,17 +247,22 @@ function fixture() {
   };
 }
 
-void test('Sales registers bounded STOCK and MAKE non-monetary commands', () => {
+void test('Sales registers bounded non-monetary commands for fulfillment and decisions', () => {
   const f = fixture();
   assert.deepEqual(
     f.service.contracts().map((value) => value.command),
     [
+      'CreateSalesCustomer',
       'DraftSalesOrder',
+      'ApproveMakeDemand',
       'SubmitSalesOrder',
       'DraftFulfillmentAssessment',
       'RecordFulfillmentStock',
       'RecordFulfillmentMake',
       'ConfirmSalesOrder',
+      'DeclineSalesOrder',
+      'ReferSalesOrder',
+      'ResolveSalesOrderReview',
     ],
   );
   assert.ok(f.service.contracts().every((value) => value.active && value.version === 1));
@@ -277,7 +282,15 @@ void test('Sales item validation preserves exact whole kg and rejects invented c
       () => parseSalesOrderInput({ ...f.draftPayload(), [field]: 'invented' }),
       guard('GUARD_INVARIANT'),
     );
-  for (const description of ['', ' ', 'a\n', 'a'.repeat(129), '😀'.repeat(33), '\ud800'])
+  for (const description of [
+    '',
+    ' \r\n\t',
+    'a'.repeat(2001),
+    '😀'.repeat(2001),
+    '\ud800',
+    'a\0b',
+    'a\u0085b',
+  ])
     assert.throws(
       () => parseSalesOrderInput({ customerId: f.customerId, items: [{ ...f.item, description }] }),
       guard('GUARD_INVARIANT'),
@@ -299,6 +312,59 @@ void test('Sales item validation preserves exact whole kg and rejects invented c
     () => parseSalesOrderInput({ customerId: f.customerId, items: [] }),
     guard('GUARD_INVARIANT'),
   );
+});
+
+void test('Sales descriptions preserve Persian multiline text and count Unicode scalars', () => {
+  const f = fixture();
+  for (const description of ['توکار\r\n\tورق و کلاف\n', '😀'.repeat(2000), 'ب'.repeat(2000)]) {
+    const parsed = parseSalesOrderInput({
+      customerId: f.customerId,
+      items: [{ ...f.item, description }],
+    });
+    assert.equal(parsed.items[0]?.description, description);
+  }
+});
+
+void test('piece demand validates product-specific dimensions and preserves exact count without kilograms', () => {
+  const f = fixture();
+  const sheet = {
+    id: f.item.id,
+    type: 'SHEET',
+    description: 'مشخصات فنی\nلبه سالم',
+    requestedPieces: '9007199254740993',
+    dimensionsMm: { thickness: '1.25', width: '1250', length: '2400' },
+    grade: 'ST37',
+    deliveryInstructions: 'اولویت ارسال\nبسته‌بندی جداگانه',
+    allowPartialShipment: true,
+  };
+  assert.deepEqual(parseSalesOrderInput({ customerId: f.customerId, items: [sheet] }).items, [
+    sheet,
+  ]);
+  for (const [type, dimensionsMm] of [
+    ['COIL', { thickness: '1', width: '1200' }],
+    ['ANGLE', { length: '3200' }],
+    ['BEAM', { length: '6000' }],
+    ['OTHER', {}],
+  ] as const) {
+    const line = { ...sheet, type, dimensionsMm };
+    assert.deepEqual(parseSalesOrderInput({ customerId: f.customerId, items: [line] }).items, [
+      line,
+    ]);
+  }
+  for (const invalid of [
+    { ...sheet, demandedKg: '1' },
+    { ...sheet, requestedPieces: '0' },
+    { ...sheet, requestedPieces: '1.5' },
+    { ...sheet, dimensionsMm: { width: '1250', thickness: '1' } },
+    { ...sheet, dimensionsMm: { width: '1250', thickness: '0.000000', length: '1200' } },
+    { ...sheet, dimensionsMm: { ...sheet.dimensionsMm, outerDiameter: '1200' } },
+    { ...sheet, type: 'BEAM' },
+  ]) {
+    assert.throws(
+      () => parseSalesOrderInput({ customerId: f.customerId, items: [invalid] }),
+      guard('GUARD_INVARIANT'),
+    );
+  }
 });
 
 void test('stock selections prohibit duplicate units across lines and enforce bounded complete IDs', () => {

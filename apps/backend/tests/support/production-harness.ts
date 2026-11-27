@@ -37,6 +37,14 @@ export async function productionApp(
     [installation],
   );
   await db.owner.query(
+    'INSERT INTO identity.operator_station_grant(installation_id,authority_scope_id,account_id,station_key) SELECT a.installation_id,$1,a.account_id,s.station FROM identity.account a CROSS JOIN unnest($2::text[]) s(station) WHERE a.username=ANY($3::text[])',
+    [
+      installation,
+      ['HEAVY_ROLL_OPENER', 'GUILLOTINE_3M', 'PUNCH', 'PLASMA'],
+      ['sales.operator', 'sales.manager', 'sales.other-op', 'sales.foreign-op'],
+    ],
+  );
+  await db.owner.query(
     "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope,production_disposition) SELECT installation_id,account_id,$1,'ACT-PLAN',$2,true FROM identity.account WHERE username='sales.manager'",
     [installation, h.people.customerId],
   );
@@ -107,6 +115,22 @@ export async function productionApp(
       'accepted',
     );
     const allocationId = randomUUID();
+    for (const [index, id] of ops.entries())
+      completed(
+        await run(
+          productionCommand('SetStationInstruction', id, {
+            expectedRevision: 0,
+            instruction: {
+              description: 'Synthetic explicitly authorized production regression',
+              mode: 'TRANSFORM',
+              input: { kind: index === 0 ? 'ISSUED' : 'PREDECESSOR' },
+              maxInputKg: options.kg ?? '110',
+              output: { kind: 'SHEET', description: 'Synthetic approved output' },
+            },
+          }),
+        ),
+        'accepted',
+      );
     completed(
       await run(
         productionCommand('PlanMaterialAllocation', allocationId, {
@@ -123,8 +147,11 @@ export async function productionApp(
     completed(await run(productionCommand('ReleaseProductionOrder', orderId)), 'accepted');
     const issue = productionCommand('IssueAllocatedMaterial', allocationId);
     if (options.issue !== false) completed(await run(issue), 'accepted');
-    completed(await run(productionCommand('StartProductionOrder', orderId)), 'accepted');
-    completed(await run(productionCommand('StartProductionOperation', ops[0]!)), 'accepted');
+    if (options.issue !== false)
+      completed(
+        await run(productionCommand('BeginStationInstruction', ops[0]!, { revision: 1 })),
+        'accepted',
+      );
     return { ...d, orderId, ops, source, allocationId, issue };
   }
   function complete(

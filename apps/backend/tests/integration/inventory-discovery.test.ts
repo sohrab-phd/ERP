@@ -762,6 +762,12 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
           );
           stock(beforeIssue, 'AVAILABLE', '110', '0', '110');
           stock(await detail(production.source), 'ISSUED_TO_PRODUCTION', '110', '0', '110');
+          completed(
+            await fixture.run(
+              productionCommand('BeginStationInstruction', production.ops[0]!, { revision: 1 }),
+            ),
+            'accepted',
+          );
           const consume = fixture.complete(production.ops[0]!, production.source);
           const beforeConsume = await duringWrite(
             () => detail(production.source),

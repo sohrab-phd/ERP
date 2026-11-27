@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BusinessRejection,
   TechnicalError,
@@ -21,11 +22,18 @@ import {
 } from '@navard/shared-kernel';
 import {
   salesTypes,
+  reviewCategories,
+  feasibilityDecisions,
+  type ReviewCategory,
+  type FeasibilityDecision,
   type SalesType,
   type SalesContext,
   type SalesItem,
+  type LegacySalesItem,
+  type PieceSalesItem,
   type SalesOrder,
   type FulfillmentAssessment,
+  type MakeCandidate,
   type SalesStore,
   type SalesPolicy,
   type InventorySalesPort,
@@ -35,23 +43,42 @@ import {
   type ReservationReadDemand,
   type ReservationCompetitor,
   type ProductionDemandView,
+  type PlanningDemandFilters,
 } from './contracts.js';
 
 const commands = [
+  'CreateSalesCustomer',
   'DraftSalesOrder',
+  'ApproveMakeDemand',
   'SubmitSalesOrder',
   'DraftFulfillmentAssessment',
   'RecordFulfillmentStock',
   'RecordFulfillmentMake',
   'ConfirmSalesOrder',
+  'DeclineSalesOrder',
+  'ReferSalesOrder',
+  'ResolveSalesOrderReview',
 ] as const;
-const itemNames = ['id', 'type', 'description', 'demandedKg', 'allowPartialShipment'];
+const itemNames = ['id', 'type', 'description', 'allowPartialShipment'];
+const pieceFields = ['requestedPieces', 'dimensionsMm', 'grade', 'deliveryInstructions'];
+const dimensions = ['thickness', 'width', 'length'] as const;
 function reject(family: GuardFamily, message: string): never {
   throw new BusinessRejection({ family, message });
 }
 function names(object: JsonObject, allowed: readonly string[]): void {
   if (Object.keys(object).some((name) => !allowed.includes(name)))
     reject('GUARD_INVARIANT', 'Unexpected Sales field');
+}
+function decisionReason(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    !validUnicode(value) ||
+    /[\u0000-\u001f\u007f-\u009f]/u.test(value) ||
+    [...value].length > 240
+  )
+    reject('GUARD_INVARIANT', 'Invalid Sales decision reason');
+  return value.trim();
 }
 function text(value: unknown): asserts value is string {
   if (
@@ -61,12 +88,91 @@ function text(value: unknown): asserts value is string {
     /[\u0000-\u001f\u007f]/u.test(value) ||
     Buffer.byteLength(value, 'utf8') > 128
   )
+    reject('GUARD_INVARIANT', 'Invalid Sales customer name');
+}
+function description(value: unknown): asserts value is string {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    !validUnicode(value) ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value) ||
+    [...value].length > 2000
+  )
     reject('GUARD_INVARIANT', 'Invalid Sales description');
 }
 function wholeKg(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[1-9][0-9]{0,19}$/u.test(value) || value.endsWith('\n'))
     reject('GUARD_INVARIANT', 'Demand must be a positive whole-kg string');
 }
+function legacyItems(items: readonly SalesItem[]): items is readonly LegacySalesItem[] {
+  return items.every((item) => item.demandedKg !== undefined);
+}
+function pieceDemand(
+  raw: JsonObject,
+  type: SalesType,
+): Omit<PieceSalesItem, keyof SalesItemBaseProjection> {
+  const { requestedPieces, dimensionsMm, grade, deliveryInstructions } = raw;
+  if (
+    typeof requestedPieces !== 'string' ||
+    !/^[1-9][0-9]{0,19}$/u.test(requestedPieces) ||
+    requestedPieces.endsWith('\n')
+  )
+    reject('GUARD_INVARIANT', 'Demand pieces must be a positive integer string');
+  if (dimensionsMm === undefined || !isJsonObject(dimensionsMm))
+    reject('GUARD_INVARIANT', 'Invalid demand dimensions');
+  const allowed =
+    type === 'SHEET' || type === 'COIL'
+      ? dimensions
+      : type === 'ANGLE' || type === 'BEAM'
+        ? ['length']
+        : [];
+  names(dimensionsMm, allowed);
+  const required =
+    type === 'SHEET' ? dimensions : type === 'COIL' ? (['thickness', 'width'] as const) : [];
+  if (required.some((field) => !Object.hasOwn(dimensionsMm, field)))
+    reject('GUARD_INVARIANT', 'Required demand dimensions are missing');
+  const exact: PieceSalesItem['dimensionsMm'] = {};
+  for (const name of dimensions) {
+    if (!Object.hasOwn(dimensionsMm, name)) continue;
+    const value = dimensionsMm[name];
+    if (
+      typeof value !== 'string' ||
+      !/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,6})?$/u.test(value) ||
+      value.endsWith('\n') ||
+      !/[1-9]/u.test(value)
+    )
+      reject('GUARD_INVARIANT', 'Demand dimensions must be positive exact millimetres');
+    exact[name] = value;
+  }
+  if (
+    grade !== undefined &&
+    (typeof grade !== 'string' ||
+      !grade.trim() ||
+      !validUnicode(grade) ||
+      /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(grade) ||
+      Buffer.byteLength(grade) > 128)
+  )
+    reject('GUARD_INVARIANT', 'Invalid demand grade');
+  if (
+    deliveryInstructions !== undefined &&
+    (typeof deliveryInstructions !== 'string' ||
+      !deliveryInstructions.trim() ||
+      !validUnicode(deliveryInstructions) ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(deliveryInstructions) ||
+      [...deliveryInstructions].length > 1000)
+  )
+    reject('GUARD_INVARIANT', 'Invalid delivery instructions');
+  return {
+    requestedPieces,
+    dimensionsMm: Object.freeze(exact),
+    ...(typeof grade === 'string' ? { grade } : {}),
+    ...(typeof deliveryInstructions === 'string' ? { deliveryInstructions } : {}),
+  };
+}
+type SalesItemBaseProjection = Pick<
+  SalesItem,
+  'id' | 'type' | 'description' | 'allowPartialShipment'
+>;
 export function parseSalesOrderInput(payload: JsonObject): {
   customerId: string;
   items: readonly SalesItem[];
@@ -83,7 +189,8 @@ export function parseSalesOrderInput(payload: JsonObject): {
   const items: SalesItem[] = [];
   for (const raw of payload.items as readonly JsonValue[]) {
     if (!isJsonObject(raw)) reject('GUARD_INVARIANT', 'Invalid Sales item');
-    names(raw, itemNames);
+    const byMass = Object.hasOwn(raw, 'demandedKg');
+    names(raw, [...itemNames, ...(byMass ? ['demandedKg'] : pieceFields)]);
     if (
       !validUuid(raw.id) ||
       ids.has(raw.id) ||
@@ -92,18 +199,18 @@ export function parseSalesOrderInput(payload: JsonObject): {
       typeof raw.allowPartialShipment !== 'boolean'
     )
       reject('GUARD_INVARIANT', 'Invalid Sales item');
-    text(raw.description);
-    wholeKg(raw.demandedKg);
+    description(raw.description);
     ids.add(raw.id);
-    items.push(
-      Object.freeze({
-        id: raw.id,
-        type: raw.type as SalesType,
-        description: raw.description,
-        demandedKg: raw.demandedKg,
-        allowPartialShipment: raw.allowPartialShipment,
-      }),
-    );
+    const base = {
+      id: raw.id,
+      type: raw.type as SalesType,
+      description: raw.description,
+      allowPartialShipment: raw.allowPartialShipment,
+    };
+    if (byMass) {
+      wholeKg(raw.demandedKg);
+      items.push(Object.freeze({ ...base, demandedKg: raw.demandedKg }));
+    } else items.push(Object.freeze({ ...base, ...pieceDemand(raw, base.type) }));
   }
   return Object.freeze({ customerId: payload.customerId, items: Object.freeze(items) });
 }
@@ -141,6 +248,36 @@ export function parseStockSelections(payload: JsonObject): readonly StockSelecti
   }
   if (unitIds.size > 16) reject('GUARD_INVARIANT', 'Too many selected stock units');
   return Object.freeze(selections.sort((a, b) => a.itemId.localeCompare(b.itemId)));
+}
+function parseMakeCandidates(
+  payload: JsonObject,
+  order: SalesOrder,
+): Omit<MakeCandidate, 'availableKg'>[] {
+  names(payload, ['candidates']);
+  if (payload.candidates === undefined) return [];
+  if (
+    !Array.isArray(payload.candidates) ||
+    payload.candidates.length < 1 ||
+    payload.candidates.length > 16
+  )
+    reject('GUARD_INVARIANT', 'Invalid MAKE source candidates');
+  const itemIds = new Set(order.items.map((item) => item.id));
+  const proposedPairs = new Set<string>();
+  return (payload.candidates as readonly JsonValue[]).map((row) => {
+    if (!isJsonObject(row)) reject('GUARD_INVARIANT', 'Invalid MAKE source candidate');
+    names(row, ['itemId', 'unitId', 'kind']);
+    if (
+      !validUuid(row.itemId) ||
+      !itemIds.has(row.itemId) ||
+      !validUuid(row.unitId) ||
+      !salesTypes.includes(row.kind as SalesType)
+    )
+      reject('GUARD_INVARIANT', 'Invalid MAKE source candidate');
+    const key = row.itemId + '/' + row.unitId;
+    if (proposedPairs.has(key)) reject('GUARD_INVARIANT', 'Duplicate MAKE source candidate');
+    proposedPairs.add(key);
+    return { itemId: row.itemId, unitId: row.unitId, kind: row.kind as SalesType };
+  });
 }
 function snapshot(supplied: SalesContext): SalesContext {
   validateContext(supplied.actor);
@@ -185,23 +322,66 @@ function scaled(value: string): bigint {
 }
 
 export class SalesService {
+  private readonly makeReadAdmissions = new WeakSet<object>();
   constructor(
     private readonly store: SalesStore,
     private readonly inventory: InventorySalesPort,
     private readonly policy: SalesPolicy,
   ) {}
+  makeCandidateReadAllowed(context: object): boolean {
+    return this.makeReadAdmissions.has(context);
+  }
+  private async currentMakeSources(
+    context: SalesContext,
+    candidates: readonly Omit<MakeCandidate, 'availableKg'>[],
+  ): Promise<Map<string, StockView>> {
+    if (!this.inventory.readMakeCandidates) throw new TechnicalError('incompatible');
+    this.makeReadAdmissions.add(context);
+    try {
+      const ids = [...new Set(candidates.map((row) => row.unitId))];
+      const observed = await this.inventory.readMakeCandidates(context, ids);
+      return new Map(observed.map((row) => [row.unitId, row]));
+    } finally {
+      this.makeReadAdmissions.delete(context);
+    }
+  }
   contracts(): CommandContract[] {
     const scalar = { type: 'scalar' as const };
-    const shape: Record<string, CommandContract['payloadShape']> = {
-      DraftSalesOrder: {
-        customerId: scalar,
-        items: {
-          type: 'array',
-          element: {
+    const orderItems = {
+      type: 'array',
+      element: {
+        type: 'object',
+        fields: {
+          ...Object.fromEntries(
+            [...itemNames, 'demandedKg', ...pieceFields].map((name) => [name, scalar]),
+          ),
+          dimensionsMm: {
             type: 'object',
-            fields: Object.fromEntries(itemNames.map((name) => [name, scalar])),
+            fields: { thickness: scalar, width: scalar, length: scalar },
           },
         },
+      },
+    } as const;
+    const makeCandidates = {
+      type: 'array',
+      element: { type: 'object', fields: { itemId: scalar, unitId: scalar, kind: scalar } },
+    } as const;
+    const hiddenCollision = () =>
+      Promise.resolve({
+        family: 'GUARD_ACTOR' as const,
+        message: 'Sales resource unavailable',
+      });
+    const shape: Record<string, CommandContract['payloadShape']> = {
+      CreateSalesCustomer: { customerCode: scalar, displayName: scalar },
+      DraftSalesOrder: {
+        customerId: scalar,
+        items: orderItems,
+      },
+      ApproveMakeDemand: {
+        customerId: scalar,
+        items: orderItems,
+        assessmentId: scalar,
+        candidates: makeCandidates,
       },
       SubmitSalesOrder: {},
       DraftFulfillmentAssessment: { orderId: scalar },
@@ -214,8 +394,11 @@ export class SalesService {
           },
         },
       },
-      RecordFulfillmentMake: {},
+      RecordFulfillmentMake: { candidates: makeCandidates },
       ConfirmSalesOrder: { assessmentId: scalar },
+      DeclineSalesOrder: { reason: scalar },
+      ReferSalesOrder: { category: scalar, reason: scalar },
+      ResolveSalesOrderReview: { reviewId: scalar, decision: scalar, reason: scalar },
     };
     return commands.map((command) => ({
       command,
@@ -226,24 +409,14 @@ export class SalesService {
       execute: (request, actor, transaction) => this.execute(request, actor, transaction),
       // A foreign customer's document UUID is hidden by owner lookups. Its global
       // identity collision remains a durable, non-disclosing actor rejection.
-      constraintRejections:
-        command === 'DraftSalesOrder'
-          ? {
-              sales_order_pkey: () =>
-                Promise.resolve({
-                  family: 'GUARD_ACTOR' as const,
-                  message: 'Sales resource unavailable',
-                }),
-            }
-          : command === 'DraftFulfillmentAssessment'
-            ? {
-                fulfillment_assessment_pkey: () =>
-                  Promise.resolve({
-                    family: 'GUARD_ACTOR' as const,
-                    message: 'Sales resource unavailable',
-                  }),
-              }
-            : {},
+      constraintRejections: {
+        ...(command === 'DraftSalesOrder' || command === 'ApproveMakeDemand'
+          ? { sales_order_pkey: hiddenCollision }
+          : {}),
+        ...(command === 'DraftFulfillmentAssessment' || command === 'ApproveMakeDemand'
+          ? { fulfillment_assessment_pkey: hiddenCollision }
+          : {}),
+      },
     }));
   }
   private async authorize(context: SalesContext, customerId: string): Promise<void> {
@@ -279,11 +452,13 @@ export class SalesService {
     const context = snapshot({ request, actor, transaction });
     const admitted = context.request;
     const kind =
-      admitted.command === 'DraftFulfillmentAssessment' ||
-      admitted.command === 'RecordFulfillmentStock' ||
-      admitted.command === 'RecordFulfillmentMake'
-        ? 'fulfillment-assessment'
-        : 'sales-order';
+      admitted.command === 'CreateSalesCustomer'
+        ? 'sales-customer'
+        : admitted.command === 'DraftFulfillmentAssessment' ||
+            admitted.command === 'RecordFulfillmentStock' ||
+            admitted.command === 'RecordFulfillmentMake'
+          ? 'fulfillment-assessment'
+          : 'sales-order';
     if (
       !commands.includes(admitted.command as (typeof commands)[number]) ||
       admitted.contract_version !== 1 ||
@@ -293,10 +468,15 @@ export class SalesService {
       Object.keys(admitted.preconditions).length !== 0
     )
       reject('GUARD_INVARIANT', 'Invalid Sales command');
+    if (admitted.command === 'ResolveSalesOrderReview') return this.resolveReview(context);
     await this.authorize(context, context.actor.customerScope ?? '');
     switch (admitted.command) {
+      case 'CreateSalesCustomer':
+        return this.createCustomer(context);
       case 'DraftSalesOrder':
         return this.draftOrder(context);
+      case 'ApproveMakeDemand':
+        return this.approveMakeDemand(context);
       case 'SubmitSalesOrder':
         return this.submit(context);
       case 'DraftFulfillmentAssessment':
@@ -307,15 +487,178 @@ export class SalesService {
         return this.recordMake(context);
       case 'ConfirmSalesOrder':
         return this.confirm(context);
+      case 'DeclineSalesOrder':
+      case 'ReferSalesOrder':
+        return this.orderDecision(context, admitted.command === 'DeclineSalesOrder');
       default:
         throw new TechnicalError('incompatible');
     }
+  }
+  /** One externally admitted, auditable decision using the existing Sales transitions.
+   * Tentative order and assessment writes share the kernel handler savepoint.
+   */
+  private async approveMakeDemand(context: SalesContext): Promise<CommandDecision> {
+    const payload = context.request.payload;
+    names(payload, ['customerId', 'items', 'assessmentId', 'candidates']);
+    const { customerId, items, assessmentId, candidates } = payload;
+    if (!validUuid(assessmentId) || !Array.isArray(candidates))
+      reject('GUARD_INVARIANT', 'Invalid MAKE approval references');
+    const order = context.request.target;
+    const assessment = { kind: 'fulfillment-assessment', id: assessmentId };
+    const step = (
+      command: string,
+      target: CommandRequest['target'],
+      input: JsonObject,
+    ): SalesContext => ({
+      ...context,
+      request: { ...context.request, command, target, payload: input },
+    });
+    await this.draftOrder(
+      step('DraftSalesOrder', order, { customerId: customerId ?? null, items: items ?? null }),
+    );
+    await this.submit(step('SubmitSalesOrder', order, {}));
+    await this.draftAssessment(
+      step('DraftFulfillmentAssessment', assessment, { orderId: order.id }),
+    );
+    await this.recordMake(
+      step('RecordFulfillmentMake', assessment, candidates.length ? { candidates } : {}),
+    );
+    return this.confirm(step('ConfirmSalesOrder', order, { assessmentId }));
+  }
+  private async orderDecision(context: SalesContext, decline: boolean): Promise<CommandDecision> {
+    const payload = context.request.payload;
+    names(payload, decline ? ['reason'] : ['category', 'reason']);
+    const reason = decisionReason(payload.reason);
+    const id = context.request.target.id;
+    await this.store.lockOrder(context, id);
+    const order = await this.requireOrder(context, id);
+    if (order.state !== 'DRAFT' && order.state !== 'SUBMITTED')
+      reject('GUARD_STATE', 'Only an unconfirmed Sales order can receive this decision');
+    const data = { orderId: id, customerId: order.customerId };
+    if (decline) {
+      if (!this.store.declineOrder) throw new TechnicalError('incompatible');
+      const rejected = await this.store.declineOrder(context, id, reason);
+      if (rejected?.state !== 'DECLINED' || !validTime(rejected.declinedAt))
+        throw new TechnicalError('incompatible');
+      return {
+        outcome: 'accepted',
+        factIdentity: id,
+        sourceState: order.state,
+        targetState: 'DECLINED',
+        event: 'SalesOrderDeclined',
+        data: { ...data, state: 'DECLINED', decidedAt: rejected.declinedAt! },
+      };
+    }
+    const category = payload.category as ReviewCategory;
+    if (!reviewCategories.includes(category))
+      reject('GUARD_INVARIANT', 'Invalid Sales review category');
+    if (!this.store.review || !this.store.referOrder) throw new TechnicalError('incompatible');
+    const outstanding = await this.store.review(context, id);
+    if (outstanding && !outstanding.resolution)
+      reject('GUARD_CONFLICT', 'Planning review already pending for the Sales order');
+    const review = await this.store.referOrder(context, {
+      orderId: id,
+      reviewId: randomUUID(),
+      category,
+      reason,
+    });
+    if (!review || !validTime(review.referredAt)) throw new TechnicalError('incompatible');
+    return {
+      outcome: 'accepted',
+      factIdentity: review.reviewId,
+      sourceState: order.state,
+      targetState: order.state,
+      event: 'SalesOrderReferred',
+      data: { ...data, reviewId: review.reviewId, category, referredAt: review.referredAt },
+    };
+  }
+  private async resolveReview(context: SalesContext): Promise<CommandDecision> {
+    if (
+      context.actor.actorRole !== 'ACT-PLAN' ||
+      context.actor.temporary === true ||
+      !validUuid(context.actor.customerScope) ||
+      !(await this.policy.canResolveReview?.(context))
+    )
+      reject('GUARD_ACTOR', 'Current customer-scoped Planning permission required');
+    const payload = context.request.payload;
+    names(payload, ['reviewId', 'decision', 'reason']);
+    const reason = decisionReason(payload.reason);
+    const decision = payload.decision as FeasibilityDecision;
+    if (!validUuid(payload.reviewId) || !feasibilityDecisions.includes(decision))
+      reject('GUARD_INVARIANT', 'Invalid Sales review resolution');
+    const orderId = context.request.target.id;
+    await this.store.lockOrder(context, orderId);
+    const order = await this.store.order(context, orderId);
+    if (!order || !(await this.policy.canResolveReview?.(context)))
+      reject('GUARD_ACTOR', 'Sales review unavailable');
+    if (order.state !== 'DRAFT' && order.state !== 'SUBMITTED')
+      reject('GUARD_STATE', 'Only an unconfirmed Sales order can receive this review');
+    if (!this.store.review || !this.store.resolveReview) throw new TechnicalError('incompatible');
+    const review = await this.store.review(context, orderId, payload.reviewId);
+    if (!review) reject('GUARD_ACTOR', 'Sales review unavailable');
+    if (review.resolution) reject('GUARD_STATE', 'Planning review was already resolved');
+    const resolved = await this.store.resolveReview(
+      context,
+      orderId,
+      review.reviewId,
+      decision,
+      reason,
+    );
+    if (!resolved?.resolution || !validTime(resolved.resolution.decidedAt))
+      throw new TechnicalError('incompatible');
+    return {
+      outcome: 'accepted',
+      factIdentity: review.reviewId,
+      sourceState: order.state,
+      targetState: order.state,
+      event: 'SalesOrderReviewResolved',
+      data: {
+        orderId,
+        reviewId: review.reviewId,
+        customerId: order.customerId,
+        decision,
+        decidedAt: resolved.resolution.decidedAt,
+      },
+    };
+  }
+  private async createCustomer(context: SalesContext): Promise<CommandDecision> {
+    const payload = context.request.payload;
+    names(payload, ['displayName', 'customerCode']);
+    const displayName = typeof payload.displayName === 'string' ? payload.displayName.trim() : '';
+    text(displayName);
+    if (/[\u0080-\u009f\u2028\u2029]/u.test(displayName))
+      reject('GUARD_INVARIANT', 'Invalid Sales customer name');
+    const rawCode = typeof payload.customerCode === 'string' ? payload.customerCode.trim() : '';
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/u.test(rawCode))
+      reject('GUARD_INVARIANT', 'Invalid Sales customer code');
+    const customerCode = rawCode.toUpperCase();
+    const id = context.request.target.id;
+    if (!this.store.createCustomer || !this.policy.grantCreatedCustomer)
+      throw new TechnicalError('incompatible');
+    if (!(await this.store.createCustomer(context, { id, displayName, customerCode })))
+      reject('GUARD_CONFLICT', 'Sales customer cannot be created with these details');
+    if (!(await this.policy.grantCreatedCustomer(context, id)))
+      reject('GUARD_CONFLICT', 'Sales customer cannot be created with these details');
+    return {
+      outcome: 'accepted',
+      factIdentity: id,
+      targetState: 'ACTIVE',
+      event: 'SalesCustomerCreated',
+      data: { customerId: id, displayName, customerCode, state: 'ACTIVE' },
+    };
   }
   private async draftOrder(context: SalesContext): Promise<CommandDecision> {
     const input = parseSalesOrderInput(context.request.payload);
     await this.authorize(context, input.customerId);
     const id = context.request.target.id;
-    const bound = binding({ ...input, commercialTerms: 'NOT_SUPPLIED' });
+    const canonicalDemand = binding({ ...input, commercialTerms: 'NOT_SUPPLIED' });
+    // Keep existing canonical bindings intact. A digest commits to the entire
+    // expanded snapshot without widening downstream order-binding columns.
+    const bound =
+      Buffer.byteLength(canonicalDemand) <= 8192
+        ? canonicalDemand
+        : 'sales-order-v1-sha256:' +
+          createHash('sha256').update(canonicalDemand, 'utf8').digest('hex');
     await this.store.lockOrder(context, id);
     await this.authorize(context, input.customerId);
     const previous = await this.store.order(context, id);
@@ -407,9 +750,11 @@ export class SalesService {
     order: SalesOrder,
     selections: readonly StockSelection[],
   ): Promise<readonly StockView[]> {
+    const items = order.items;
+    if (!legacyItems(items)) reject('GUARD_STATE', 'Stock fulfillment requires measured kg demand');
     if (
-      selections.length !== order.items.length ||
-      selections.some((selection) => !order.items.some((item) => item.id === selection.itemId))
+      selections.length !== items.length ||
+      selections.some((selection) => !items.some((item) => item.id === selection.itemId))
     )
       reject('GUARD_INVARIANT', 'Stock assessment must cover each demand item once');
     const unitIds = selections.flatMap((selection) => [...selection.unitIds]).sort();
@@ -429,7 +774,7 @@ export class SalesService {
     )
       reject('GUARD_INVARIANT', 'Selected stock is unavailable');
     for (const selection of selections) {
-      const item = order.items.find((value) => value.id === selection.itemId)!;
+      const item = items.find((value) => value.id === selection.itemId)!;
       let available = 0n;
       for (const id of selection.unitIds) {
         const row = stock.find((value) => value.unitId === id)!;
@@ -486,7 +831,6 @@ export class SalesService {
     };
   }
   private async recordMake(context: SalesContext): Promise<CommandDecision> {
-    names(context.request.payload, []);
     const id = context.request.target.id;
     const initial = await this.requireAssessment(context, id);
     await this.store.lockOrder(context, initial.orderId);
@@ -505,7 +849,23 @@ export class SalesService {
     )
       reject('GUARD_STATE', 'Assessment cannot be recorded');
     if (!this.store.recordMakeAssessment) throw new TechnicalError('incompatible');
-    const recorded = await this.store.recordMakeAssessment(context, id);
+    const chosen = parseMakeCandidates(context.request.payload, order);
+    let candidates: MakeCandidate[] | undefined;
+    if (chosen.length) {
+      const live = await this.currentMakeSources(context, chosen);
+      candidates = chosen.map((row) => {
+        const unit = live.get(row.unitId);
+        if (
+          !unit ||
+          unit.kind !== row.kind ||
+          unit.state !== 'AVAILABLE' ||
+          scaled(unit.availableKg) <= 0n
+        )
+          reject('GUARD_CONFLICT', 'MAKE source candidate is no longer eligible');
+        return { ...row, availableKg: unit.availableKg };
+      });
+    }
+    const recorded = await this.store.recordMakeAssessment(context, id, candidates);
     if (
       !recorded ||
       recorded.state !== 'RECORDED' ||
@@ -526,6 +886,7 @@ export class SalesService {
         state: 'RECORDED',
         mode: 'MAKE',
         observedAt: recorded.observedAt!,
+        ...(candidates ? { candidateCount: candidates.length } : {}),
       },
     };
   }
@@ -545,6 +906,8 @@ export class SalesService {
     }
     if (order.state !== 'SUBMITTED')
       reject('GUARD_STATE', 'Only submitted demand may be confirmed');
+    const review = await this.store.review?.(context, id);
+    if (review && !review.resolution) reject('GUARD_STATE', 'Planning review is still pending');
     const assessment = await this.requireAssessment(context, assessmentId);
     if (
       assessment.state !== 'RECORDED' ||
@@ -553,9 +916,18 @@ export class SalesService {
       ((assessment.mode ?? 'STOCK') === 'STOCK' && (!assessment.selections || !assessment.stock)) ||
       !validTime(assessment.observedAt)
     )
-      reject('GUARD_STATE', 'Matching recorded stock assessment required');
+      reject('GUARD_STATE', 'Matching recorded assessment required');
     if ((assessment.mode ?? 'STOCK') === 'STOCK')
       await this.stockEvidence(context, order, assessment.selections!);
+    else if (assessment.makeCandidates?.length) {
+      const live = await this.currentMakeSources(context, assessment.makeCandidates);
+      if (
+        assessment.makeCandidates.some(
+          (candidate) => live.get(candidate.unitId)?.kind !== candidate.kind,
+        )
+      )
+        reject('GUARD_CONFLICT', 'MAKE source candidate is no longer eligible');
+    }
     await this.authorize(context, order.customerId);
     const confirmed = await this.store.confirmOrder(context, id, assessmentId);
     if (
@@ -601,6 +973,7 @@ export class SalesService {
     if (
       !order ||
       order.state !== 'CONFIRMED' ||
+      !legacyItems(order.items) ||
       !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)
     )
@@ -645,6 +1018,7 @@ export class SalesService {
     if (
       !order ||
       order.state !== 'CONFIRMED' ||
+      !legacyItems(order.items) ||
       !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)
     )
@@ -715,7 +1089,13 @@ export class SalesService {
       return this.store.shippingOrders(context, id, afterId, take);
     }
     const order = await this.store.order(context, id!);
-    if (!order || order.state !== 'CONFIRMED' || !validTime(order.confirmedAt)) return undefined;
+    if (
+      !order ||
+      order.state !== 'CONFIRMED' ||
+      !legacyItems(order.items) ||
+      !validTime(order.confirmedAt)
+    )
+      return undefined;
     return frozen({
       orderId: order.id,
       confirmedAt: order.confirmedAt!,
@@ -726,6 +1106,37 @@ export class SalesService {
       })),
     });
   }
+  async planningReviewRead(
+    context: SalesContext,
+    orderId: string | undefined,
+    reviewId: string | undefined,
+    afterId?: string,
+    take = 26,
+  ): Promise<unknown> {
+    if (
+      context.actor.actorRole !== 'ACT-PLAN' ||
+      context.actor.temporary === true ||
+      !validUuid(context.actor.customerScope) ||
+      !(await this.policy.canReadPlanning?.(context))
+    )
+      reject('GUARD_ACTOR', 'Planning read admission required');
+    if (orderId === undefined && reviewId === undefined) {
+      if (
+        !this.store.pendingReviews ||
+        ![11, 26, 51].includes(take) ||
+        (afterId !== undefined && !validUuid(afterId))
+      )
+        throw new TechnicalError('incompatible');
+      return this.store.pendingReviews(context, afterId, take);
+    }
+    if (!this.store.review || !validUuid(orderId) || !validUuid(reviewId))
+      throw new TechnicalError('incompatible');
+    const order = await this.store.order(context, orderId);
+    if (!order) return undefined;
+    const review = await this.store.review(context, orderId, reviewId);
+    if (!review) return undefined;
+    return { ...review, customerId: order.customerId, state: order.state, items: order.items };
+  }
   /** Narrow browser-only MAKE projection; no Sales write authority is conferred. */
   async planningRead(
     context: SalesContext,
@@ -733,6 +1144,7 @@ export class SalesService {
     id: string | undefined,
     afterId?: string,
     take = 26,
+    filters?: PlanningDemandFilters,
   ): Promise<unknown> {
     if (
       context.actor.actorRole !== 'ACT-PLAN' ||
@@ -746,14 +1158,30 @@ export class SalesService {
     if (kind === 'customer') {
       if (id !== context.actor.customerScope) reject('GUARD_ACTOR', 'Planning customer differs');
       const customer = await this.store.customer(context, id);
-      return { customerId: id, displayName: customer?.displayName ?? id };
+      return {
+        customerId: id,
+        displayName: customer?.displayName ?? id,
+        ...(customer?.customerCode ? { customerCode: customer.customerCode } : {}),
+      };
     }
     if (kind === 'orders') {
       if (!this.store.planningOrders || ![11, 26, 51].includes(take))
         throw new TechnicalError('incompatible');
-      const rows = await this.store.planningOrders(context, id, afterId, take);
+      const rows = await this.store.planningOrders(context, id, afterId, take, filters);
       if (rows.some((r) => r.validBinding !== true)) throw new TechnicalError('incompatible');
-      return rows.map(({ orderId, state, confirmedAt }) => ({ orderId, state, confirmedAt }));
+      return rows.map(
+        ({ orderId, state, confirmedAt, customerName, customerCode, items, proposalCount }) => ({
+          orderId,
+          state,
+          confirmedAt,
+          customerName,
+          items,
+          proposalCount,
+          ...(customerCode === undefined ? {} : { customerCode }),
+          customerId: context.actor.customerScope,
+          supplyMethod: 'MAKE',
+        }),
+      );
     }
     if (kind !== 'order' || !validUuid(id) || !this.store.reservationAssessment)
       throw new TechnicalError('incompatible');
@@ -774,20 +1202,106 @@ export class SalesService {
       return undefined;
     if (assessment.orderId !== order.id || assessment.orderBinding !== order.binding)
       throw new TechnicalError('incompatible');
+    const candidates = assessment.makeCandidates;
+    const customer = await this.store.customer(context, order.customerId);
+    const live = candidates?.length
+      ? await this.currentMakeSources(context, candidates)
+      : undefined;
+    const staleIds = [
+      ...new Set(
+        candidates
+          ?.filter((candidate) => !live?.has(candidate.unitId))
+          .map((candidate) => candidate.unitId),
+      ),
+    ];
+    const historical = new Map<
+      string,
+      {
+        kind: string;
+        material: Omit<NonNullable<StockView['material']>, 'onHandKg' | 'reservedKg'>;
+      }
+    >();
+    if (staleIds.length && this.inventory.readMakeSourceDetails) {
+      this.makeReadAdmissions.add(context);
+      try {
+        for (const row of await this.inventory.readMakeSourceDetails(context, staleIds))
+          historical.set(row.unitId, row);
+      } finally {
+        this.makeReadAdmissions.delete(context);
+      }
+    }
     return frozen({
       orderId: order.id,
       customerId: order.customerId,
+      customerName: order.customerName,
+      ...(customer?.customerCode ? { customerCode: customer.customerCode } : {}),
       state: order.state,
       confirmedAt: order.confirmedAt!,
-      items: order.items.map(({ id, type, demandedKg, allowPartialShipment }) => ({
-        id,
-        type,
-        demandedKg,
-        allowPartialShipment,
-      })),
+      assessmentId: assessment.id,
+      supplyMethod: 'MAKE',
+      ...(!legacyItems(order.items) ? { massStatus: 'REQUIRES_TECHNICAL_ASSESSMENT' } : {}),
+      ...(assessment.observedAt ? { assessmentObservedAt: assessment.observedAt } : {}),
+      ...(candidates?.length
+        ? {
+            makeCandidates: candidates.map((candidate) => {
+              const unit = live?.get(candidate.unitId);
+              const previous = historical.get(candidate.unitId);
+              return {
+                ...candidate,
+                eligible: unit?.kind === candidate.kind,
+                ...(unit?.kind === candidate.kind
+                  ? { currentAvailableKg: unit.availableKg, ...unit.material }
+                  : previous?.kind === candidate.kind
+                    ? previous.material
+                    : {}),
+              };
+            }),
+          }
+        : {}),
+      items: order.items,
     });
   }
   /** Narrow MAKE demand port; never trusts finished-stock availability or changes Sales on registration. */
+  async executionReference(
+    context: SalesContext,
+    orderId: string,
+    itemId: string,
+  ): Promise<
+    | {
+        customerName: string;
+        description: string;
+        type: string;
+        requestedPieces?: string;
+        demandedKg?: string;
+        dimensionsMm?: { thickness?: string; width?: string; length?: string };
+      }
+    | undefined
+  > {
+    if (
+      !validUuid(orderId) ||
+      !validUuid(itemId) ||
+      !this.policy.canReadExecution ||
+      !(await this.policy.canReadExecution(context))
+    )
+      reject('GUARD_ACTOR', 'Execution read admission required');
+    const order = await this.store.order(context, orderId),
+      item = order?.items.find((row) => row.id === itemId);
+    if (
+      !order ||
+      !item ||
+      order.customerId !== context.actor.customerScope ||
+      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state)
+    )
+      return undefined;
+    return frozen({
+      customerName: order.customerName,
+      description: item.description,
+      type: item.type,
+      ...(item.requestedPieces !== undefined
+        ? { requestedPieces: item.requestedPieces, dimensionsMm: item.dimensionsMm }
+        : { demandedKg: item.demandedKg }),
+    });
+  }
   async productionDemand(
     supplied: SalesContext,
     orderId: string,
@@ -830,11 +1344,13 @@ export class SalesService {
       customerId: order.customerId,
       binding: order.binding,
       confirmedAt: order.confirmedAt!,
-      items: order.items.map(({ id, type, demandedKg, allowPartialShipment }) => ({
-        id,
-        type,
-        demandedKg,
-        allowPartialShipment,
+      items: order.items.map((item) => ({
+        id: item.id,
+        type: item.type,
+        allowPartialShipment: item.allowPartialShipment,
+        ...(item.demandedKg !== undefined
+          ? { demandedKg: item.demandedKg }
+          : { requestedPieces: item.requestedPieces }),
       })),
     });
   }

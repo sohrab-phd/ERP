@@ -68,6 +68,11 @@ export interface InventorySelection {
 }
 /** Internal typed read evidence, never a transport projection. */
 export interface InventoryCandidate {
+  salesWidthM?: string | null;
+  salesThicknessMm?: string | null;
+  salesLengthM?: string | null;
+  salesGrade?: string | null;
+  salesColor?: string | null;
   unitId: string;
   lotId: string;
   kind: string;

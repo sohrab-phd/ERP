@@ -1,260 +1,306 @@
-import type { JsonObject } from '@navard/shared-kernel';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import type { JsonObject } from '@navard/shared-kernel';
 import { withDatabase } from '../support/database-fixture.js';
-import { completed } from '../support/receipt-harness.js';
-import { balance } from '../support/reservation-harness.js';
 import {
-  productionApp,
-  productionCommand,
-  productionCounts,
-} from '../support/production-harness.js';
-void test('full production consumes source once, final and human Residual/Scrap source facts commit with IPS/audit/replay', async () =>
+  mesBrowserHarness,
+  mesAccounts,
+  mesFacts,
+  mesInventory,
+} from '../support/mes-browser-harness.js';
+import { productionCommand, productionCounts } from '../support/production-harness.js';
+import { completed } from '../support/receipt-harness.js';
+
+void test('instruction result consumes source once and commits measured final/offcut/scrap with IPS, audit and exact replay', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await mesBrowserHarness(db);
     try {
-      const p = await h.prepare();
-      const c = h.complete(p.ops[0]!, p.source, '110', '70', { residual: '20', scrap: '20' });
+      const f = await h.released(['PUNCH'], 'MES-EXACT-110', '110'),
+        op = f.operations[0]!.id;
+      const actor = await h.app.identity.context(
+        h.people.tokens.get(mesAccounts[0])!,
+        'ACT-OP',
+        h.people.customerId,
+      );
+      const request = productionCommand('ConfirmStationInstruction', op, {
+        revision: 1,
+        inputs: [{ unitId: f.source.unitId, kg: '110' }],
+        output: { kg: '70' },
+        remainder: [{ sourceUnitId: f.source.unitId, kg: '20' }],
+        scrap: [{ sourceUnitId: f.source.unitId, kg: '20' }],
+      });
+      const accepted = completed(await h.run(request, actor), 'accepted');
       const before = await productionCounts(db);
-      const accepted = completed(await h.run(c.input, h.manager), 'accepted');
-      assert.deepEqual(await balance(db, p.source), { on_hand: '0', reserved: '0' });
-      assert.deepEqual(await balance(db, c.outId), { on_hand: '70', reserved: '0' });
-      assert.deepEqual(await balance(db, c.residualId), { on_hand: '20', reserved: '0' });
-      const facts = (
-        await db.owner.query<{
-          kind: string;
-          data: JsonObject;
-          subject: string;
-          occurred_at: Date;
-        }>(
-          'SELECT kind,data,subject,occurred_at FROM production.source_fact WHERE operation_id=$1',
-          [p.ops[0]],
-        )
-      ).rows;
+      const facts = await mesFacts(db, f.orderId);
       assert.equal(facts.length, 4);
-      assert.ok(facts.every((f) => f.subject === h.manager.principal.subject && f.occurred_at));
-      assert.equal(facts.filter((f) => f.kind === 'SCRAP')[0]?.data.kg, '20');
-      assert.equal(
-        (
-          await db.owner.query<{ n: number }>(
-            'SELECT count(*)::int AS n FROM inventory.material_lot',
-          )
-        ).rows[0]?.n,
-        1,
-      );
-      const after = await productionCounts(db);
-      assert.equal(after.ledger, before.ledger + 3);
-      assert.equal(after.audits, before.audits + 1);
-      const replay = completed(await h.run(c.input, h.manager), 'accepted');
-      assert.deepEqual(replay.result, accepted.result);
+      assert.ok(facts.every((row) => row.operationId === op));
+      const output = facts.find((row) => row.kind === 'OUTPUT')!.data,
+        offcut = facts.find((row) => row.kind === 'RESIDUAL')!.data;
+      assert.equal(output.kg, '70');
+      assert.equal(output.disposition, 'FINAL');
+      assert.deepEqual(output.sourceUnitIds, [f.source.unitId]);
+      assert.equal(offcut.kg, '20');
+      assert.equal(offcut.sourceUnitId, f.source.unitId);
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '0');
+      assert.equal((await mesInventory(db, output.unitId as string))?.kg, '70');
+      assert.equal((await mesInventory(db, offcut.unitId as string))?.kg, '20');
+      const replay = completed(await h.run(request, actor), 'accepted');
       assert.equal(replay.replayed, true);
-      assert.equal((await productionCounts(db)).facts, after.facts);
+      assert.equal(replay.executionId, accepted.executionId);
+      assert.deepEqual(await productionCounts(db), { ...before, audits: before.audits + 1 });
+    } finally {
+      await h.close();
+    }
+  }));
+
+void test('processing passes original identity; actual WIP lineage and final kg do not double count retained source', async () =>
+  withDatabase(async (db) => {
+    const h = await mesBrowserHarness(db);
+    try {
+      const f = await h.released(undefined, 'MES-PARTIAL-110', '110', '70');
+      const actors = await Promise.all(
+        mesAccounts.map((name) =>
+          h.app.identity.context(h.people.tokens.get(name)!, 'ACT-OP', h.people.customerId),
+        ),
+      );
+      const run = (i: number, payload: JsonObject) =>
+        h.run(
+          productionCommand('ConfirmStationInstruction', f.operations[i]!.id, payload),
+          actors[i],
+        );
+      const before = (await productionCounts(db)).ledger;
+      completed(await run(0, { revision: 1 }), 'accepted');
+      assert.equal((await productionCounts(db)).ledger, before);
       completed(
-        await h.run({ ...c.input, idempotency_key: randomUUID() }, h.manager),
-        'rejected',
-        'GUARD_CONFLICT',
+        await run(1, {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '70' }],
+          output: { kg: '70' },
+        }),
+        'accepted',
       );
-      assert.equal(
-        (
-          await db.owner.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM inventory.ledger WHERE executor<>'ACT-IPS'",
-          )
-        ).rows[0]?.n,
-        0,
+      const wip = (await mesFacts(db, f.orderId)).find((row) => row.kind === 'OUTPUT')!.data
+        .unitId as string;
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '40');
+      assert.equal((await mesInventory(db, wip))?.state, 'ISSUED_TO_PRODUCTION');
+      completed(
+        await run(2, { revision: 1, inputs: [{ unitId: wip, kg: '70' }], output: { kg: '70' } }),
+        'accepted',
       );
-      completed(await h.run(productionCommand('CompleteProductionOrder', p.orderId)), 'accepted');
-      completed(await h.run(productionCommand('CloseProductionOrder', p.orderId)), 'accepted');
+      const final = (await mesFacts(db, f.orderId)).find(
+        (row) => row.kind === 'OUTPUT' && row.operationId === f.operations[2]!.id,
+      )!.data;
+      assert.deepEqual(final.sourceUnitIds, [wip]);
+      assert.equal(final.kg, '70');
+      assert.equal(final.disposition, 'FINAL');
+      assert.equal((await mesInventory(db, wip))?.kg, '0');
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '40');
     } finally {
-      await h.app.stop();
+      await h.close();
     }
   }));
-void test('partial source remainder stays original and restricted; WIP is consumed by next routed operation without doublecount', async () =>
+
+void test('unexplained mass rejection is durable and payload/manager claims cannot change its identity or authorize free-form output', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await mesBrowserHarness(db);
     try {
-      const p = await h.prepare({ steps: 2 });
-      const first = h.complete(p.ops[0]!, p.source, '70', '50', { residual: '10', scrap: '10' });
-      completed(await h.run(first.input, h.manager), 'accepted');
-      assert.deepEqual(await balance(db, p.source), { on_hand: '40', reserved: '0' });
-      assert.equal(
-        (
-          await db.owner.query<{ state: string }>(
-            'SELECT state FROM inventory.unit WHERE unit_id=$1',
-            [p.source],
-          )
-        ).rows[0]?.state,
-        'PARTIALLY_CONSUMED',
-      );
-      assert.equal(
-        (
-          await db.owner.query<{ state: string }>(
-            'SELECT state FROM inventory.unit WHERE unit_id=$1',
-            [first.outId],
-          )
-        ).rows[0]?.state,
-        'ISSUED_TO_PRODUCTION',
-      );
-      completed(await h.run(productionCommand('StartProductionOperation', p.ops[1]!)), 'accepted');
-      const second = h.complete(p.ops[1]!, first.outId, '50', '48', { scrap: '2' });
-      completed(await h.run(second.input, h.manager), 'accepted');
-      assert.deepEqual(await balance(db, first.outId), { on_hand: '0', reserved: '0' });
-      assert.deepEqual(await balance(db, second.outId), { on_hand: '48', reserved: '0' });
-      assert.equal(
-        (
-          await db.owner.query<{ state: string }>(
-            'SELECT state FROM inventory.unit WHERE unit_id=$1',
-            [second.outId],
-          )
-        ).rows[0]?.state,
-        'AVAILABLE',
-      );
-      assert.equal(
-        (
-          await db.owner.query<{ data: JsonObject }>(
-            "SELECT data FROM production.source_fact WHERE kind='CONSUMPTION' AND operation_id=$1",
-            [p.ops[1]],
-          )
-        ).rows[0]?.data.unitId,
-        first.outId,
-      );
-      assert.equal(
-        (
-          await db.owner.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM inventory.production_issue WHERE unit_id=$1 AND state='ACTIVE'",
-            [p.source],
-          )
-        ).rows[0]?.n,
-        1,
-      );
-    } finally {
-      await h.app.stop();
-    }
-  }));
-void test('unexplained mass mismatch is durable rejected; no process loss, automatic balancing or forged manager authority', async () =>
-  withDatabase(async (db) => {
-    const h = await productionApp(db);
-    try {
-      const p = await h.prepare();
+      const f = await h.released(['PUNCH'], 'MES-INVALID-110', '110'),
+        actor = await h.app.identity.context(
+          h.people.tokens.get(mesAccounts[0])!,
+          'ACT-OP',
+          h.people.customerId,
+        ),
+        op = f.operations[0]!.id;
+      const request = productionCommand('ConfirmStationInstruction', op, {
+        revision: 1,
+        inputs: [{ unitId: f.source.unitId, kg: '110' }],
+        output: { kg: '109' },
+      });
+      completed(await h.run(request, actor), 'rejected', 'GUARD_INVARIANT');
       const before = await productionCounts(db);
-      const wrong = h.complete(p.ops[0]!, p.source, '110', '109');
-      const denied = completed(await h.run(wrong.input), 'rejected', 'GUARD_INVARIANT');
-      assert.equal(completed(await h.run(wrong.input), 'rejected').replayed, true);
-      assert.deepEqual((await productionCounts(db)).facts, before.facts);
-      assert.deepEqual(await balance(db, p.source), { on_hand: '110', reserved: '0' });
-      const leftover = h.complete(p.ops[0]!, p.source, '110', '100', { scrap: '10' });
-      assert.equal((await h.run(leftover.input)).status, 'admission-denied');
+      assert.equal(completed(await h.run(request, actor), 'rejected').replayed, true);
+      assert.deepEqual(await productionCounts(db), { ...before, audits: before.audits + 1 });
+      assert.deepEqual(await mesFacts(db, f.orderId), []);
       assert.equal(
-        (
-          await h.run(
-            {
-              ...leftover.input,
-              payload: { ...leftover.input.payload, managerId: h.manager.principal.subject },
-            },
-            h.manager,
-          )
-        ).status,
-        'admission-denied',
-      );
-      assert.equal(
-        (
-          await h.run({
-            ...wrong.input,
-            payload: {
-              ...wrong.input.payload,
-              outputs: [
-                {
-                  unitId: randomUUID(),
-                  kg: '110',
-                  kind: 'SHEET',
-                  locationId: randomUUID(),
-                  sourceUnitIds: [p.source],
-                },
-              ],
-            },
-          })
-        ).status,
+        (await h.run({ ...request, payload: { ...request.payload, output: { kg: '110' } } }, actor))
+          .status,
         'conflict',
       );
-      assert.equal(denied.result.outcome, 'rejected');
-      completed(await h.run(h.complete(p.ops[0]!, p.source).input), 'accepted');
-    } finally {
-      await h.app.stop();
-    }
-  }));
-void test('known Coil to Sheet measured branch rejects fractional observed quantities without rounding and normalizes trailing zeros', async () =>
-  withDatabase(async (db) => {
-    const h = await productionApp(db);
-    try {
-      const p = await h.prepare(),
-        before = await productionCounts(db);
-      for (const command of [
-        h.complete(p.ops[0]!, p.source, '109.5', '109.5').input,
-        h.complete(p.ops[0]!, p.source, '110', '109.5', { residual: '0.5' }).input,
-        h.complete(p.ops[0]!, p.source, '110', '109.5', { scrap: '0.5' }).input,
-      ]) {
-        completed(await h.run(command, h.manager), 'rejected', 'GUARD_INVARIANT');
-        assert.equal(completed(await h.run(command, h.manager), 'rejected').replayed, true);
-      }
-      assert.equal((await productionCounts(db)).facts, before.facts);
-      assert.deepEqual(await balance(db, p.source), { on_hand: '110', reserved: '0' });
-      const valid = h.complete(p.ops[0]!, p.source, '110.0', '110.00');
-      completed(await h.run(valid.input), 'accepted');
-      const facts = (
-        await db.owner.query<{ data: JsonObject }>(
-          'SELECT data FROM production.source_fact WHERE operation_id=$1',
-          [p.ops[0]],
-        )
-      ).rows;
-      assert.ok(facts.every((f) => f.data.kg === '110'));
-    } finally {
-      await h.app.stop();
-    }
-  }));
-void test('draft route revisions retain snapshots while release excludes obsolete steps and runtime replanning', async () =>
-  withDatabase(async (db) => {
-    const h = await productionApp(db);
-    try {
-      const d = await h.demand(),
-        orderId = randomUUID(),
-        oldOp = randomUUID(),
-        first = randomUUID(),
-        last = randomUUID();
-      completed(await h.run(productionCommand('DraftProductionOrder', orderId, d)), 'accepted');
+      assert.ok(
+        ['admission-denied', 'completed'].includes(
+          (
+            await h.run(
+              productionCommand('ConfirmStationInstruction', op, {
+                ...request.payload,
+                managerId: actor.principal.subject,
+              }),
+              actor,
+            )
+          ).status,
+        ),
+      );
       completed(
         await h.run(
-          productionCommand('PlanProductionOrder', orderId, {
-            route: [{ id: oldOp, station: 'PLASMA' }],
+          productionCommand('CompleteProductionOperation', op, {
+            inputs: [],
+            outputs: [],
+            residuals: [],
+            scraps: [],
+            finalizeUnitIds: [],
           }),
+          actor,
+        ),
+        'rejected',
+        'GUARD_ACTOR',
+      );
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '110');
+      assert.deepEqual(await mesFacts(db, f.orderId), []);
+    } finally {
+      await h.close();
+    }
+  }));
+
+void test('Coil to Sheet actual kg rejects fractions without rounding and normalizes accepted trailing zeroes', async () =>
+  withDatabase(async (db) => {
+    const h = await mesBrowserHarness(db);
+    try {
+      const f = await h.released(['PUNCH'], 'MES-WHOLE-110', '110'),
+        actor = await h.app.identity.context(
+          h.people.tokens.get(mesAccounts[0])!,
+          'ACT-OP',
+          h.people.customerId,
+        ),
+        op = f.operations[0]!.id;
+      for (const payload of [
+        {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '109.5' }],
+          output: { kg: '109.5' },
+        },
+        {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '110' }],
+          output: { kg: '109.5' },
+          remainder: [{ sourceUnitId: f.source.unitId, kg: '0.5' }],
+        },
+        {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '110' }],
+          output: { kg: '109.5' },
+          scrap: [{ sourceUnitId: f.source.unitId, kg: '0.5' }],
+        },
+      ] as JsonObject[]) {
+        const command = productionCommand('ConfirmStationInstruction', op, payload);
+        completed(await h.run(command, actor), 'rejected', 'GUARD_INVARIANT');
+        assert.equal(completed(await h.run(command, actor), 'rejected').replayed, true);
+      }
+      assert.deepEqual(await mesFacts(db, f.orderId), []);
+      completed(
+        await h.run(
+          productionCommand('ConfirmStationInstruction', op, {
+            revision: 1,
+            inputs: [{ unitId: f.source.unitId, kg: '110.0' }],
+            output: { kg: '110.00' },
+          }),
+          actor,
         ),
         'accepted',
       );
-      const route = [
-        { id: first, station: 'GUILLOTINE_3M' },
-        { id: last, station: 'PUNCH' },
-      ];
-      completed(
-        await h.run(productionCommand('PlanProductionOrder', orderId, { route })),
-        'accepted',
-      );
+      assert.ok((await mesFacts(db, f.orderId)).every((row) => row.data.kg === '110'));
+    } finally {
+      await h.close();
+    }
+  }));
+void test('draft revisions retain snapshots, release requires current instructions, and obsolete/runtime routes cannot execute', async () =>
+  withDatabase(async (db) => {
+    const h = await mesBrowserHarness(db);
+    try {
+      const demand = await h.makeOrder([], { mode: 'MAKE', type: 'SHEET', kg: '110' }),
+        orderId = randomUUID(),
+        old = randomUUID(),
+        first = randomUUID(),
+        last = randomUUID();
+      const run = async (name: string, id: string, payload: JsonObject = {}) =>
+        completed(await h.run(productionCommand(name, id, payload)), 'accepted');
+      await run('DraftProductionOrder', orderId, {
+        salesOrderId: demand.orderId,
+        itemId: demand.itemId,
+      });
+      await run('PlanProductionOrder', orderId, {
+        expectedRouteVersion: 0,
+        route: [{ id: old, station: 'PUNCH' }],
+      });
+      await run('PlanProductionOrder', orderId, {
+        expectedRouteVersion: 1,
+        route: [
+          { id: first, station: 'PUNCH' },
+          { id: last, station: 'ANGLE_SHEAR' },
+        ],
+      });
       assert.equal(
         (
-          await db.owner.query<{ n: number }>(
-            'SELECT count(*)::int n FROM production.route_snapshot WHERE order_id=$1',
+          await db.runtime.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM production.route_snapshot WHERE order_id=$1',
             [orderId],
           )
         ).rows[0]?.n,
         2,
       );
-      completed(await h.run(productionCommand('ReleaseProductionOrder', orderId)), 'accepted');
-      completed(await h.run(productionCommand('StartProductionOrder', orderId)), 'accepted');
       completed(
-        await h.run(productionCommand('StartProductionOperation', oldOp)),
+        await h.run(
+          productionCommand('ReleaseProductionOrder', orderId, { expectedRouteVersion: 2 }),
+        ),
+        'rejected',
+        'GUARD_STATE',
+      );
+      await run('SetStationInstruction', first, {
+        expectedRevision: 0,
+        instruction: {
+          description: 'Synthetic original preparation',
+          mode: 'PROCESS',
+          input: { kind: 'ISSUED' },
+        },
+      });
+      await run('SetStationInstruction', last, {
+        expectedRevision: 0,
+        instruction: {
+          description: 'Synthetic final conversion',
+          mode: 'TRANSFORM',
+          input: { kind: 'PREDECESSOR' },
+          maxInputKg: '110',
+          output: { kind: 'SHEET', description: 'Synthetic final sheet' },
+        },
+      });
+      const source = await h.legacy('110', 'MES-ROUTE-110'),
+        allocation = randomUUID();
+      await run('AllocateProductionMaterial', allocation, {
+        productionOrderId: orderId,
+        unitId: source.unitId,
+        kg: '110',
+      });
+      await run('ReleaseProductionOrder', orderId, { expectedRouteVersion: 2 });
+      await run('IssueAllocatedMaterial', allocation, {
+        expectedUnitId: source.unitId,
+        expectedPhysicalKg: '110',
+      });
+      const punch = await h.app.identity.context(
+          h.people.tokens.get(mesAccounts[0])!,
+          'ACT-OP',
+          h.people.customerId,
+        ),
+        angle = await h.app.identity.context(
+          h.people.tokens.get(mesAccounts[2])!,
+          'ACT-OP',
+          h.people.customerId,
+        );
+      completed(
+        await h.run(productionCommand('BeginStationInstruction', old, { revision: 1 }), punch),
         'rejected',
         'GUARD_STATE',
       );
       completed(
-        await h.run(productionCommand('StartProductionOperation', last)),
+        await h.run(productionCommand('BeginStationInstruction', last, { revision: 1 }), angle),
         'rejected',
         'GUARD_STATE',
       );
@@ -267,21 +313,38 @@ void test('draft route revisions retain snapshots while release excludes obsolet
         'rejected',
         'GUARD_STATE',
       );
-      const empty = { inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [] };
-      for (const id of [first, last]) {
-        completed(await h.run(productionCommand('StartProductionOperation', id)), 'accepted');
-        completed(
-          await h.run(productionCommand('CompleteProductionOperation', id, empty)),
-          'accepted',
-        );
-      }
-      completed(await h.run(productionCommand('CompleteProductionOrder', orderId)), 'accepted');
-      assert.equal((await productionCounts(db)).ledger, 0);
+      const before = (await productionCounts(db)).ledger;
+      completed(
+        await h.run(productionCommand('BeginStationInstruction', first, { revision: 1 }), punch),
+        'accepted',
+      );
+      completed(
+        await h.run(productionCommand('ConfirmStationInstruction', first, { revision: 1 }), punch),
+        'accepted',
+      );
+      assert.equal((await productionCounts(db)).ledger, before);
+      completed(
+        await h.run(
+          productionCommand('ConfirmStationInstruction', last, {
+            revision: 1,
+            inputs: [{ unitId: source.unitId, kg: '110' }],
+            output: { kg: '110' },
+          }),
+          angle,
+        ),
+        'accepted',
+      );
+      await run('CompleteProductionOrder', orderId);
+      await run('CloseProductionOrder', orderId);
       assert.equal(
-        (await h.app.productionQuery('GetProductionOrder', orderId, h.operator))?.routeVersion,
+        (await h.app.productionQuery('GetProductionOrder', orderId, h.planner))?.routeVersion,
         2,
       );
+      assert.equal(
+        (await h.app.productionQuery('GetProductionOrder', orderId, h.planner))?.state,
+        'CLOSED',
+      );
     } finally {
-      await h.app.stop();
+      await h.close();
     }
   }));

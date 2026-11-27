@@ -1,6 +1,8 @@
 /** Separate namespace/AAD: existing PROC/WH ciphertext is never migrated or overwritten. */
 export const salesPendingSlot = 'navard-p4b-sales-pending-v1';
 const aad = new TextEncoder().encode(salesPendingSlot);
+const draftMaxBytes = 128 * 1024;
+const otherMaxBytes = 4096;
 export interface SalesIntent {
   installationId: string;
   authorityScopeId: string;
@@ -14,12 +16,16 @@ export interface SalesIntent {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const keyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const commands = new Map([
+  ['ApproveMakeDemand', 'sales-order'],
+  ['CreateSalesCustomer', 'sales-customer'],
   ['DraftSalesOrder', 'sales-order'],
   ['SubmitSalesOrder', 'sales-order'],
   ['DraftFulfillmentAssessment', 'fulfillment-assessment'],
   ['RecordFulfillmentStock', 'fulfillment-assessment'],
   ['RecordFulfillmentMake', 'fulfillment-assessment'],
   ['ConfirmSalesOrder', 'sales-order'],
+  ['DeclineSalesOrder', 'sales-order'],
+  ['ReferSalesOrder', 'sales-order'],
 ]);
 const fields = [
   'installationId',
@@ -31,6 +37,22 @@ const fields = [
   'path',
   'body',
 ];
+export function salesCommandFits(serialized: string): boolean {
+  const length = new TextEncoder().encode(serialized).length;
+  if (length <= otherMaxBytes) return true;
+  if (length > draftMaxBytes) return false;
+  try {
+    const parsed: unknown = JSON.parse(serialized);
+    return (
+      !!parsed &&
+      typeof parsed === 'object' &&
+      'command' in parsed &&
+      (parsed.command === 'DraftSalesOrder' || parsed.command === 'ApproveMakeDemand')
+    );
+  } catch {
+    return false;
+  }
+}
 function valid(value: unknown): asserts value is SalesIntent {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Invalid recovery');
@@ -47,7 +69,7 @@ function valid(value: unknown): asserts value is SalesIntent {
     record.role !== 'ACT-SALES' ||
     record.path !== '/sales/v1/commands' ||
     typeof record.body !== 'string' ||
-    new TextEncoder().encode(record.body).length > 4096
+    !salesCommandFits(record.body)
   )
     throw new Error('Invalid recovery');
   const body = JSON.parse(record.body) as {
@@ -77,7 +99,8 @@ function valid(value: unknown): asserts value is SalesIntent {
     typeof body.preconditions !== 'object' ||
     Array.isArray(body.preconditions) ||
     Object.keys(body.preconditions).length !== 0 ||
-    (body.command === 'DraftSalesOrder' && body.payload.customerId !== record.customerId)
+    ((body.command === 'DraftSalesOrder' || body.command === 'ApproveMakeDemand') &&
+      body.payload.customerId !== record.customerId)
   )
     throw new Error('Invalid recovery');
 }
@@ -109,7 +132,10 @@ export async function sealSalesIntent(intent: SalesIntent, secret: string): Prom
   });
 }
 export async function openSalesIntent(value: string, secret: string): Promise<SalesIntent> {
-  if (value.length > 12000) throw new Error('Invalid recovery');
+  // The already serialized command is nested in the encrypted intent; JSON
+  // escaping can double its byte length before base64 expansion.
+  if (value.length > 4 * Math.ceil((2 * draftMaxBytes + 1024) / 3) + 256)
+    throw new Error('Invalid recovery');
   const record = JSON.parse(value) as { version?: number; iv?: string; ciphertext?: string };
   if (
     !record ||

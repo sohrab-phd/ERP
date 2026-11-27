@@ -19,19 +19,24 @@ const kinds: readonly ProductionReadKind[] = [
   'customers/query',
   'demand/query',
   'demand/detail',
+  'sales-reviews/query',
+  'sales-reviews/detail',
   'orders/query',
   'orders/detail',
   'materials/query',
 ];
 const commands = [
+  'SetStationInstruction',
   'DraftProductionOrder',
   'PlanProductionOrder',
   'ReleaseProductionOrder',
   'PlanMaterialAllocation',
+  'AllocateProductionMaterial',
   'AssignMaterialAllocation',
   'IssueAllocatedMaterial',
   'ReleaseMaterialAllocation',
   'RecordStationReferral',
+  'ResolveSalesOrderReview',
 ];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);
@@ -135,7 +140,7 @@ export function createProductionBrowserHandler(ports: {
       }
       if (kind === 'customers/query') {
         if (request.headers['x-customer-id'] !== undefined) throw new IdentityError('forbidden');
-      } else {
+      } else if (kind !== 'demand/query' || request.headers['x-customer-id'] !== undefined) {
         if (!uniqueHeader(request, 'x-customer-id') || !validUuid(request.headers['x-customer-id']))
           throw new IdentityError('forbidden');
         customer = request.headers['x-customer-id'];

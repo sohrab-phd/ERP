@@ -7,7 +7,15 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { application, cluster, provision, usernames } from './database.mjs';
+import {
+  application,
+  cluster,
+  provision,
+  provisionDemoStations,
+  stationAccounts,
+  upgradeDemoSchema,
+  usernames,
+} from './database.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64' || process.version !== 'v24.21.0')
   throw new Error('The demo requires the bundled Windows x64 Node runtime.');
@@ -24,7 +32,10 @@ const credentialFile = join(state, 'Demo-Accounts.txt');
 const managementPipe = `\\\\.\\pipe\\navardkaran-demo-${instance}`;
 const controlPipe = (config) =>
   managementPipe + '-' + createHash('sha256').update(config.control).digest('hex').slice(0, 32);
-const [operation, flag] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const development = args.includes('--development');
+const [operation, flag] = args.filter((arg) => arg !== '--development');
+const demoCluster = (config) => cluster(root, state, config, development);
 const secret = () => randomBytes(32).toString('base64url');
 
 async function exists(path) {
@@ -61,7 +72,10 @@ async function readConfig() {
     !validPort(config.httpPort) ||
     config.dbPort === config.httpPort ||
     !['admin', 'owner', 'runtime', 'browser', 'control'].every((key) => validSecret(config[key])) ||
-    !usernames.every((name) => validSecret(config.users?.[name]))
+    !usernames.every((name) => validSecret(config.users?.[name])) ||
+    !Object.keys(stationAccounts).every(
+      (name) => config.users?.[name] === undefined || validSecret(config.users[name]),
+    )
   )
     throw new Error('Demo configuration failed validation.');
   return config;
@@ -190,6 +204,24 @@ async function initialize(config, db) {
   }
 }
 
+async function upgradeDevelopment(config) {
+  const missing = Object.keys(stationAccounts).filter((name) => config.users[name] === undefined);
+  if (missing.length) {
+    for (const name of missing) config.users[name] = secret();
+    const pending = join(state, 'install.pending');
+    await writeFile(pending, JSON.stringify(config, null, 2) + '\n');
+    await rename(pending, configFile);
+  }
+  await upgradeDemoSchema(config);
+  await provisionDemoStations(config);
+  await writeFile(
+    credentialFile,
+    Object.keys(config.users)
+      .map((name) => `${name}\t${config.users[name]}`)
+      .join('\r\n') + '\r\n',
+  );
+}
+
 async function serve() {
   let ready = false;
   let stopping = false;
@@ -209,7 +241,7 @@ async function serve() {
   }
   try {
     const config = await installation();
-    db = cluster(root, state, config);
+    db = demoCluster(config);
     const token = Buffer.from(config.control);
     server = await lock(controlPipe(config), (socket, input) => {
       const [key, action] = input.split(' ');
@@ -236,6 +268,7 @@ async function serve() {
 
     if (!(await exists(readyFile))) throw new Error('Run Install-Demo.cmd first.');
     await db.start();
+    if (development) await upgradeDevelopment(config);
     app = application(config);
     await app.start();
     const response = await fetch(`http://127.0.0.1:${config.httpPort}/health/ready`, {
@@ -260,18 +293,22 @@ async function start(config) {
   if ((await status(config)) === 'offline') {
     const fd = openSync(log, 'a');
     try {
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], {
-        cwd: root,
-        detached: true,
-        windowsHide: true,
-        stdio: ['ignore', fd, fd],
-        env: {
-          SystemRoot: process.env.SystemRoot,
-          LOCALAPPDATA: profile,
-          TEMP: state,
-          TMP: state,
+      const child = spawn(
+        process.execPath,
+        [fileURLToPath(import.meta.url), 'serve', ...(development ? ['--development'] : [])],
+        {
+          cwd: root,
+          detached: true,
+          windowsHide: true,
+          stdio: ['ignore', fd, fd],
+          env: {
+            SystemRoot: process.env.SystemRoot,
+            LOCALAPPDATA: profile,
+            TEMP: state,
+            TMP: state,
+          },
         },
-      });
+      );
       child.once('error', () => {
         exited = true;
       });
@@ -333,7 +370,7 @@ async function main() {
     try {
       if ((await installation()).control !== config.control)
         throw new Error('The installation changed during shutdown. Run Stop-Demo.cmd again.');
-      await cluster(root, state, config).stop();
+      await demoCluster(config).stop();
     } finally {
       server.close();
     }
@@ -352,12 +389,12 @@ async function main() {
           'This installation already has assigned ports. Stop and uninstall its synthetic data before choosing another port pair.',
         );
       const current = config ?? (await createConfig());
-      if (!(await exists(readyFile))) await initialize(current, cluster(root, state, current));
+      if (!(await exists(readyFile))) await initialize(current, demoCluster(current));
       console.log(`Installation ready. Personal demo accounts: ${credentialFile}`);
       return;
     }
     await confirm(operation.toUpperCase(), operation === 'reset' ? data : state);
-    const db = cluster(root, state, config);
+    const db = demoCluster(config);
     await db.stop();
     await checkDirectory(home);
     await checkDirectory(state);

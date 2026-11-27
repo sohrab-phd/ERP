@@ -56,10 +56,38 @@ void test('Sales draft lexical review rejects decimals and localized demand, kee
   );
 });
 
-void test('Sales descriptions obey UTF-8 bytes and line identities remain bounded and distinct', () => {
-  assert.deepEqual(salesDraftIssues([draft({ description: 'ر'.repeat(64) })]), []);
-  assert.deepEqual(salesDraftIssues([draft({ description: '😀'.repeat(32) })]), []);
-  for (const invalid of ['ر'.repeat(65), '\ud800', 'line\nline', '   '])
+void test('Sales piece orders validate category dimensions without a weight input', () => {
+  const pieces = {
+    count: '12',
+    dimensions: { thickness: '1.25', width: '500', length: '1000' },
+    grade: 'ST37',
+    delivery: 'تحویل مرحله‌ای',
+  };
+  const sheet = draft({ demandedKg: '', pieces });
+  assert.deepEqual(salesDraftIssues([sheet]), []);
+  assert.deepEqual(
+    salesDraftIssues([
+      { ...sheet, pieces: { ...pieces, count: '0', dimensions: { thickness: '0', width: '500' } } },
+    ]).map((issue) => issue.field),
+    ['pieces', 'thickness', 'length'].map((field) => 'sales-line-' + target + '-' + field),
+  );
+  const coil = {
+    ...sheet,
+    type: 'COIL',
+    pieces: { ...pieces, dimensions: { thickness: '1', width: '500' } },
+  };
+  assert.deepEqual(salesDraftIssues([coil]), []);
+  assert.deepEqual(
+    salesDraftIssues([{ ...sheet, type: 'OTHER', pieces: { ...pieces, dimensions: {} } }]),
+    [],
+  );
+});
+
+void test('Sales descriptions accept 2000 Unicode scalars and multiline text; line identities remain bounded and distinct', () => {
+  assert.deepEqual(salesDraftIssues([draft({ description: 'ر'.repeat(2000) })]), []);
+  assert.deepEqual(salesDraftIssues([draft({ description: '😀'.repeat(2000) })]), []);
+  assert.deepEqual(salesDraftIssues([draft({ description: 'ردیف اول\r\nردیف دوم\tالف' })]), []);
+  for (const invalid of ['ر'.repeat(2001), '😀'.repeat(2001), '\ud800', 'line\u0000line', ' \n\t '])
     assert.ok(
       salesDraftIssues([draft({ description: invalid })]).some((issue) =>
         issue.field.endsWith('-description'),
@@ -94,21 +122,22 @@ void test('Sales transition envelopes preserve existing targets and explicit sta
   assert.throws(() => salesCommandBody('SubmitSalesOrder', '', {}, key));
 });
 
-void test('Full serialized Sales command checks UTF-8 size before dispatch without truncating accepted data', () => {
-  const text = 'ر'.repeat(2000);
+void test('Sales draft accepts a longer envelope while other Sales commands retain their UTF-8 limit', () => {
   assert.throws(
-    () =>
-      salesCommandBody('DraftSalesOrder', target, { customerId: customer, description: text }, key),
+    () => salesCommandBody('SubmitSalesOrder', target, { description: 'ر'.repeat(2000) }, key),
     /۴۰۹۶/u,
+  );
+  assert.throws(() =>
+    salesCommandBody('DraftSalesOrder', target, { description: '😀'.repeat(40000) }, key),
   );
   const items = Array.from({ length: 8 }, () => ({
     id: crypto.randomUUID(),
     type: 'SHEET',
-    description: 'ر'.repeat(64),
+    description: 'ر😀\n\t'.repeat(500),
     demandedKg: '99999999999999999999',
     allowPartialShipment: false,
   }));
   const body = salesCommandBody('DraftSalesOrder', target, { customerId: customer, items }, key);
-  assert.ok(Buffer.byteLength(body, 'utf8') <= 4096);
+  assert.ok(Buffer.byteLength(body, 'utf8') > 4096);
   assert.deepEqual((JSON.parse(body) as { payload: { items: typeof items } }).payload.items, items);
 });

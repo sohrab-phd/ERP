@@ -80,3 +80,23 @@ void test('Sales recovery rejects changed customer draft binding, unknown action
     ),
   );
 });
+
+void test('Sales draft recovery keeps the larger multiline payload bound to the same customer and key', async () => {
+  const original = intent();
+  const item = { description: '😀\n"\\ک'.repeat(400) };
+  const body = JSON.stringify({
+    ...JSON.parse(original.body),
+    command: 'DraftSalesOrder',
+    payload: { customerId: original.customerId, items: Array(8).fill(item) },
+  });
+  assert.ok(Buffer.byteLength(body) > 4096);
+  const draft = { ...original, body };
+  assert.deepEqual(await openSalesIntent(await sealSalesIntent(draft, secret), secret), draft);
+  await assert.rejects(
+    sealSalesIntent(
+      { ...draft, body: body.replace('DraftSalesOrder', 'SubmitSalesOrder') },
+      secret,
+    ),
+  );
+  await assert.rejects(sealSalesIntent({ ...draft, body: body + ' '.repeat(128 * 1024) }, secret));
+});

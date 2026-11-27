@@ -3,23 +3,20 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { BusinessRejection, isJsonObject, type ExecutionContext } from '@navard/shared-kernel';
 import { withDatabase } from '../support/database-fixture.js';
-import { completed } from '../support/receipt-harness.js';
+import { completed, installation } from '../support/receipt-harness.js';
 import { balance } from '../support/reservation-harness.js';
 import { salesCommand, follow } from '../support/sales-harness.js';
-import {
-  productionApp,
-  productionCommand,
-  productionCounts,
-} from '../support/production-harness.js';
+import { productionCommand, productionCounts } from '../support/production-harness.js';
+import { productionMesRegressionApp } from '../support/production-mes-regression-harness.js';
 const actorDenied = (error: unknown) =>
   error instanceof BusinessRejection && error.rejection.family === 'GUARD_ACTOR';
 
 void test('Production rejects copied or caller-fabricated contexts before command/query/replay disclosure', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare(),
-        c = h.complete(p.ops[0]!, p.source),
+        c = h.confirm(p.ops[0]!, p.source),
         before = await productionCounts(db);
       for (const actor of [
         Object.freeze({ ...h.operator }),
@@ -29,7 +26,7 @@ void test('Production rejects copied or caller-fabricated contexts before comman
         }),
         Object.freeze({ ...h.foreign, customerScope: h.people.customerId }),
       ] as ExecutionContext[]) {
-        assert.equal((await h.run(c.input, actor)).status, 'admission-denied');
+        assert.equal((await h.run(c, actor)).status, 'admission-denied');
         await assert.rejects(
           h.app.productionQuery('GetProductionOrder', p.orderId, actor),
           actorDenied,
@@ -37,12 +34,9 @@ void test('Production rejects copied or caller-fabricated contexts before comman
       }
       assert.deepEqual(await productionCounts(db), { ...before, audits: before.audits + 3 });
       assert.deepEqual(await balance(db, p.source), { on_hand: '110', reserved: '0' });
-      completed(await h.run(c.input), 'accepted');
+      completed(await h.run(c), 'accepted');
       const accepted = await productionCounts(db);
-      assert.equal(
-        (await h.run(c.input, Object.freeze({ ...h.operator }))).status,
-        'admission-denied',
-      );
+      assert.equal((await h.run(c, Object.freeze({ ...h.operator }))).status, 'admission-denied');
       assert.deepEqual(await productionCounts(db), { ...accepted, audits: accepted.audits + 1 });
     } finally {
       await h.app.stop();
@@ -51,23 +45,29 @@ void test('Production rejects copied or caller-fabricated contexts before comman
 
 void test('current individual cannot directly post IPS effects or start MAKE outside the private owner release/completion admission', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare(),
-        c = h.complete(p.ops[0]!, p.source),
         before = await productionCounts(db);
       const tx = await db.transactions.begin();
       try {
         await assert.rejects(
-          h.app.inventory.post({ actor: h.operator, request: c.input, transaction: tx.context }, [
+          h.app.inventory.post(
             {
-              type: 'STOCK_OUT',
-              unitId: p.source,
-              kg: '110',
-              nextState: 'CONSUMED',
-              source: { factId: randomUUID(), effectId: randomUUID() },
+              actor: h.operator,
+              request: h.complete(p.ops[0]!, p.source).input,
+              transaction: tx.context,
             },
-          ]),
+            [
+              {
+                type: 'STOCK_OUT',
+                unitId: p.source,
+                kg: '110',
+                nextState: 'CONSUMED',
+                source: { factId: randomUUID(), effectId: randomUUID() },
+              },
+            ],
+          ),
           actorDenied,
         );
       } finally {
@@ -118,66 +118,50 @@ void test('current individual cannot directly post IPS effects or start MAKE out
 
 void test('foreign customer cannot read Production resources, change operations, or disclose accepted outcomes by replay', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare(),
-        c = h.complete(p.ops[0]!, p.source),
+        c = h.confirm(p.ops[0]!, p.source),
         before = await productionCounts(db);
       for (const [kind, id] of [
         ['GetProductionOrder', p.orderId],
         ['GetOperation', p.ops[0]!],
         ['GetAllocation', p.allocationId],
       ] as const)
-        assert.equal(await h.app.productionQuery(kind, id, h.foreign), undefined);
+        await assert.rejects(h.app.productionQuery(kind, id, h.foreign), actorDenied);
       assert.equal(
-        (await h.run({ ...c.input, idempotency_key: randomUUID() }, h.foreign)).status,
+        (await h.run({ ...c, idempotency_key: randomUUID() }, h.foreign)).status,
         'admission-denied',
       );
       assert.equal((await productionCounts(db)).facts, before.facts);
       assert.equal((await productionCounts(db)).ledger, before.ledger);
-      completed(await h.run(c.input), 'accepted');
+      completed(await h.run(c), 'accepted');
       const accepted = await productionCounts(db);
-      assert.equal((await h.run(c.input, h.foreign)).status, 'admission-denied');
-      assert.equal((await h.run(c.input, h.other)).status, 'conflict');
+      assert.equal((await h.run(c, h.foreign)).status, 'admission-denied');
+      assert.equal((await h.run(c, h.other)).status, 'conflict');
       assert.deepEqual(await productionCounts(db), { ...accepted, audits: accepted.audits + 2 });
     } finally {
       await h.app.stop();
     }
   }));
 
-void test('revoking managerial disposition prevents leftover completion and accepted replay without revoking ordinary operator work', async () =>
+void test('station withdrawal prevents result and replay at that station while another assigned station remains usable', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
-      const first = await h.prepare(),
-        accepted = h.complete(first.ops[0]!, first.source, '110', '100', { scrap: '10' });
-      completed(await h.run(accepted.input, h.manager), 'accepted');
-      await db.owner.query(
-        "UPDATE identity.role_grant SET production_disposition=false WHERE actor_role='ACT-PLAN' AND account_id=(SELECT account_id FROM identity.account WHERE username='sales.manager')",
-      );
+      const first = await h.prepare({ handoff: true });
+      const accepted = h.confirm(first.ops[0]!, first.source, '110', '100', '10');
+      completed(await h.run(accepted, h.operator), 'accepted');
+      const next = await h.prepare();
+      const refused = h.confirm(next.ops[0]!, next.source, '110', '100', '10');
+      await h.revokeStation(h.operator);
       const before = await productionCounts(db);
-      assert.equal((await h.run(accepted.input, h.manager)).status, 'admission-denied');
-      assert.deepEqual(await productionCounts(db), { ...before, audits: before.audits + 1 });
-      const next = await h.prepare(),
-        refused = h.complete(next.ops[0]!, next.source, '110', '100', { scrap: '10' }),
-        nextBefore = await productionCounts(db);
-      assert.equal((await h.run(refused.input, h.manager)).status, 'admission-denied');
-      assert.deepEqual(await productionCounts(db), {
-        ...nextBefore,
-        audits: nextBefore.audits + 1,
-      });
-      completed(await h.run(h.complete(next.ops[0]!, next.source).input, h.manager), 'accepted');
-      const third = await h.prepare(),
-        thirdCommand = h.complete(third.ops[0]!, third.source);
-      await db.owner.query(
-        "DELETE FROM identity.role_grant WHERE actor_role='ACT-OP' AND account_id=(SELECT account_id FROM identity.account WHERE username='sales.operator')",
-      );
-      assert.equal((await h.run(thirdCommand.input, h.operator)).status, 'admission-denied');
-      await assert.rejects(
-        h.app.productionQuery('GetProductionOrder', third.orderId, h.operator),
-        actorDenied,
-      );
-      assert.deepEqual(await balance(db, third.source), { on_hand: '110', reserved: '0' });
+      assert.equal((await h.run(accepted, h.operator)).status, 'admission-denied');
+      assert.equal((await h.run(refused, h.operator)).status, 'admission-denied');
+      assert.deepEqual(await productionCounts(db), { ...before, audits: before.audits + 2 });
+      assert.deepEqual(await balance(db, next.source), { on_hand: '110', reserved: '0' });
+      completed(await h.run(h.confirm(first.ops[1]!), h.operator), 'accepted');
+      completed(await h.run(refused, h.other), 'accepted');
     } finally {
       await h.app.stop();
     }
@@ -185,10 +169,10 @@ void test('revoking managerial disposition prevents leftover completion and acce
 
 void test('Production HTTP uses current individual customer grants and rejects IDOR, browser origin, role claims and unsafe payloads', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare(),
-        c = h.complete(p.ops[0]!, p.source),
+        c = h.confirm(p.ops[0]!, p.source),
         before = await productionCounts(db);
       await h.app.start();
       const address = h.app.server.address();
@@ -210,7 +194,10 @@ void test('Production HTTP uses current individual customer grants and rejects I
             ? {}
             : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
         });
-      const read = await call('/production/orders/' + p.orderId);
+      assert.equal((await call('/production/orders/' + p.orderId)).status, 403);
+      const read = await call('/production/orders/' + p.orderId, undefined, {
+        authorization: 'Bearer ' + h.people.tokens.get('plan')!,
+      });
       assert.equal(read.status, 200);
       const readBody = (await read.json()) as { data: Record<string, unknown> };
       assert.ok(!('orderBinding' in readBody.data));
@@ -220,41 +207,58 @@ void test('Production HTTP uses current individual customer grants and rejects I
         authorization: 'Bearer ' + h.people.tokens.get('foreign-op')!,
         'x-customer-id': h.people.otherCustomerId,
       };
+      assert.equal((await call('/production/orders/' + p.orderId, undefined, foreign)).status, 403);
+      await db.owner.query(
+        `INSERT INTO identity.role_grant
+          (installation_id,account_id,authority_scope_id,actor_role,customer_scope)
+         SELECT installation_id,account_id,installation_id,'ACT-PLAN',$2
+         FROM identity.account WHERE installation_id=$1 AND username='sales.foreign-op'`,
+        [installation, h.people.otherCustomerId],
+      );
       assert.equal((await call('/production/orders/' + p.orderId, undefined, foreign)).status, 404);
+      const legacyDenied = await call(
+        '/production/commands',
+        h.complete(p.ops[0]!, p.source).input,
+      );
+      assert.equal(legacyDenied.status, 422);
+      const legacyOutcome = (await legacyDenied.json()) as {
+        result: { outcome: string; family: string };
+      };
+      assert.equal(legacyOutcome.result.outcome, 'rejected');
+      assert.equal(legacyOutcome.result.family, 'GUARD_ACTOR');
       assert.equal(
-        (await call('/production/commands', { ...c.input, idempotency_key: randomUUID() }, foreign))
+        (await call('/production/commands', { ...c, idempotency_key: randomUUID() }, foreign))
           .status,
         403,
       );
       assert.equal(
-        (await call('/production/commands', c.input, { origin: 'https://untrusted.invalid' }))
-          .status,
+        (await call('/production/commands', c, { origin: 'https://untrusted.invalid' })).status,
         403,
       );
       assert.equal(
-        (await call('/production/commands', c.input, { 'x-erp-role': 'ACT-PLAN' })).status,
+        (await call('/production/commands', c, { 'x-erp-role': 'ACT-PLAN' })).status,
         403,
       );
       assert.equal(
-        (await call('/production/commands', c.input, { authorization: 'Bearer invalid' })).status,
+        (await call('/production/commands', c, { authorization: 'Bearer invalid' })).status,
         401,
       );
       assert.equal((await call('/production/commands', 'x'.repeat(4097))).status, 400);
       assert.equal(
         (
           await call('/production/commands', {
-            ...c.input,
-            payload: { ...c.input.payload, managerApproved: true },
+            ...c,
+            payload: { ...c.payload, managerApproved: true },
           })
         ).status,
         400,
       );
-      const duplicate = JSON.stringify(c.input).replace('"inputs":', '"inputs":[],"inputs":');
+      const duplicate = JSON.stringify(c).replace('"inputs":', '"inputs":[],"inputs":');
       assert.equal((await call('/production/commands', duplicate)).status, 400);
       assert.equal((await productionCounts(db)).facts, before.facts);
       assert.equal((await productionCounts(db)).ledger, before.ledger);
-      assert.equal((await call('/production/commands', c.input)).status, 200);
-      const replay = await call('/production/commands', c.input);
+      assert.equal((await call('/production/commands', c)).status, 200);
+      const replay = await call('/production/commands', c);
       assert.equal(replay.status, 200);
       assert.equal(((await replay.json()) as { replayed: boolean }).replayed, true);
     } finally {
@@ -264,7 +268,7 @@ void test('Production HTTP uses current individual customer grants and rejects I
 
 void test('public Production order results, queries and replay omit internal Sales binding and unrelated line descriptions', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const itemId = randomUUID(),
         secret = 'Unrelated commercial line must stay within Sales';
@@ -321,7 +325,11 @@ void test('public Production order results, queries and replay omit internal Sal
         )
       ).rows[0];
       assert.ok(stored?.binding.includes(secret));
-      const query = await h.app.productionQuery('GetProductionOrder', orderId, h.operator);
+      await assert.rejects(
+        h.app.productionQuery('GetProductionOrder', orderId, h.operator),
+        actorDenied,
+      );
+      const query = await h.app.productionQuery('GetProductionOrder', orderId, h.planner);
       assert.ok(query);
       assert.ok(!('orderBinding' in query));
       assert.ok(!JSON.stringify(query).includes(secret));

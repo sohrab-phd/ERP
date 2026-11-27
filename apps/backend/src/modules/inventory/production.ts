@@ -290,6 +290,21 @@ export class InventoryProductionService {
       state: unit.state,
     });
   }
+  async closureReady(
+    supplied: PostingContext,
+    orderId: string,
+    unitIds: readonly string[],
+  ): Promise<boolean> {
+    const context = snapshot(supplied),
+      ids = identifiers(unitIds);
+    await this.authorize(context, orderId, 'inspect');
+    for (const id of ids) {
+      const issue = await this.store.activeIssue(context, id);
+      if (issue?.productionOrderId === orderId) return false;
+    }
+    await this.authorize(context, orderId, 'inspect');
+    return true;
+  }
   async inspect(
     supplied: PostingContext,
     orderId: string,

@@ -1,10 +1,17 @@
 import {
+  isJsonObject,
   validUuid,
   validUnicode,
   type ExecutionContext,
   type TransactionContext,
+  type JsonObject,
 } from '@navard/shared-kernel';
-import { stations, type ProductionOrder, type ProductionOperation } from './contracts.js';
+import {
+  stations,
+  routePredecessor,
+  type ProductionOrder,
+  type ProductionOperation,
+} from './contracts.js';
 import { ProductionReadError } from './browser-reads.js';
 
 export const executionReadKinds = [
@@ -23,18 +30,29 @@ export interface ExecutionReadInput {
   cursor?: string;
   productionOrderId?: string;
   operationId?: string;
-  filters: { station?: string; state?: string; productionOrderId?: string };
+  filters: {
+    station?: string;
+    state?: string;
+    productionOrderId?: string;
+    view?: string;
+    operationId?: string;
+  };
 }
 export interface ExecutionWork {
+  customerId?: string;
   operationId: string;
   productionOrderId: string;
   salesOrderId: string;
   itemId: string;
   station: string;
   index: number;
+  branchId?: string;
   state: string;
   orderState: string;
   predecessorComplete: boolean;
+  instruction?: JsonObject;
+  blocked?: boolean;
+  inputReady?: boolean;
 }
 export interface ProductionMaterialAuthorization {
   unitId: string;
@@ -51,11 +69,30 @@ export interface ExecutionActivity {
   actor: { issuer: string; subject: string; role: string };
   occurredAt: string;
 }
+export interface ExecutionStationEvidence {
+  lastBlocked?: { data: JsonObject; occurredAt: string } | null;
+  operationId: string;
+  instruction: JsonObject | null;
+  latestEvent: { kind: string; data: JsonObject; occurredAt: string; operator?: string } | null;
+  arrivalRecorded: boolean;
+}
 export interface ExecutionReadStore {
+  stationEvidence?(
+    ctx: ExecutionReadContext,
+    orderId: string,
+    operationIds: readonly string[],
+  ): Promise<readonly ExecutionStationEvidence[]>;
+  stationSources?(
+    ctx: ExecutionReadContext,
+    orderId: string,
+    source: 'ISSUED' | 'PREDECESSOR',
+    previousId?: string,
+  ): Promise<readonly string[]>;
   work(
     ctx: ExecutionReadContext,
     input: ExecutionReadInput,
     afterId?: string,
+    allowedStations?: readonly string[],
   ): Promise<readonly ExecutionWork[]>;
   order(ctx: ExecutionReadContext, id: string): Promise<ProductionOrder | undefined>;
   operations(
@@ -76,11 +113,28 @@ export interface ExecutionReadStore {
   ): Promise<readonly ExecutionActivity[]>;
 }
 export interface ExecutionReadPorts {
+  reference?(
+    ctx: ExecutionReadContext,
+    salesOrderId: string,
+    itemId: string,
+  ): Promise<
+    | {
+        customerName: string;
+        description: string;
+        type: string;
+        requestedPieces?: string;
+        demandedKg?: string;
+        dimensionsMm?: { thickness?: string; width?: string; length?: string };
+      }
+    | undefined
+  >;
+  operatorStations?(ctx: ExecutionReadContext): Promise<readonly string[]>;
   materials(
     ctx: ExecutionReadContext,
     id: string,
     afterId: string | undefined,
     take: number,
+    authorizedIds?: readonly string[],
   ): Promise<unknown>;
   activity?(
     ctx: ExecutionReadContext,
@@ -142,7 +196,19 @@ export function parseExecutionRead(kind: ExecutionReadKind, raw: unknown): Execu
   if (kind !== 'work/query' && !out.productionOrderId) invalid();
   if (v.filters !== undefined) {
     const f = object(v.filters);
-    keys(f, ['station', 'state', 'productionOrderId']);
+    keys(f, ['station', 'state', 'productionOrderId', 'view', 'operationId']);
+    if (f.operationId !== undefined) {
+      if (!validUuid(f.operationId)) invalid();
+      out.filters.operationId = f.operationId;
+    }
+    if (f.view !== undefined) {
+      if (
+        typeof f.view !== 'string' ||
+        !['READY', 'ACTIVE', 'BLOCKED', 'DONE', 'WAITING'].includes(f.view)
+      )
+        invalid();
+      out.filters.view = f.view;
+    }
     if (f.station !== undefined) {
       if (!stations.includes(f.station as (typeof stations)[number])) invalid();
       out.filters.station = f.station as string;
@@ -188,6 +254,10 @@ export class ExecutionBrowserReads {
     private readonly ports: ExecutionReadPorts,
     private readonly admitted: (ctx: ExecutionReadContext) => boolean,
   ) {}
+  private readonly stationScopes = new WeakMap<TransactionContext, readonly string[]>();
+  stationsRead(tx: TransactionContext) {
+    return this.stationScopes.get(tx) ?? [];
+  }
   materialReadAllowed(ctx: ExecutionReadContext, id: string): boolean {
     const a = this.materialAdmissions.get(ctx.transaction);
     return this.admitted(ctx) && a?.actor === ctx.actor && a.orderId === id;
@@ -245,9 +315,27 @@ export class ExecutionBrowserReads {
     const ids = route.map((r) => r.id);
     if (route.some((r) => !validUuid(r.id) || !stations.includes(r.station))) unavailable();
     if (operationId && !ids.includes(operationId)) throw new ProductionReadError(404, 'not-found');
+    if (ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations) {
+      const station = route.find((r) => r.id === operationId)?.station;
+      if (
+        !station ||
+        !['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED', 'COMPLETED'].includes(order.state) ||
+        !(await this.ports.operatorStations(ctx)).includes(station)
+      )
+        throw new ProductionReadError(404, 'not-found');
+      this.stationScopes.set(ctx.transaction, [station]);
+    }
     const rows = await this.store.operations(ctx, ids);
     if (rows.length !== ids.length || new Set(rows.map((r) => r.id)).size !== rows.length)
       unavailable();
+    const scopedIds =
+      ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations ? [operationId!] : ids;
+    const evidence = new Map(
+      ((await this.store.stationEvidence?.(ctx, id, scopedIds)) ?? []).map((row) => [
+        row.operationId,
+        row,
+      ]),
+    );
     const operations = route.map((r, index) => {
       const op = rows.find((v) => v.id === r.id);
       if (
@@ -258,14 +346,28 @@ export class ExecutionBrowserReads {
         !operationStates.includes(op.state)
       )
         unavailable();
+      const proof = evidence.get(op.id);
+      if (proof?.instruction && !isJsonObject(proof.instruction)) unavailable();
+      const blocked = proof?.latestEvent?.kind === 'BLOCKED';
+      const hasInstruction = !!proof?.instruction;
       return {
         id: op.id,
         index,
         station: op.station,
+        ...(r.branchId ? { branchId: r.branchId } : {}),
         state: op.state,
         predecessorComplete: rows
-          .filter((p) => p.index < index)
+          .filter((p) => p.index < index && route[p.index]?.branchId === r.branchId)
           .every((p) => p.state === 'COMPLETED'),
+        ...(hasInstruction ? { instruction: proof.instruction! } : {}),
+        ...(proof
+          ? {
+              arrivalRecorded: proof.arrivalRecorded,
+              blocked,
+              ...(proof.latestEvent ? { latestEvent: proof.latestEvent } : {}),
+              ...(proof.lastBlocked ? { lastBlocked: proof.lastBlocked } : {}),
+            }
+          : {}),
       };
     });
     return {
@@ -275,8 +377,10 @@ export class ExecutionBrowserReads {
         itemId: order.itemId,
         state: order.state,
         routeVersion: order.routeVersion,
+        ...(order.branches ? { branches: order.branches } : {}),
       },
-      operations,
+      operations: operations.filter((op) => scopedIds.includes(op.id)),
+      route,
     };
   }
   async query(
@@ -287,45 +391,145 @@ export class ExecutionBrowserReads {
   ): Promise<unknown> {
     this.authorize(ctx);
     if (kind === 'work/query') {
-      const rows = await this.store.work(ctx, input, afterId);
-      if (
-        rows.length > input.limit + 1 ||
-        new Set(rows.map((r) => r.operationId)).size !== rows.length
-      )
-        unavailable();
-      for (const row of rows)
-        if (
-          ![row.operationId, row.productionOrderId, row.salesOrderId, row.itemId].every(
-            validUuid,
-          ) ||
-          !stations.includes(row.station as (typeof stations)[number]) ||
-          !Number.isInteger(row.index) ||
-          row.index < 0 ||
-          row.index > 15 ||
-          !operationStates.includes(row.state) ||
-          !orderStates.includes(row.orderState) ||
-          typeof row.predecessorComplete !== 'boolean'
-        )
-          unavailable();
-      return rows;
+      const allowed =
+        this.ports.operatorStations && ctx.actor.actorRole === 'ACT-OP'
+          ? await this.ports.operatorStations(ctx)
+          : undefined;
+      const rows = await this.store.work(ctx, input, afterId, allowed);
+      return this.projectWork(ctx, rows, input.limit, allowed);
     }
     const detail = await this.detail(ctx, input.productionOrderId!, input.operationId);
-    if (kind === 'work/detail') return detail;
+    if (kind === 'work/detail') {
+      let closure:
+        { ready: boolean; unresolvedCustody: boolean; missingResults: boolean } | undefined;
+      if (ctx.actor.actorRole === 'ACT-PLAN') {
+        this.materialAdmissions.set(ctx.transaction, {
+          actor: ctx.actor,
+          orderId: detail.order.id,
+        });
+        try {
+          const sources = await this.ports.materials(ctx, detail.order.id, undefined, 101);
+          if (!Array.isArray(sources)) unavailable();
+          const missingResults = detail.operations.some(
+            (op) =>
+              op.state !== 'COMPLETED' || (op.instruction && op.latestEvent?.kind !== 'RESULT'),
+          );
+          closure = {
+            ready: !sources.length && !missingResults,
+            unresolvedCustody: !!sources.length,
+            missingResults,
+          };
+        } finally {
+          this.materialAdmissions.delete(ctx.transaction);
+        }
+      }
+      return {
+        order: {
+          ...detail.order,
+          ...(await this.ports.reference?.(ctx, detail.order.salesOrderId, detail.order.itemId)),
+        },
+        operations: detail.operations,
+        ...(closure ? { closure } : {}),
+      };
+    }
     if (kind === 'materials/query') {
+      let authorizedIds: readonly string[] | undefined;
+      if (ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations) {
+        const operation = detail.operations[0];
+        if (!operation?.instruction || !operation.predecessorComplete || !this.store.stationSources)
+          return [];
+        const raw = operation.instruction.input;
+        if (
+          raw === undefined ||
+          !isJsonObject(raw) ||
+          (raw.kind !== 'ISSUED' && raw.kind !== 'PREDECESSOR')
+        )
+          unavailable();
+        const previous = routePredecessor({ route: detail.route }, operation.id);
+        if (raw.kind === 'PREDECESSOR' && !previous) return [];
+        const candidates = await this.store.stationSources(
+          ctx,
+          detail.order.id,
+          raw.kind,
+          previous?.id,
+        );
+        const filter = Array.isArray(raw.unitIds) ? (raw.unitIds as readonly unknown[]) : undefined;
+        authorizedIds = candidates.filter((id) => !filter || filter.includes(id));
+        if (!authorizedIds.length) return [];
+      }
       this.materialAdmissions.set(ctx.transaction, { actor: ctx.actor, orderId: detail.order.id });
       try {
-        return await this.ports.materials(ctx, detail.order.id, afterId, input.limit + 1);
+        return await this.ports.materials(
+          ctx,
+          detail.order.id,
+          afterId,
+          input.limit + 1,
+          authorizedIds,
+        );
       } finally {
         this.materialAdmissions.delete(ctx.transaction);
       }
     }
     if (kind !== 'activity/query') invalid();
+    return this.activity(ctx, detail, input, afterId);
+  }
+  async projectWork(
+    ctx: ExecutionReadContext,
+    rows: readonly ExecutionWork[],
+    limit: number,
+    allowed?: readonly string[],
+  ) {
+    this.authorize(ctx);
+    if (rows.length > limit + 1 || new Set(rows.map((r) => r.operationId)).size !== rows.length)
+      unavailable();
+    for (const row of rows)
+      if (
+        ![row.operationId, row.productionOrderId, row.salesOrderId, row.itemId].every(validUuid) ||
+        !stations.includes(row.station as (typeof stations)[number]) ||
+        (row.customerId !== undefined && row.customerId !== ctx.actor.customerScope) ||
+        (allowed !== undefined && !allowed.includes(row.station)) ||
+        (row.instruction != null && !isJsonObject(row.instruction)) ||
+        !Number.isInteger(row.index) ||
+        row.index < 0 ||
+        row.index > 15 ||
+        !operationStates.includes(row.state) ||
+        !orderStates.includes(row.orderState) ||
+        typeof row.predecessorComplete !== 'boolean'
+      )
+        unavailable();
+    if (ctx.actor.actorRole === 'ACT-OP')
+      this.stationScopes.set(ctx.transaction, [
+        ...new Set([...this.stationsRead(ctx.transaction), ...rows.map((row) => row.station)]),
+      ]);
+    return Promise.all(
+      rows.map(async ({ instruction, branchId, ...r }) => ({
+        ...r,
+        ...(branchId ? { branchId } : {}),
+        ...(await this.ports.reference?.(ctx, r.salesOrderId, r.itemId)),
+        ...(instruction ? { instruction } : {}),
+      })),
+    );
+  }
+  private async activity(
+    ctx: ExecutionReadContext,
+    detail: Awaited<ReturnType<ExecutionBrowserReads['detail']>>,
+    input: ExecutionReadInput,
+    afterId?: string,
+  ) {
     const ids = input.operationId ? [input.operationId] : detail.operations.map((op) => op.id);
     const sources = await this.store.activity(ctx, detail.order.id, ids, afterId, input.limit + 1);
     const audits =
       (await this.ports.activity?.(ctx, detail.order.id, ids, afterId, input.limit + 1)) ?? [];
     if (sources.length > input.limit + 1 || audits.length > input.limit + 1) unavailable();
-    const rows = [...sources, ...audits].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const rows = [...sources, ...audits]
+      .filter(
+        (row) =>
+          ctx.actor.actorRole !== 'ACT-OP' ||
+          !this.ports.operatorStations ||
+          row.operationId ||
+          detail.operations[0]?.index === 0,
+      )
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     if (new Set(rows.map((r) => r.id)).size !== rows.length) unavailable();
     for (const row of rows)
       if (

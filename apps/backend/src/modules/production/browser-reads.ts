@@ -8,12 +8,15 @@ import {
   stations,
   type ProductionOrder,
   type ProductionOperation,
+  type StationInstructionRevision,
   type MaterialAllocation,
 } from './contracts.js';
 export const productionReadKinds = [
   'customers/query',
   'demand/query',
   'demand/detail',
+  'sales-reviews/query',
+  'sales-reviews/detail',
   'orders/query',
   'orders/detail',
   'materials/query',
@@ -27,6 +30,7 @@ export interface ProductionReadInput {
   limit: number;
   cursor?: string;
   orderId?: string;
+  reviewId?: string;
   productionOrderId?: string;
   filters: {
     customerId?: string;
@@ -34,7 +38,18 @@ export interface ProductionReadInput {
     itemId?: string;
     productionOrderId?: string;
     unitId?: string;
+    unitIds?: string[];
     state?: string;
+    states?: string[];
+    customerSearch?: string;
+    search?: string;
+    itemType?: string;
+    internalCode?: string;
+    kind?: string;
+    widthM?: string;
+    thicknessMm?: string;
+    lengthM?: string;
+    grade?: string;
   };
 }
 export interface ProductionReferralRead {
@@ -45,6 +60,10 @@ export interface ProductionReferralRead {
   occurredAt: string;
 }
 export interface ProductionReadStore {
+  relatedOrders?(
+    ctx: ProductionReadContext,
+    salesOrderIds: readonly string[],
+  ): Promise<readonly { salesOrderId: string; id: string; itemId: string; state: string }[]>;
   list(
     ctx: ProductionReadContext,
     input: ProductionReadInput,
@@ -54,7 +73,7 @@ export interface ProductionReadStore {
   operations(
     ctx: ProductionReadContext,
     ids: readonly string[],
-  ): Promise<readonly ProductionOperation[]>;
+  ): Promise<readonly (ProductionOperation & { instruction?: StationInstructionRevision })[]>;
   allocations(
     ctx: ProductionReadContext,
     id: string,
@@ -70,17 +89,65 @@ export interface ProductionReadStore {
 export interface ProductionReadDemand {
   orderId: string;
   customerId: string;
+  customerName?: string;
+  customerCode?: string;
   state: string;
   confirmedAt: string;
-  items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
+  supplyMethod?: 'MAKE';
+  massStatus?: 'REQUIRES_TECHNICAL_ASSESSMENT';
+  assessmentId?: string;
+  assessmentObservedAt?: string;
+  makeCandidates?: readonly {
+    itemId: string;
+    unitId: string;
+    kind: string;
+    availableKg: string;
+    eligible: boolean;
+    currentAvailableKg?: string;
+    internalCode?: string;
+    productCode?: string;
+    widthM?: string;
+    thicknessMm?: string;
+    lengthM?: string;
+    grade?: string;
+    color?: string;
+    locationId?: string;
+    locationLabel?: string;
+    onHandKg?: string;
+    reservedKg?: string;
+  }[];
+  items: readonly {
+    id: string;
+    type: string;
+    description?: string;
+    demandedKg?: string;
+    requestedPieces?: string;
+    dimensionsMm?: { thickness?: string; width?: string; length?: string };
+    grade?: string;
+    deliveryInstructions?: string;
+    allowPartialShipment: boolean;
+  }[];
 }
 export interface ProductionReadPorts {
+  materialEvidence?(
+    ctx: ProductionReadContext,
+    productionOrderId: string,
+    unitIds: readonly string[],
+  ): Promise<readonly { unitId: string }[]>;
+  salesReview?(
+    ctx: ProductionReadContext,
+    orderId?: string,
+    reviewId?: string,
+    afterId?: string,
+    take?: number,
+  ): Promise<unknown>;
   demand(ctx: ProductionReadContext, id: string): Promise<unknown>;
   demandList(
     ctx: ProductionReadContext,
     id: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters?: Pick<ProductionReadInput['filters'], 'search' | 'itemType'>,
   ): Promise<unknown>;
   materials(
     ctx: ProductionReadContext,
@@ -88,6 +155,10 @@ export interface ProductionReadPorts {
     unitId: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters?: Pick<
+      ProductionReadInput['filters'],
+      'internalCode' | 'kind' | 'widthM' | 'thicknessMm' | 'lengthM' | 'grade' | 'unitIds'
+    >,
   ): Promise<unknown>;
 }
 export class ProductionReadError extends Error {
@@ -119,6 +190,137 @@ function names(v: Record<string, unknown>, allowed: readonly string[]) {
   if (Object.keys(v).some((k) => !allowed.includes(k)))
     throw new ProductionReadError(400, 'invalid');
 }
+function demandItems(items: ProductionReadDemand['items']) {
+  if (
+    !array(items) ||
+    items.length < 1 ||
+    items.length > 8 ||
+    new Set(items.map((item) => item?.id)).size !== items.length
+  )
+    productionUnavailable();
+  return items.map((item) => {
+    if (
+      !item ||
+      !validUuid(item.id) ||
+      !['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(item.type) ||
+      typeof item.allowPartialShipment !== 'boolean' ||
+      (item.description !== undefined &&
+        (typeof item.description !== 'string' ||
+          !validUnicode(item.description) ||
+          Buffer.byteLength(item.description) > 8192))
+    )
+      productionUnavailable();
+    const base = {
+      id: item.id,
+      type: item.type,
+      ...(item.description === undefined ? {} : { description: item.description }),
+      allowPartialShipment: item.allowPartialShipment,
+    };
+    if (item.requestedPieces === undefined) {
+      if (
+        item.dimensionsMm !== undefined ||
+        item.grade !== undefined ||
+        item.deliveryInstructions !== undefined
+      )
+        productionUnavailable();
+      return { ...base, demandedKg: exactKg(item.demandedKg) };
+    }
+    if (
+      item.demandedKg !== undefined ||
+      typeof item.requestedPieces !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/u.test(item.requestedPieces) ||
+      item.requestedPieces.endsWith('\n') ||
+      !item.dimensionsMm ||
+      typeof item.dimensionsMm !== 'object' ||
+      Array.isArray(item.dimensionsMm)
+    )
+      productionUnavailable();
+    const dimensions = item.dimensionsMm;
+    const allowed =
+      item.type === 'SHEET' || item.type === 'COIL'
+        ? ['thickness', 'width', 'length']
+        : item.type === 'ANGLE' || item.type === 'BEAM'
+          ? ['length']
+          : [];
+    if (
+      (item.type === 'SHEET' && dimensions.length === undefined) ||
+      (['SHEET', 'COIL'].includes(item.type) &&
+        (dimensions.thickness === undefined || dimensions.width === undefined)) ||
+      Object.entries(dimensions).some(
+        ([name, value]) =>
+          !allowed.includes(name) ||
+          typeof value !== 'string' ||
+          !/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,6})?$/u.test(value) ||
+          value.endsWith('\n') ||
+          !/[1-9]/u.test(value),
+      )
+    )
+      productionUnavailable();
+    if (
+      (item.grade !== undefined &&
+        (typeof item.grade !== 'string' ||
+          !validUnicode(item.grade) ||
+          Buffer.byteLength(item.grade) > 128)) ||
+      (item.deliveryInstructions !== undefined &&
+        (typeof item.deliveryInstructions !== 'string' ||
+          !validUnicode(item.deliveryInstructions) ||
+          [...item.deliveryInstructions].length > 1000))
+    )
+      productionUnavailable();
+    return {
+      ...base,
+      requestedPieces: item.requestedPieces,
+      dimensionsMm: dimensions,
+      ...(item.grade !== undefined ? { grade: item.grade } : {}),
+      ...(item.deliveryInstructions !== undefined
+        ? { deliveryInstructions: item.deliveryInstructions }
+        : {}),
+    };
+  });
+}
+function reviewProjection(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) productionUnavailable();
+  const value = raw as Record<string, unknown>;
+  const reason = (v: unknown): v is string =>
+    typeof v === 'string' &&
+    v.trim().length > 0 &&
+    validUnicode(v) &&
+    !/[\u0000-\u001f\u007f-\u009f]/u.test(v) &&
+    [...v].length <= 240;
+  const time = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  if (
+    !validUuid(value.orderId) ||
+    !validUuid(value.reviewId) ||
+    !['TECHNICAL', 'MATERIAL', 'CAPACITY'].includes(value.category as string) ||
+    !reason(value.reason) ||
+    !time(value.referredAt)
+  )
+    productionUnavailable();
+  let resolution: { decision: string; reason: string; decidedAt: string } | undefined;
+  if (value.resolution !== undefined) {
+    const result = value.resolution as Record<string, unknown>;
+    if (
+      !result ||
+      !['FEASIBLE', 'NOT_FEASIBLE'].includes(result.decision as string) ||
+      !reason(result.reason) ||
+      !time(result.decidedAt)
+    )
+      productionUnavailable();
+    resolution = {
+      decision: result.decision as string,
+      reason: result.reason,
+      decidedAt: result.decidedAt,
+    };
+  }
+  return {
+    orderId: value.orderId,
+    reviewId: value.reviewId,
+    category: value.category,
+    reason: value.reason,
+    referredAt: value.referredAt,
+    ...(resolution ? { resolution } : {}),
+  };
+}
 function uuid(v: unknown): string {
   if (!validUuid(v)) throw new ProductionReadError(400, 'invalid');
   return v;
@@ -129,13 +331,17 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     out: ProductionReadInput = { limit: 25, filters: {} };
   names(
     v,
-    kind === 'demand/detail'
-      ? ['orderId']
-      : kind === 'orders/detail'
-        ? ['productionOrderId', 'limit', 'cursor']
-        : kind === 'materials/query'
-          ? ['productionOrderId', 'limit', 'cursor', 'filters']
-          : ['limit', 'cursor', 'filters'],
+    kind === 'sales-reviews/detail'
+      ? ['orderId', 'reviewId']
+      : kind === 'sales-reviews/query'
+        ? ['limit', 'cursor']
+        : kind === 'demand/detail'
+          ? ['orderId']
+          : kind === 'orders/detail'
+            ? ['productionOrderId', 'limit', 'cursor']
+            : kind === 'materials/query'
+              ? ['productionOrderId', 'limit', 'cursor', 'filters']
+              : ['limit', 'cursor', 'filters'],
   );
   if (v.limit !== undefined) {
     if (![10, 25, 50].includes(v.limit as number)) throw new ProductionReadError(400, 'invalid');
@@ -147,6 +353,10 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     out.cursor = v.cursor;
   }
   if (kind === 'demand/detail') out.orderId = uuid(v.orderId);
+  if (kind === 'sales-reviews/detail') {
+    out.orderId = uuid(v.orderId);
+    out.reviewId = uuid(v.reviewId);
+  }
   if (kind === 'orders/detail' || kind === 'materials/query')
     out.productionOrderId = uuid(v.productionOrderId);
   if (v.filters !== undefined) {
@@ -154,18 +364,80 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     names(
       f,
       kind === 'customers/query'
-        ? ['customerId']
+        ? ['customerId', 'customerSearch']
         : kind === 'demand/query'
-          ? ['orderId']
+          ? ['orderId', 'search', 'itemType']
           : kind === 'orders/query'
-            ? ['orderId', 'itemId', 'productionOrderId', 'state']
-            : ['unitId'],
+            ? ['orderId', 'itemId', 'productionOrderId', 'state', 'states']
+            : [
+                'unitId',
+                'unitIds',
+                'internalCode',
+                'kind',
+                'widthM',
+                'thicknessMm',
+                'lengthM',
+                'grade',
+              ],
     );
     for (const key of ['customerId', 'orderId', 'itemId', 'productionOrderId', 'unitId'] as const)
       if (f[key] !== undefined) out.filters[key] = uuid(f[key]);
+    if (f.unitIds !== undefined) {
+      if (
+        f.unitId !== undefined ||
+        !Array.isArray(f.unitIds) ||
+        f.unitIds.length < 1 ||
+        f.unitIds.length > 16
+      )
+        throw new ProductionReadError(400, 'invalid');
+      const ids = f.unitIds.map(uuid);
+      if (new Set(ids).size !== ids.length) throw new ProductionReadError(400, 'invalid');
+      out.filters.unitIds = ids.sort();
+    }
+    for (const key of ['customerSearch', 'search', 'internalCode', 'grade'] as const) {
+      const value = f[key];
+      if (value === undefined) continue;
+      if (!workbenchText(value) || value !== value.trim())
+        throw new ProductionReadError(400, 'invalid');
+      out.filters[key] = value;
+    }
+    for (const key of ['widthM', 'thicknessMm', 'lengthM'] as const) {
+      const value = f[key];
+      if (value === undefined) continue;
+      if (
+        typeof value !== 'string' ||
+        !/^(0|[1-9][0-9]{0,19})(\.[0-9]{1,18})?$/u.test(value) ||
+        value !== value.trim() ||
+        !/[1-9]/u.test(value)
+      )
+        throw new ProductionReadError(400, 'invalid');
+      out.filters[key] = value;
+    }
+    for (const key of ['kind', 'itemType'] as const) {
+      if (f[key] === undefined) continue;
+      if (!['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(f[key] as string))
+        throw new ProductionReadError(400, 'invalid');
+      out.filters[key] = f[key] as string;
+    }
     if (f.state !== undefined) {
       if (!orderStates.includes(f.state as string)) throw new ProductionReadError(400, 'invalid');
       out.filters.state = f.state as string;
+    }
+    if (f.states !== undefined) {
+      if (
+        f.state !== undefined ||
+        !Array.isArray(f.states) ||
+        f.states.length === 0 ||
+        f.states.length > orderStates.length
+      )
+        throw new ProductionReadError(400, 'invalid');
+      const states = (f.states as unknown[]).map((state) => {
+        if (typeof state !== 'string' || !orderStates.includes(state))
+          throw new ProductionReadError(400, 'invalid');
+        return state;
+      });
+      if (new Set(states).size !== states.length) throw new ProductionReadError(400, 'invalid');
+      out.filters.states = states.sort();
     }
   }
   return out;
@@ -193,13 +465,34 @@ function validText(v: unknown): v is string {
     !/[\u0000-\u001f\u007f]/u.test(v)
   );
 }
+function workbenchText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    [...value].length <= 128 &&
+    Buffer.byteLength(value) <= 512 &&
+    validUnicode(value) &&
+    !/[\u0000-\u001f\u007f-\u009f]/u.test(value)
+  );
+}
 function header(o: ProductionOrder, customerId: string) {
+  const materialBasis = o.materialBasis;
   if (
     ![o.id, o.salesOrderId, o.itemId, o.customerId].every(validUuid) ||
     o.customerId !== customerId ||
     !orderStates.includes(o.state) ||
     !Number.isSafeInteger(o.routeVersion) ||
     (o.state === 'DRAFT' ? o.routeVersion !== 0 : o.routeVersion < 1)
+  )
+    productionUnavailable();
+  if (
+    materialBasis !== undefined &&
+    (!materialBasis ||
+      typeof materialBasis.basis !== 'string' ||
+      materialBasis.basis.trim().length === 0 ||
+      !validUnicode(materialBasis.basis) ||
+      [...materialBasis.basis].length > 1000 ||
+      Buffer.byteLength(materialBasis.basis) > 3000)
   )
     productionUnavailable();
   return {
@@ -209,7 +502,29 @@ function header(o: ProductionOrder, customerId: string) {
     customerId: o.customerId,
     state: o.state,
     routeVersion: o.routeVersion,
+    ...(o.branches ? { branches: o.branches } : {}),
+    ...(materialBasis === undefined
+      ? {}
+      : {
+          materialBasis: {
+            plannedInputKg: exactKg(materialBasis.plannedInputKg),
+            basis: materialBasis.basis,
+          },
+        }),
   };
+}
+function orderRoute(o: ProductionOrder) {
+  if (
+    !array(o.route) ||
+    o.route.length > 16 ||
+    (o.state === 'DRAFT' ? o.route.length !== 0 : o.route.length === 0) ||
+    new Set(o.route.map((r) => r.id)).size !== o.route.length
+  )
+    productionUnavailable();
+  return o.route.map((r) => {
+    if (!validUuid(r.id) || !stations.includes(r.station)) productionUnavailable();
+    return { id: r.id, station: r.station, ...(r.branchId ? { branchId: r.branchId } : {}) };
+  });
 }
 export class ProductionBrowserReads {
   private readonly materialAdmissions = new WeakMap<
@@ -225,6 +540,100 @@ export class ProductionBrowserReads {
     const a = this.materialAdmissions.get(ctx.transaction);
     return a?.actor === ctx.actor && a.orderId === id && this.admitted(ctx);
   }
+  private async related(ctx: ProductionReadContext, ids: readonly string[]) {
+    const grouped = new Map<string, { id: string; itemId: string; state: string }[]>();
+    if (!ids.length || !this.store.relatedOrders) return grouped;
+    const authorized = new Set(ids);
+    for (const row of await this.store.relatedOrders(ctx, ids)) {
+      if (
+        !authorized.has(row.salesOrderId) ||
+        !validUuid(row.id) ||
+        !validUuid(row.itemId) ||
+        !orderStates.includes(row.state)
+      )
+        productionUnavailable();
+      const orders = grouped.get(row.salesOrderId) ?? [];
+      if (orders.length >= 9 || orders.some(({ id }) => row.id === id)) productionUnavailable();
+      orders.push({ id: row.id, itemId: row.itemId, state: row.state });
+      grouped.set(row.salesOrderId, orders);
+    }
+    return grouped;
+  }
+  async demandSummaries(ctx: ProductionReadContext, result: unknown, take: number) {
+    const customer = ctx.actor.customerScope;
+    if (
+      !this.admitted(ctx) ||
+      ctx.actor.actorRole !== 'ACT-PLAN' ||
+      ctx.actor.temporary === true ||
+      !validUuid(customer)
+    )
+      throw new ProductionReadError(404, 'not-found');
+    if (!Array.isArray(result) || result.length > take) productionUnavailable();
+    const summaries = (
+      result as (Pick<
+        ProductionReadDemand,
+        | 'orderId'
+        | 'customerId'
+        | 'customerName'
+        | 'customerCode'
+        | 'state'
+        | 'confirmedAt'
+        | 'items'
+      > & { proposalCount: number })[]
+    ).map((r) => {
+      if (
+        !validUuid(r.orderId) ||
+        r.customerId !== customer ||
+        !validText(r.customerName) ||
+        (r.customerCode !== undefined && !workbenchText(r.customerCode)) ||
+        !Number.isInteger(r.proposalCount) ||
+        r.proposalCount < 0 ||
+        r.proposalCount > 16 ||
+        !['CONFIRMED', 'IN_PRODUCTION'].includes(r.state) ||
+        typeof r.confirmedAt !== 'string' ||
+        !Number.isFinite(Date.parse(r.confirmedAt))
+      )
+        productionUnavailable();
+      const demandLines = demandItems(r.items);
+      return {
+        orderId: r.orderId,
+        state: r.state,
+        confirmedAt: r.confirmedAt,
+        customerId: customer,
+        customerName: r.customerName,
+        ...(r.customerCode ? { customerCode: r.customerCode } : {}),
+        supplyMethod: 'MAKE',
+        items: demandLines.slice(0, 3).map((item) => {
+          const summary = {
+            id: item.id,
+            type: item.type,
+            allowPartialShipment: item.allowPartialShipment,
+          };
+          if (!('requestedPieces' in item)) return { ...summary, demandedKg: item.demandedKg };
+          return {
+            ...summary,
+            requestedPieces: item.requestedPieces,
+            dimensionsMm: item.dimensionsMm,
+            ...(item.grade ? { grade: item.grade } : {}),
+            ...(item.deliveryInstructions
+              ? { deliveryInstructions: [...item.deliveryInstructions].slice(0, 64).join('') }
+              : {}),
+          };
+        }),
+        itemCount: demandLines.length,
+        proposalCount: r.proposalCount,
+      };
+    });
+    const related = await this.related(
+      ctx,
+      summaries.map(({ orderId }) => orderId),
+    );
+    return summaries.map((row) => ({
+      ...row,
+      productionOrders: (related.get(row.orderId) ?? []).slice(0, 8),
+      ...(related.get(row.orderId)?.length === 9 ? { hasMoreProductionOrders: true } : {}),
+    }));
+  }
   async query(
     ctx: ProductionReadContext,
     kind: ProductionReadKind,
@@ -239,24 +648,49 @@ export class ProductionBrowserReads {
     )
       throw new ProductionReadError(404, 'not-found');
     const customer = ctx.actor.customerScope;
+    if (kind === 'sales-reviews/query' || kind === 'sales-reviews/detail') {
+      if (!this.ports.salesReview) productionUnavailable();
+      const result = await this.ports.salesReview(
+        ctx,
+        input.orderId,
+        input.reviewId,
+        afterId,
+        input.limit + 1,
+      );
+      if (kind === 'sales-reviews/query') {
+        if (!Array.isArray(result) || result.length > input.limit + 1) productionUnavailable();
+        return (result as unknown[]).map((raw) => {
+          const row = reviewProjection(raw);
+          if (row.resolution) productionUnavailable();
+          return row;
+        });
+      }
+      if (!result) throw new ProductionReadError(404, 'not-found');
+      const row = reviewProjection(result);
+      const detail = result as Pick<ProductionReadDemand, 'customerId' | 'state' | 'items'>;
+      if (
+        row.orderId !== input.orderId ||
+        row.reviewId !== input.reviewId ||
+        detail.customerId !== customer ||
+        !['DRAFT', 'SUBMITTED', 'CONFIRMED', 'IN_PRODUCTION', 'DECLINED'].includes(detail.state)
+      )
+        productionUnavailable();
+      return {
+        ...row,
+        customerId: customer,
+        state: detail.state,
+        items: demandItems(detail.items),
+      };
+    }
     if (kind === 'demand/query') {
       const result = await this.ports.demandList(
         ctx,
         input.filters.orderId,
         afterId,
         input.limit + 1,
+        input.filters,
       );
-      if (!Array.isArray(result) || result.length > input.limit + 1) productionUnavailable();
-      return result.map((r: Record<string, unknown>) => {
-        if (
-          !validUuid(r.orderId) ||
-          !['CONFIRMED', 'IN_PRODUCTION'].includes(r.state as string) ||
-          typeof r.confirmedAt !== 'string' ||
-          !Number.isFinite(Date.parse(r.confirmedAt))
-        )
-          productionUnavailable();
-        return { orderId: r.orderId, state: r.state, confirmedAt: r.confirmedAt };
-      });
+      return this.demandSummaries(ctx, result, input.limit + 1);
     }
     if (kind === 'demand/detail') {
       const d = (await this.ports.demand(ctx, input.orderId!)) as ProductionReadDemand | undefined;
@@ -266,38 +700,97 @@ export class ProductionBrowserReads {
         d.customerId !== customer ||
         !['CONFIRMED', 'IN_PRODUCTION'].includes(d.state) ||
         typeof d.confirmedAt !== 'string' ||
-        !Number.isFinite(Date.parse(d.confirmedAt)) ||
-        !array(d.items) ||
-        d.items.length < 1 ||
-        d.items.length > 8 ||
-        new Set(d.items.map((i) => i.id)).size !== d.items.length
+        !Number.isFinite(Date.parse(d.confirmedAt))
       )
         productionUnavailable();
+      const items = demandItems(d.items);
+      const hasPieceDemand = items.some((item) => 'requestedPieces' in item);
+      if (
+        (d.supplyMethod !== undefined && d.supplyMethod !== 'MAKE') ||
+        (hasPieceDemand
+          ? d.massStatus !== 'REQUIRES_TECHNICAL_ASSESSMENT'
+          : d.massStatus !== undefined)
+      )
+        productionUnavailable();
+      const itemIds = new Set(items.map((item) => item.id));
+      const related = (await this.related(ctx, [d.orderId])).get(d.orderId) ?? [];
+      if (
+        (d.assessmentId !== undefined && !validUuid(d.assessmentId)) ||
+        (d.assessmentObservedAt !== undefined &&
+          (typeof d.assessmentObservedAt !== 'string' ||
+            !Number.isFinite(Date.parse(d.assessmentObservedAt)))) ||
+        (d.makeCandidates !== undefined &&
+          (!array(d.makeCandidates) || d.makeCandidates.length < 1 || d.makeCandidates.length > 16))
+      )
+        productionUnavailable();
+      const makeCandidates = d.makeCandidates?.map((candidate) => {
+        if (
+          !validUuid(candidate.itemId) ||
+          !itemIds.has(candidate.itemId) ||
+          !validUuid(candidate.unitId) ||
+          !['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(candidate.kind) ||
+          typeof candidate.eligible !== 'boolean' ||
+          candidate.eligible !== (candidate.currentAvailableKg !== undefined) ||
+          (candidate.locationId !== undefined && !validUuid(candidate.locationId)) ||
+          (candidate.reservedKg !== undefined && candidate.reservedKg !== '0')
+        )
+          productionUnavailable();
+        return {
+          itemId: candidate.itemId,
+          unitId: candidate.unitId,
+          kind: candidate.kind,
+          availableKg: exactKg(candidate.availableKg),
+          eligible: candidate.eligible,
+          ...(candidate.currentAvailableKg === undefined
+            ? {}
+            : { currentAvailableKg: exactKg(candidate.currentAvailableKg) }),
+          ...Object.fromEntries(
+            (['internalCode', 'productCode', 'grade', 'color', 'locationLabel'] as const).flatMap(
+              (key) => {
+                const value = candidate[key];
+                if (value === undefined) return [];
+                if (
+                  typeof value !== 'string' ||
+                  !validUnicode(value) ||
+                  !value.trim() ||
+                  Buffer.byteLength(value) > 512 ||
+                  /[\u0000-\u001f\u007f-\u009f]/u.test(value)
+                )
+                  productionUnavailable();
+                return [[key, value]];
+              },
+            ),
+          ),
+          ...Object.fromEntries(
+            (['widthM', 'thicknessMm', 'lengthM', 'onHandKg'] as const).flatMap((key) =>
+              candidate[key] === undefined ? [] : [[key, exactKg(candidate[key])]],
+            ),
+          ),
+          ...(candidate.locationId === undefined ? {} : { locationId: candidate.locationId }),
+          ...(candidate.reservedKg === undefined ? {} : { reservedKg: candidate.reservedKg }),
+        };
+      });
       return {
         orderId: d.orderId,
         customerId: d.customerId,
+        ...(validText(d.customerName) ? { customerName: d.customerName } : {}),
+        ...(workbenchText(d.customerCode) ? { customerCode: d.customerCode } : {}),
+        productionOrders: related.slice(0, 8),
+        ...(related.length === 9 ? { hasMoreProductionOrders: true } : {}),
         state: d.state,
         confirmedAt: d.confirmedAt,
-        items: d.items.map((i) => {
-          if (
-            !validUuid(i.id) ||
-            !['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(i.type) ||
-            typeof i.allowPartialShipment !== 'boolean'
-          )
-            productionUnavailable();
-          return {
-            id: i.id,
-            type: i.type,
-            demandedKg: exactKg(i.demandedKg),
-            allowPartialShipment: i.allowPartialShipment,
-          };
-        }),
+        ...(d.supplyMethod === undefined ? {} : { supplyMethod: d.supplyMethod }),
+        ...(d.massStatus === undefined ? {} : { massStatus: d.massStatus }),
+        ...(d.assessmentId ? { assessmentId: d.assessmentId } : {}),
+        ...(d.assessmentObservedAt ? { assessmentObservedAt: d.assessmentObservedAt } : {}),
+        ...(makeCandidates ? { makeCandidates } : {}),
+        items,
       };
     }
     if (kind === 'orders/query') {
       const rows = await this.store.list(ctx, input, afterId);
       if (rows.length > input.limit + 1) productionUnavailable();
-      return rows.map((o) => header(o, customer));
+      return rows.map((o) => ({ ...header(o, customer), route: orderRoute(o) }));
     }
     if (kind !== 'orders/detail' && kind !== 'materials/query')
       throw new ProductionReadError(400, 'invalid');
@@ -314,22 +807,13 @@ export class ProductionBrowserReads {
           input.filters.unitId,
           afterId,
           input.limit + 1,
+          input.filters,
         );
       } finally {
         this.materialAdmissions.delete(ctx.transaction);
       }
     }
-    if (
-      !array(o.route) ||
-      o.route.length > 16 ||
-      (o.state === 'DRAFT' ? o.route.length !== 0 : o.route.length === 0) ||
-      new Set(o.route.map((r) => r.id)).size !== o.route.length
-    )
-      productionUnavailable();
-    const route = o.route.map((r) => {
-      if (!validUuid(r.id) || !stations.includes(r.station)) productionUnavailable();
-      return { id: r.id, station: r.station };
-    });
+    const route = orderRoute(o);
     const operations = await this.store.operations(
       ctx,
       route.map((r) => r.id),
@@ -354,7 +838,9 @@ export class ProductionBrowserReads {
         productionOrderId: op.productionOrderId,
         index: op.index,
         station: op.station,
+        ...(r.branchId ? { branchId: r.branchId } : {}),
         state: op.state,
+        ...(op.instruction ? { instruction: op.instruction } : {}),
       };
     });
     const allocations = await this.store.allocations(ctx, o.id, input.limit + 1, afterId);
@@ -380,6 +866,23 @@ export class ProductionBrowserReads {
         state: a.state,
       };
     });
+    const unitIds = [
+      ...new Set(
+        items.flatMap((a) =>
+          ['ASSIGNED', 'ISSUED'].includes(a.state) && a.unitId ? [a.unitId] : [],
+        ),
+      ),
+    ];
+    let source = new Map<string, { unitId: string }>();
+    if (unitIds.length && this.ports.materialEvidence) {
+      this.materialAdmissions.set(ctx.transaction, { actor: ctx.actor, orderId: o.id });
+      try {
+        const rows = await this.ports.materialEvidence(ctx, o.id, unitIds);
+        source = new Map(rows.map((row) => [row.unitId, row]));
+      } finally {
+        this.materialAdmissions.delete(ctx.transaction);
+      }
+    }
     const facts = await this.store.referrals(
       ctx,
       o.id,
@@ -417,7 +920,12 @@ export class ProductionBrowserReads {
     return {
       order: { ...h, route },
       operations: ordered,
-      allocations: { items },
+      allocations: {
+        items: items.map((item) => {
+          const physical = item.unitId && source.get(item.unitId);
+          return { ...item, ...(physical ? { source: physical } : {}) };
+        }),
+      },
       referrals: route.flatMap((r) => {
         const f = latest.get(r.id);
         return f ? [f] : [];

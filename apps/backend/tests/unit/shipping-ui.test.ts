@@ -380,14 +380,10 @@ void test('actual Dispatch component requires separate informed confirmation and
       (e) => e.tagName === 'p' && e.textContent.startsWith('بسته هدف: '),
     );
     assert.ok(target?.children.some((e) => e.tagName === 'bdi' && e.dir === 'ltr'));
-    await h.click('تأیید نهایی ساخت بسته');
-    assert.equal(h.commands.length, 0);
-    const label = walk(h.root).find(
-      (e) => e.tagName === 'label' && e.textContent.includes('اطلاعات و محدودیت'),
+    assert.equal(
+      walk(confirmation).some((e) => e.tagName === 'input' && e.type === 'checkbox'),
+      false,
     );
-    const ack = label?.children.find((e) => e.tagName === 'input');
-    assert.ok(ack);
-    ack.checked = true;
     await h.click('تأیید نهایی ساخت بسته');
     assert.equal(h.commands.length, 1);
     const body = JSON.parse(h.commands[0]!) as {

@@ -11,6 +11,9 @@ const assets = new Map([
   ['/operator/intent.js', ['intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/display.js', ['display.js', 'text/javascript; charset=utf-8']],
   ['/operator/receiving.js', ['receiving.js', 'text/javascript; charset=utf-8']],
+  ['/operator/jalali-picker.js', ['jalali-picker.js', 'text/javascript; charset=utf-8']],
+  ['/operator/jalali-profile.js', ['jalali-profile.js', 'text/javascript; charset=utf-8']],
+  ['/operator/jalali-picker.css', ['jalali-picker.css', 'text/css; charset=utf-8']],
   ['/operator/inventory.js', ['inventory.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales.js', ['sales.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales-intent.js', ['sales-intent.js', 'text/javascript; charset=utf-8']],
@@ -21,15 +24,20 @@ const assets = new Map([
   ['/operator/production.js', ['production.js', 'text/javascript; charset=utf-8']],
   ['/operator/production-intent.js', ['production-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/execution.js', ['execution.js', 'text/javascript; charset=utf-8']],
+  ['/operator/execution-command.js', ['execution-command.js', 'text/javascript; charset=utf-8']],
+  ['/operator/station-execution.js', ['station-execution.js', 'text/javascript; charset=utf-8']],
+  ['/operator/work-instruction.js', ['work-instruction.js', 'text/javascript; charset=utf-8']],
+  ['/operator/workflow-progress.js', ['workflow-progress.js', 'text/javascript; charset=utf-8']],
   ['/operator/execution-intent.js', ['execution-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/operator/vazirmatn.woff2', ['vazirmatn.woff2', 'font/woff2']],
 ]);
 export function browserHeaders(response: ServerResponse, secure: boolean) {
   response.setHeader('cache-control', 'no-store');
   response.setHeader('x-content-type-options', 'nosniff');
   response.setHeader(
     'content-security-policy',
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   );
   response.setHeader('x-frame-options', 'DENY');
   response.setHeader('referrer-policy', 'no-referrer');
@@ -104,6 +112,7 @@ export function createBrowserHandler(
           '/sales/v1/assessments/query',
           '/sales/v1/assessments/detail',
           '/sales/v1/stock/query',
+          '/sales/v1/materials/query',
           '/sales/v1/commands',
         ].includes(route);
       const reservations =
@@ -143,6 +152,8 @@ export function createBrowserHandler(
           '/production/v1/customers/query',
           '/production/v1/demand/query',
           '/production/v1/demand/detail',
+          '/production/v1/sales-reviews/query',
+          '/production/v1/sales-reviews/detail',
           '/production/v1/orders/query',
           '/production/v1/orders/detail',
           '/production/v1/materials/query',

@@ -18,6 +18,8 @@ export interface InventoryExecutionAuthorization {
   finalized: boolean;
 }
 export interface InventoryExecutionCandidate {
+  internalCode?: string;
+  productCode?: string;
   unitId: string;
   kind: string;
   locationId: string;
@@ -38,6 +40,7 @@ export interface InventoryExecutionReadStore {
     orderId: string,
     afterId: string | undefined,
     take: number,
+    authorizedIds?: readonly string[],
   ): Promise<readonly InventoryExecutionCandidate[]>;
 }
 /** Inventory alone reads physical issue/stock/origin evidence; Production supplies its authorization facts. */
@@ -56,6 +59,7 @@ export class InventoryExecutionReadService {
     orderId: string,
     afterId: string | undefined,
     take: number,
+    authorizedIds?: readonly string[],
   ) {
     if (
       !this.canRead(ctx, orderId) ||
@@ -78,7 +82,9 @@ export class InventoryExecutionReadService {
         family: 'GUARD_INVARIANT',
         message: 'Invalid bounded material query',
       });
-    const rows = await this.store.candidates(ctx, orderId, afterId, take);
+    if (authorizedIds && (authorizedIds.length > 101 || authorizedIds.some((id) => !validUuid(id))))
+      throw new Error('Invalid station material admission');
+    const rows = await this.store.candidates(ctx, orderId, afterId, take, authorizedIds);
     if (rows.length > take || new Set(rows.map((r) => r.unitId)).size !== rows.length)
       throw new Error('Execution material evidence unavailable');
     const authorizations = await this.authorization(
@@ -148,6 +154,8 @@ export class InventoryExecutionReadService {
         state: row.state,
         source: row.source,
         kg: onHand.toString(),
+        ...(row.internalCode ? { internalCode: row.internalCode } : {}),
+        ...(row.productCode ? { productCode: row.productCode } : {}),
         remainingAuthorizedKg: (remaining.compare(onHand) < 0 ? remaining : onHand).toString(),
         canFinalize:
           row.source === 'WIP' &&

@@ -35,13 +35,13 @@ function token(request: IncomingMessage): string {
     throw new IdentityError('unauthenticated');
   return value.slice(7);
 }
-async function body(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(request: IncomingMessage, maxBytes = 4096): Promise<Record<string, unknown>> {
   const length = Number(request.headers['content-length']);
   if (
     request.headers['transfer-encoding'] ||
     !Number.isInteger(length) ||
     length < 2 ||
-    length > 4096 ||
+    length > maxBytes ||
     !/^application\/json(?:;\s*charset=utf-8)?$/iu.test(request.headers['content-type'] ?? '')
   )
     throw new IdentityError('invalid');
@@ -55,7 +55,7 @@ async function body(request: IncomingMessage): Promise<Record<string, unknown>> 
     };
     const data = (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 4096 || size > length) fail();
+      if (size > maxBytes || size > length) fail();
       else chunks.push(chunk);
     };
     const end = () => {
@@ -133,6 +133,7 @@ export function createIdentityHandler(
         '/identity/accounts',
         '/identity/account-query',
         '/identity/grants',
+        '/identity/operator-stations',
         '/identity/disable',
         '/identity/revoke',
         '/identity/password',
@@ -222,6 +223,14 @@ export function createIdentityHandler(
           account: (await identity.lookupAccount(credential, text(value.username))) ?? null,
         });
         return;
+      } else if (route === '/identity/operator-stations') {
+        fields(value, ['accountId', 'station', 'enabled']);
+        if (typeof value.enabled !== 'boolean') throw new IdentityError('invalid');
+        await identity.setOperatorStation(credential, {
+          accountId: text(value.accountId),
+          station: text(value.station),
+          enabled: value.enabled,
+        });
       } else if (route === '/identity/grants') {
         fields(
           value,

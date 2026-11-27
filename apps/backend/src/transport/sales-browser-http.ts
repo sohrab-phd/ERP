@@ -12,7 +12,8 @@ import {
 } from '../modules/identity/index.js';
 import { SalesReadError, type SalesReadKind } from '../modules/sales/index.js';
 import { browserRequest, uniqueHeader } from './browser-session.js';
-import { requestJson, sessionToken } from './identity-http.js';
+import { sessionToken } from './identity-http.js';
+import { salesCommandJson } from './sales-http.js';
 import { respond } from './http-errors.js';
 
 const kinds: readonly SalesReadKind[] = [
@@ -22,14 +23,7 @@ const kinds: readonly SalesReadKind[] = [
   'assessments/query',
   'assessments/detail',
   'stock/query',
-];
-const commands = [
-  'DraftSalesOrder',
-  'SubmitSalesOrder',
-  'DraftFulfillmentAssessment',
-  'RecordFulfillmentStock',
-  'RecordFulfillmentMake',
-  'ConfirmSalesOrder',
+  'materials/query',
 ];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);
@@ -147,10 +141,7 @@ export function createSalesBrowserHandler(ports: {
       );
       controller.signal.throwIfAborted();
       if (kind === 'commands') {
-        // Original 4096-byte duplicate-safe command admission/depth is unchanged.
-        const input = await requestJson(request);
-        if (typeof input.command !== 'string' || !commands.includes(input.command))
-          throw new IdentityError('invalid');
+        const input = await salesCommandJson(request);
         const actor = await ports.identity.salesContext(principal, customer!, controller.signal);
         const result = await ports.command(JSON.stringify(input), actor);
         controller.signal.throwIfAborted();

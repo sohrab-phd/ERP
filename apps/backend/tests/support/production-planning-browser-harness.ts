@@ -82,6 +82,20 @@ export async function productionPlanningHarness(
       route: ops.map((id) => ({ id, station: 'PUNCH' })),
     });
     completed(await command(plan), 'accepted');
+    for (const [index, id] of ops.entries())
+      completed(
+        await command(
+          productionCommand('SetStationInstruction', id, {
+            expectedRevision: 0,
+            instruction: {
+              description: 'Synthetic planning authorization fixture',
+              mode: 'PROCESS',
+              input: { kind: index === 0 ? 'ISSUED' : 'PREDECESSOR' },
+            },
+          }),
+        ),
+        'accepted',
+      );
     const release = productionCommand('ReleaseProductionOrder', orderId);
     if (options.release !== false) completed(await command(release), 'accepted');
     const allocationId = randomUUID();

@@ -56,8 +56,15 @@ void test('composed Sales HTTP delivers scoped STOCK demand confirmation without
       const wh = await app.identity.context(warehouse.tokens.get('ACT-WH')!, 'ACT-WH');
       const posted = completed(await app.command(JSON.stringify(receipt), wh), 'accepted');
       const unitId = (posted.result.data as JsonObject).unitId as string;
-      const order = salesCommand(people.customerId);
-      const itemId = (order.payload.items as JsonObject[])[0]!.id as string;
+      const initial = salesCommand(people.customerId);
+      const item = (initial.payload.items as JsonObject[])[0]!;
+      const itemId = item.id as string;
+      const description = 'بند اول\r\nبند دوم\t' + '😀'.repeat(1970);
+      const order = {
+        ...initial,
+        payload: { ...initial.payload, items: [{ ...item, description }] },
+      };
+      assert.ok(Buffer.byteLength(JSON.stringify(order)) > 4096);
       const draft = await call('/sales/commands', order);
       assert.equal(draft.status, 200);
       assert.equal((await call('/sales/commands', order)).status, 200);
@@ -100,6 +107,10 @@ void test('composed Sales HTTP delivers scoped STOCK demand confirmation without
             !text.includes('orderBinding') &&
             !text.includes(people.tokens.get('first')!),
         );
+        if (path.startsWith('/sales/orders/')) {
+          const result = JSON.parse(text) as { data: { items: { description: string }[] } };
+          assert.equal(result.data.items[0]?.description, description);
+        }
         assert.equal(
           (await call(path, undefined, { 'x-customer-id': people.otherCustomerId })).status,
           404,

@@ -26,7 +26,7 @@ function guard(family: GuardFamily) {
   return (error: unknown) =>
     error instanceof BusinessRejection && error.rejection.family === family;
 }
-function fixture(routeSize = 1) {
+function fixture(routeSize = 1, pieceBased = false) {
   const customerId = randomUUID(),
     salesId = randomUUID(),
     itemId = randomUUID(),
@@ -136,7 +136,14 @@ function fixture(routeSize = 1) {
           customerId,
           binding: 'confirmed-MAKE',
           confirmedAt: '2026-10-10T00:00:00.000Z',
-          items: [{ id: itemId, type: 'ANGLE', demandedKg: '110', allowPartialShipment: true }],
+          items: [
+            {
+              id: itemId,
+              type: 'ANGLE',
+              allowPartialShipment: true,
+              ...(pieceBased ? { requestedPieces: '24' } : { demandedKg: '110' }),
+            },
+          ],
         }),
       start: async (ctx, sales, order, item) => {
         assert.equal(await service.admittedRelease(ctx, sales, order, item), true);
@@ -283,6 +290,76 @@ void test('Production preserves actual caller and rejects ungranted or wrong-rol
     ),
     guard('GUARD_ACTOR'),
   );
+});
+void test('piece demand needs explicit manual mass and reason before Planning can create or allocate', async () => {
+  const h = fixture(1, true);
+  const demand = { salesOrderId: h.salesId, itemId: h.itemId };
+  await assert.rejects(h.run('DraftProductionOrder', demand), guard('GUARD_STATE'));
+  await assert.rejects(
+    h.run('DraftProductionOrder', {
+      ...demand,
+      materialBasis: { plannedInputKg: '110', basis: ' ' },
+    }),
+    guard('GUARD_INVARIANT'),
+  );
+  assert.equal(h.orders.size, 0);
+  await h.run('DraftProductionOrder', {
+    ...demand,
+    materialBasis: { plannedInputKg: '110.1250', basis: ' برگه فنی نمونه ' },
+  });
+  assert.deepEqual(h.orders.get(h.orderId)?.materialBasis, {
+    plannedInputKg: '110.125',
+    basis: 'برگه فنی نمونه',
+  });
+  const operatorOrder = await h.service.query(
+    { actor: h.operator, transaction: h.transaction, request: h.request('DraftProductionOrder') },
+    'GetProductionOrder',
+    h.orderId,
+  );
+  assert.equal(operatorOrder?.id, h.orderId);
+  assert.equal(operatorOrder?.materialBasis, undefined);
+  await h.run('PlanProductionOrder', { route: h.route, expectedRouteVersion: 0 });
+  await assert.rejects(
+    h.run('PlanProductionOrder', { route: h.route, expectedRouteVersion: 0 }),
+    guard('GUARD_CONFLICT'),
+  );
+  const args = { productionOrderId: h.orderId, unitId: h.unitId, kg: '75' };
+  await h.run('AllocateProductionMaterial', args, h.allocationId);
+  assert.equal(h.allocations.get(h.allocationId)?.state, 'ASSIGNED');
+  assert.equal(h.allocations.get(h.allocationId)?.unitId, h.unitId);
+  await assert.rejects(
+    h.run('AllocateProductionMaterial', { ...args, unitId: randomUUID() }, h.allocationId),
+    guard('GUARD_CONFLICT'),
+  );
+  await assert.rejects(
+    h.run('ReleaseProductionOrder', { expectedRouteVersion: 0 }),
+    guard('GUARD_CONFLICT'),
+  );
+  assert.equal(h.starts(), 0);
+  await h.run('ReleaseProductionOrder', { expectedRouteVersion: 1 });
+  assert.equal(h.starts(), 1);
+  await assert.rejects(
+    h.run('IssueAllocatedMaterial', { expectedUnitId: h.unitId }, h.allocationId),
+    guard('GUARD_INVARIANT'),
+  );
+  await assert.rejects(
+    h.run(
+      'IssueAllocatedMaterial',
+      { expectedUnitId: h.unitId, expectedPhysicalKg: '109' },
+      h.allocationId,
+    ),
+    guard('GUARD_CONFLICT'),
+  );
+  assert.equal(h.allocations.get(h.allocationId)?.state, 'ASSIGNED');
+  await h.run(
+    'IssueAllocatedMaterial',
+    {
+      expectedUnitId: h.unitId,
+      expectedPhysicalKg: '110.000',
+    },
+    h.allocationId,
+  );
+  assert.equal(h.allocations.get(h.allocationId)?.state, 'ISSUED');
 });
 void test('full completion creates exact source facts before one privately admitted Inventory bundle', async () => {
   const h = fixture();

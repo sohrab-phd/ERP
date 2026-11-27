@@ -154,14 +154,40 @@ async function readyShipment(h: App) {
   const reservation = await h.claim(order.orderId, order.itemId, unitId);
   return { unitId, ...(await h.ready(order.orderId, [reservation.target.id])) };
 }
+/** Current instruction execution prepares real source facts; lineage assertions below stay unchanged. */
+async function completeApproved(
+  db: DatabaseFixture,
+  h: Awaited<ReturnType<typeof productionApp>>,
+  operationId: string,
+  source: string,
+) {
+  completed(
+    await h.run(
+      productionCommand('ConfirmStationInstruction', operationId, {
+        revision: 1,
+        inputs: [{ unitId: source, kg: '110' }],
+        output: { kg: '110' },
+      }),
+    ),
+    'accepted',
+  );
+  const output = (
+    await db.owner.query<{ outId: string }>(
+      "SELECT data->>'unitId' AS \"outId\" FROM production.source_fact WHERE operation_id=$1 AND kind='OUTPUT'",
+      [operationId],
+    )
+  ).rows;
+  assert.equal(output.length, 1);
+  assert.ok(output[0]?.outId);
+  return output[0];
+}
 
 void test('Genealogy authenticates exact customer roles and rejects copied, unsupported, organizational and foreign actors without writes', async () => {
   await withDatabase(async (db) => {
     const h = await productionApp(db);
     try {
       const p = await h.prepare();
-      const c = h.complete(p.ops[0]!, p.source);
-      completed(await h.run(c.input), 'accepted');
+      const c = await completeApproved(db, h, p.ops[0]!, p.source);
       const roots = (
         await db.owner.query<{ receiptId: string; lotId: string }>(
           'SELECT receipt_id AS "receiptId",lot_id AS "lotId" FROM inventory.material_lot WHERE unit_id=$1',
@@ -366,8 +392,7 @@ void test('shared origin exposes only the selected customer branch before row bo
     const h = await productionApp(db);
     try {
       const own = await h.prepare();
-      const output = h.complete(own.ops[0]!, own.source);
-      completed(await h.run(output.input), 'accepted');
+      const output = await completeApproved(db, h, own.ops[0]!, own.source);
       const foreignSales = await h.app.identity.context(
         h.people.tokens.get('foreign')!,
         'ACT-SALES',
@@ -409,7 +434,9 @@ void test('shared origin exposes only the selected customer branch before row bo
         'accepted',
       );
       const foreignOrder = randomUUID(),
-        foreignOperation = randomUUID();
+        foreignOperation = randomUUID(),
+        foreignAllocation = randomUUID(),
+        foreignSource = await h.stock('1');
       for (const command of [
         productionCommand('DraftProductionOrder', foreignOrder, {
           salesOrderId: draft.target.id,
@@ -418,19 +445,28 @@ void test('shared origin exposes only the selected customer branch before row bo
         productionCommand('PlanProductionOrder', foreignOrder, {
           route: [{ id: foreignOperation, station: 'HEAVY_ROLL_OPENER' }],
         }),
+        productionCommand('SetStationInstruction', foreignOperation, {
+          expectedRevision: 0,
+          instruction: {
+            description: 'Historical-source fixture preparation',
+            mode: 'PROCESS',
+            input: { kind: 'ISSUED', unitIds: [foreignSource] },
+          },
+        }),
+        productionCommand('AllocateProductionMaterial', foreignAllocation, {
+          productionOrderId: foreignOrder,
+          unitId: foreignSource,
+          kg: '1',
+        }),
         productionCommand('ReleaseProductionOrder', foreignOrder),
+        productionCommand('IssueAllocatedMaterial', foreignAllocation),
       ])
         completed(await h.app.command(JSON.stringify(command), foreignPlanner), 'accepted');
       completed(
         await h.app.command(
-          JSON.stringify(productionCommand('StartProductionOrder', foreignOrder)),
-          h.foreign,
-        ),
-        'accepted',
-      );
-      completed(
-        await h.app.command(
-          JSON.stringify(productionCommand('StartProductionOperation', foreignOperation)),
+          JSON.stringify(
+            productionCommand('BeginStationInstruction', foreignOperation, { revision: 1 }),
+          ),
           h.foreign,
         ),
         'accepted',

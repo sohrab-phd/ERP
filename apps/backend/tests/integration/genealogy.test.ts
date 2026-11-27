@@ -3,7 +3,8 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import type { JsonObject } from '@navard/shared-kernel';
 import { withDatabase, type DatabaseFixture } from '../support/database-fixture.js';
-import { productionApp, productionCommand } from '../support/production-harness.js';
+import { productionCommand } from '../support/production-harness.js';
+import { historicalProductionApp as productionApp } from '../support/historical-production-harness.js';
 import { shippingApp } from '../support/shipping-harness.js';
 import { completed, guard, receiptCommand } from '../support/receipt-harness.js';
 import { balance } from '../support/reservation-harness.js';
@@ -41,7 +42,7 @@ async function evidence(db: DatabaseFixture) {
   }
   return result;
 }
-void test('live trace reconstructs partial input, WIP, final, reusable Residual and terminal Scrap without modifying durable facts', async () =>
+void test('historical production trace reconstructs partial input, WIP, final, reusable Residual and terminal Scrap without modifying durable facts', async () =>
   withDatabase(async (db) => {
     const h = await productionApp(db);
     try {
@@ -135,7 +136,7 @@ void test('live trace reconstructs partial input, WIP, final, reusable Residual 
       await h.app.stop();
     }
   }));
-void test('FINALIZED preserves the same WIP identity without adding stock, duplicate output or self ancestry', async () =>
+void test('historical FINALIZED preserves the same WIP identity without adding stock, duplicate output or self ancestry', async () =>
   withDatabase(async (db) => {
     const h = await productionApp(db);
     try {
@@ -181,7 +182,7 @@ void test('FINALIZED preserves the same WIP identity without adding stock, dupli
       await h.app.stop();
     }
   }));
-void test('real split/merge uses exact output parents, never Cartesian operation siblings or fabricated per-parent kg', async () =>
+void test('historical split/merge uses exact output parents, never Cartesian operation siblings or fabricated per-parent kg', async () =>
   withDatabase(async (db) => {
     const h = await productionApp(db);
     try {

@@ -5,7 +5,7 @@ import {
   executionPendingSlot,
   type ExecutionIntent,
 } from './execution-intent.js';
-import { createProduction } from './production.js';
+import { createProduction, planningActionLabel } from './production.js';
 import {
   openProductionIntent,
   sealProductionIntent,
@@ -40,6 +40,7 @@ import {
 } from './reservation-intent.js';
 import {
   openSalesIntent,
+  salesCommandFits,
   sealSalesIntent,
   salesPendingSlot,
   type SalesIntent,
@@ -61,6 +62,7 @@ interface Self {
     hasCustomerShipping?: boolean;
     hasCustomerPlanning?: boolean;
     hasCustomerExecution?: boolean;
+    executionStations?: readonly string[];
     recoveryKey?: string;
     receivingLocation?: { id: string; label: string };
   };
@@ -85,7 +87,7 @@ interface Outcome {
   status: string;
   attemptId?: string;
   replayed?: boolean;
-  result?: { outcome: string; family?: string };
+  result?: { outcome: string; family?: string; message?: string };
 }
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => el<HTMLInputElement>(id).value;
@@ -341,7 +343,14 @@ async function api<T>(
   const abort = () => controller.abort();
   if (signal?.aborted) controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(
+    () => controller.abort(),
+    ['/sales/v1/commands', '/production/v1/commands', '/production-execution/v1/commands'].includes(
+      path,
+    )
+      ? 33000
+      : 15000,
+  );
   try {
     const response = await fetch('/ui-api' + path, {
       method: body === undefined ? 'GET' : 'POST',
@@ -539,11 +548,20 @@ function updateControls() {
       shippingTerminal?.intent === shippingPending
         ? 'نتیجه فرمان مشخص است؛ پاک‌سازی امن سابقه محلی را تکمیل کنید.'
         : 'نتیجه این فرمان نامشخص است. فقط همین فرمان با همان کلید بازیابی می‌شود؛ تا تعیین نتیجه، فرمان جدید در هیچ بخش مجاز نیست.';
+  const approvalPending =
+    salesPending &&
+    (JSON.parse(salesPending.body) as { command: string }).command === 'ApproveMakeDemand';
+  if (approvalPending && salesRecoveryAllowed() && salesTerminal?.intent !== salesPending)
+    el('recovery-note').textContent =
+      'نتیجهٔ تأیید سفارش هنوز مشخص نیست. تأیید را با همین درخواست پیگیری کنید.';
+  if (approvalPending) el<HTMLButtonElement>('discard').disabled = true;
   if (productionRecoveryAllowed())
     el('recovery-note').textContent =
       productionTerminal?.intent === productionPending
         ? 'نتیجه فرمان مشخص است؛ پاک‌سازی امن سابقه محلی را تکمیل کنید.'
-        : 'نتیجه این فرمان نامشخص است. فقط همین فرمان با همان کلید بازیابی می‌شود؛ تا تعیین نتیجه، فرمان جدید در هیچ بخش مجاز نیست.';
+        : 'نتیجهٔ «' +
+          planningActionLabel(productionPending!.body) +
+          '» نامشخص است. همین درخواست را پیگیری کنید.';
   if (executionRecoveryAllowed())
     el('recovery-note').textContent =
       executionTerminal?.intent === executionPending
@@ -568,9 +586,10 @@ function updateControls() {
         payload: { orderReference?: string; label?: string; waybills?: { reference: string }[] };
       })
     : undefined;
-  el('recovery-reference').textContent = command
-    ? `${command.payload.orderReference ?? command.payload.label ?? command.payload.waybills?.[0]?.reference ?? ''} · ${command.target.id}`
-    : '';
+  el('recovery-reference').textContent =
+    command && !approvalPending
+      ? `${command.payload.orderReference ?? command.payload.label ?? command.payload.waybills?.[0]?.reference ?? ''} · ${command.target.id}`
+      : '';
 }
 function storedIntentPresent(): boolean {
   try {
@@ -669,6 +688,35 @@ function productionRecoveryAllowed(): boolean {
     productionPending.installationId === self.browser.installationId &&
     productionPending.authorityScopeId === self.browser.authorityScopeId
   );
+}
+function planningSelectionKey(actor: Self) {
+  return 'navard-planning-selection-v1:' + actor.browser.installationId + ':' + actor.accountId;
+}
+function readPlanningSelection(): { customerId: string; orderId?: string } | undefined {
+  if (!self) return undefined;
+  const pendingScope = productionPending?.customerId;
+  try {
+    const raw = sessionStorage.getItem(planningSelectionKey(self));
+    const saved = raw
+      ? (JSON.parse(raw) as { customerId?: unknown; orderId?: unknown })
+      : undefined;
+    const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/u;
+    if (
+      typeof saved?.customerId === 'string' &&
+      uuid.test(saved.customerId) &&
+      (!pendingScope || pendingScope === saved.customerId)
+    ) {
+      return {
+        customerId: saved.customerId,
+        ...(typeof saved.orderId === 'string' && uuid.test(saved.orderId)
+          ? { orderId: saved.orderId }
+          : {}),
+      };
+    }
+  } catch {
+    /* Selection recovery is optional; no new write is allowed through this path. */
+  }
+  return pendingScope ? { customerId: pendingScope } : undefined;
 }
 function productionDiscardAllowed(): boolean {
   return productionRecoveryAllowed() && productionTerminal?.intent === productionPending;
@@ -824,7 +872,9 @@ async function restorePending() {
         intent.authorityScopeId !== actor.browser.authorityScopeId
       )
         throw new Error('Different actor');
-      executionPending = intent; // Customer details remain hidden until its authorized roster selection.
+      executionPending = intent;
+      // Scope restored from the encrypted exact intent is reauthorized by the server.
+      executionCustomer = intent.customerId;
     } catch (error) {
       if (error instanceof Stale) throw error;
       lockedExecutionPending = true;
@@ -855,6 +905,8 @@ async function session() {
       self.browser.hasCustomerShipping !== value.browser.hasCustomerShipping ||
       self.browser.hasCustomerPlanning !== value.browser.hasCustomerPlanning ||
       self.browser.hasCustomerExecution !== value.browser.hasCustomerExecution ||
+      JSON.stringify(self.browser.executionStations) !==
+        JSON.stringify(value.browser.executionStations) ||
       self.browser.installationId !== value.browser.installationId ||
       self.browser.authorityScopeId !== value.browser.authorityScopeId ||
       JSON.stringify(self.grants) !== JSON.stringify(value.grants));
@@ -1019,6 +1071,11 @@ function navigate(panel: string, userNavigation = false) {
         return true;
       },
       command: startSalesCommand,
+      pendingApproval: (customerId) =>
+        salesPending?.customerId === customerId &&
+        (JSON.parse(salesPending.body) as { command: string }).command === 'ApproveMakeDemand'
+          ? salesPending.body
+          : undefined,
       reservation: (customer, orderId) => {
         navigate('reservation-panel');
         ensureReservation().showForOrder(customer, orderId);
@@ -1074,7 +1131,21 @@ function navigate(panel: string, userNavigation = false) {
         return true;
       },
       command: startProductionCommand,
-      error: productionError,
+      error: productionReadError,
+      resume: () => readPlanningSelection(),
+      hasPending: () => !!productionPending || lockedProductionPending,
+      viewExecution: () => navigate('execution-panel', true),
+      forgetSelection: () => {
+        if (self) clearPlanningSelection(self);
+      },
+      remember: (selection) => {
+        if (!self) return;
+        try {
+          sessionStorage.setItem(planningSelectionKey(self), JSON.stringify(selection));
+        } catch {
+          /* Scoped selection is optional; durable write recovery is separate. */
+        }
+      },
     });
     productionView.show();
   }
@@ -1091,6 +1162,7 @@ function navigate(panel: string, userNavigation = false) {
         permissions().has(role) &&
         !checkLocalExpiry(),
       role: () => (role === 'ACT-PLAN' ? 'ACT-PLAN' : 'ACT-OP'),
+      stations: () => self?.browser.executionStations ?? [],
       writeBlocked,
       api: <T>(path: string, body: object, customerId: string | undefined, signal: AbortSignal) =>
         api<T>(path, body, role, signal, customerId),
@@ -1102,7 +1174,10 @@ function navigate(panel: string, userNavigation = false) {
         return true;
       },
       command: startExecutionCommand,
-      error: executionError,
+      error: (error) =>
+        error instanceof ApiError && error.status !== 503
+          ? errorText(error)
+          : 'اطلاعات اجرا اکنون در دسترس نیست؛ وضعیت را دوباره بازخوانی کنید.',
     });
     executionView.show();
   }
@@ -1717,6 +1792,7 @@ async function dispatchPending() {
   } catch (error) {
     if (!receivingAccepted && error instanceof ApiError && [400, 422].includes(error.status)) {
       const command = JSON.parse(intent.body) as { payload: { catalogue: Kind; label: string } };
+      const isReceiving = intent.path === '/purchasing/receiving/confirm';
       if (
         intent.path === '/purchasing/inbound-catalogues' &&
         error.status === 422 &&
@@ -1732,17 +1808,18 @@ async function dispatchPending() {
         refreshSelects();
         renderCatalogues();
         message('عنوان دقیق قبلاً ثبت شده است؛ گزینهٔ موجود برای انتخاب بارگذاری شد.', 'success');
-      } else
-        message(
-          intent.path === '/purchasing/receiving/confirm' &&
-            error.outcome?.result?.family === 'GUARD_CONFLICT'
-            ? 'دریافت رد شد: پیشرفت خط یا کد واحد با ثبت موجود تعارض دارد. اصل سفارش و پیشرفت را تازه‌سازی و اطلاعات را بازبینی کنید؛ این درخواست نتیجهٔ قطعی رد دارد.'
-            : errorText(error),
-          'error',
-        );
+      } else if (!isReceiving) message(errorText(error), 'error');
       sessionStorage.removeItem(pendingSlot);
       pending = undefined;
-      if (intent.path === '/purchasing/receiving/confirm') receivingEditor?.reject();
+      if (isReceiving) {
+        const mapped = receivingEditor?.reject(error.outcome?.result?.message);
+        message(
+          mapped
+            ? 'دریافت ثبت نشد. موارد مشخص‌شده در فرم را بررسی کنید.'
+            : 'دریافت ثبت نشد. جزئیات این ورود را بررسی کنید. اگر مشکل ادامه دارد، با مسئول سامانه تماس بگیرید.',
+          'error',
+        );
+      }
     } else throw error;
   } finally {
     if (!receivingResolved && generation === epoch && (!pending || pending === intent)) {
@@ -1852,7 +1929,8 @@ async function dispatchSalesPending(): Promise<'accepted' | 'rejected' | 'uncert
       if (finishSalesIntent(intent, 'rejected')) message(salesError(error), 'error');
       return 'rejected';
     }
-    message(salesError(error), 'error');
+    if ((JSON.parse(intent.body) as { command: string }).command !== 'ApproveMakeDemand')
+      message(salesError(error), 'error');
     return 'uncertain';
   } finally {
     if (salesWriteOwner === owner) {
@@ -1877,9 +1955,9 @@ async function startSalesCommand(
     checkLocalExpiry()
   )
     return 'rejected';
-  if (new TextEncoder().encode(body).length > 4096) {
+  if (!salesCommandFits(body)) {
     message(
-      'اندازهٔ کامل درخواست از ۴۰۹۶ بایت بیشتر است. تعداد اقلام یا متن را کاهش دهید؛ هیچ داده‌ای کوتاه یا ارسال نشد.',
+      'اندازهٔ کامل درخواست از حد مجاز بیشتر است. تعداد اقلام یا متن را کاهش دهید؛ هیچ داده‌ای کوتاه یا ارسال نشد.',
       'error',
     );
     return 'rejected';
@@ -2219,6 +2297,20 @@ function productionError(error: unknown): string {
     return 'نتیجه فرمان نامشخص است. فقط همان فرمان با همان کلید را از بخش بازیابی پیگیری کنید.';
   return errorText(error);
 }
+function productionReadError(error: unknown): string {
+  if (error instanceof ApiError && error.status === 400)
+    return 'فیلتر جست‌وجو معتبر نیست. مقدار را اصلاح و دوباره جست‌وجو کنید.';
+  if (error instanceof ApiError && error.status === 404)
+    return 'رکورد در محدودهٔ مشتری فعلی یافت نشد.';
+  return 'دریافت اطلاعات برنامه‌ریزی کامل نشد. دوباره تلاش کنید.';
+}
+function clearPlanningSelection(actor: Self) {
+  try {
+    sessionStorage.removeItem(planningSelectionKey(actor));
+  } catch {
+    /* The browser may disable storage. */
+  }
+}
 function finishProductionIntent(
   intent: ProductionIntent,
   outcome: 'accepted' | 'rejected',
@@ -2267,8 +2359,7 @@ async function dispatchProductionPending(): Promise<'accepted' | 'rejected' | 'u
       throw new Stale();
     if (result.status !== 'completed' || result.result?.outcome !== 'accepted')
       throw new ApiError(503);
-    if (finishProductionIntent(intent, 'accepted'))
-      message('فرمان برنامه‌ریزی تولید قطعی شد؛ وضعیت فعلی را از سرور دریافت کنید.', 'success');
+    if (finishProductionIntent(intent, 'accepted')) message('');
     return 'accepted';
   } catch (error) {
     if (generation !== epoch || productionPending !== intent || error instanceof Stale)
@@ -2277,7 +2368,6 @@ async function dispatchProductionPending(): Promise<'accepted' | 'rejected' | 'u
       if (finishProductionIntent(intent, 'rejected')) message(productionError(error), 'error');
       return 'rejected';
     }
-    message(productionError(error), 'error');
     return 'uncertain';
   } finally {
     if (productionWriteOwner === owner) {
@@ -2528,6 +2618,13 @@ async function recoverCurrent() {
     const result = await dispatchSalesPending();
     if (result === 'accepted' && role === 'ACT-SALES' && salesCustomer === intent.customerId)
       await salesView?.refreshAfterCommand(intent.body);
+    if (
+      result === 'rejected' &&
+      role === 'ACT-SALES' &&
+      salesCustomer === intent.customerId &&
+      (JSON.parse(intent.body) as { command: string }).command === 'ApproveMakeDemand'
+    )
+      salesView?.restoreRejectedApproval(intent.body);
   } else if (legacyRecoveryAllowed()) await dispatchPending();
 }
 on('login-form', 'submit', async () => {
@@ -2555,6 +2652,7 @@ on('login-form', 'submit', async () => {
 on('logout', 'click', async () => {
   loggingOut = true;
   const csrf = self?.browser.csrf;
+  if (self && !productionPending && !lockedProductionPending) clearPlanningSelection(self);
   lock('در حال خروج؛ اطلاعات این صفحه پاک شد…');
   sessionChanges.postMessage('changed');
   el<HTMLFieldSetElement>('login-fields').disabled = true;
@@ -2697,6 +2795,14 @@ el('cancel-order').addEventListener('click', () => {
   updateControls();
 });
 on('recover', 'click', recoverCurrent);
+window.addEventListener('beforeunload', (event) => {
+  if (
+    salesView?.hasUnsavedDraft() ||
+    productionView?.hasUnsavedWork() ||
+    executionView?.hasUnsavedWork()
+  )
+    event.preventDefault();
+});
 el('discard').addEventListener('click', () => show('discard-confirm', true));
 el('cancel-discard').addEventListener('click', () => show('discard-confirm', false));
 el('confirm-discard').addEventListener('click', () => {
@@ -2722,6 +2828,8 @@ el('confirm-discard').addEventListener('click', () => {
     reservationTerminal = undefined;
     lockedReservationPending = false;
   } else if (salesRecoveryAllowed()) {
+    if ((JSON.parse(salesPending!.body) as { command: string }).command === 'ApproveMakeDemand')
+      return;
     sessionStorage.removeItem(salesPendingSlot);
     salesPending = undefined;
     salesTerminal = undefined;

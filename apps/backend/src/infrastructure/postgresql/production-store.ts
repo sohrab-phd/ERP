@@ -9,7 +9,11 @@ import type {
   ProductionOperation as Operation,
   MaterialAllocation as Allocation,
   ProductionFact,
+  StationEvent,
+  StationEventKind,
+  StationInstructionRevision,
 } from '../../modules/production/index.js';
+import type { JsonObject } from '@navard/shared-kernel';
 import { transactionClient } from './transaction.js';
 const scope = (c: ProductionContext) => [
   c.actor.installationId,
@@ -17,6 +21,73 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
+  async stationInstruction(c: ProductionContext, op: Operation) {
+    const result = await transactionClient(c.transaction).query<{
+      value: StationInstructionRevision;
+    }>(
+      `SELECT instruction || jsonb_build_object('revision',revision) AS value FROM production.station_instruction
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND operation_id=$5
+       ORDER BY revision DESC LIMIT 1`,
+      [...scope(c), op.productionOrderId, op.id],
+    );
+    return result.rows[0]?.value;
+  }
+  async saveStationInstruction(
+    c: ProductionContext,
+    op: Operation,
+    value: StationInstructionRevision,
+  ) {
+    const { revision, ...instruction } = value;
+    await transactionClient(c.transaction).query(
+      `INSERT INTO production.station_instruction(installation_id,authority_scope,customer_id,order_id,operation_id,revision,instruction,issuer,subject)
+       VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`,
+      [
+        ...scope(c),
+        op.productionOrderId,
+        op.id,
+        revision,
+        JSON.stringify(instruction),
+        c.actor.principal.issuer,
+        c.actor.principal.subject,
+      ],
+    );
+  }
+  async stationEvent(c: ProductionContext, op: Operation) {
+    const result = await transactionClient(c.transaction).query<
+      Omit<StationEvent, 'occurredAt'> & { occurredAt: Date }
+    >(
+      `SELECT revision,kind,data,occurred_at AS "occurredAt",jsonb_build_object('issuer',issuer,'subject',subject,'role',actor_role) AS actor
+       FROM production.station_event
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND operation_id=$5
+       ORDER BY event_no DESC LIMIT 1`,
+      [...scope(c), op.productionOrderId, op.id],
+    );
+    const row = result.rows[0];
+    return row ? { ...row, occurredAt: row.occurredAt.toISOString() } : undefined;
+  }
+  async saveStationEvent(
+    c: ProductionContext,
+    op: Operation,
+    revision: number,
+    kind: StationEventKind,
+    data: JsonObject,
+  ) {
+    await transactionClient(c.transaction).query(
+      `INSERT INTO production.station_event(installation_id,authority_scope,customer_id,order_id,operation_id,revision,kind,data,issuer,subject,actor_role)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11)`,
+      [
+        ...scope(c),
+        op.productionOrderId,
+        op.id,
+        revision,
+        kind,
+        JSON.stringify(data),
+        c.actor.principal.issuer,
+        c.actor.principal.subject,
+        c.actor.actorRole,
+      ],
+    );
+  }
   async traceSources(
     c: ProductionTraceContext,
     kind: 'UNIT' | 'FACT' | 'OPERATION' | 'ORDER' | 'BATCH' | 'SALES_ORDER',
@@ -54,6 +125,16 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
       'SELECT pg_advisory_xact_lock(hashtextextended($1,0))',
       [JSON.stringify(['sales-order', c.actor.installationId, c.actor.authorityScopeId, id])],
     );
+  }
+  async hasUnfinishedOrderForLine(c: ProductionContext, salesOrderId: string, itemId: string) {
+    const result = await transactionClient(c.transaction).query<{ found: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM production.production_order
+        WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3
+        AND sales_order_id=$4 AND item_id=$5
+        AND state IN ('DRAFT','PLANNED','RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED')) AS found`,
+      [...scope(c), salesOrderId, itemId],
+    );
+    return result.rows[0]!.found;
   }
   async lockOrder(c: ProductionContext, id: string) {
     await transactionClient(c.transaction).query(

@@ -1,6 +1,18 @@
 import type { CommandRequest, ExecutionContext, TransactionContext } from '@navard/shared-kernel';
 
 export const salesTypes = ['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'] as const;
+export const reviewCategories = ['TECHNICAL', 'MATERIAL', 'CAPACITY'] as const;
+export const feasibilityDecisions = ['FEASIBLE', 'NOT_FEASIBLE'] as const;
+export type ReviewCategory = (typeof reviewCategories)[number];
+export type FeasibilityDecision = (typeof feasibilityDecisions)[number];
+export interface SalesReview {
+  reviewId: string;
+  orderId: string;
+  category: ReviewCategory;
+  reason: string;
+  referredAt: string;
+  resolution?: { decision: FeasibilityDecision; reason: string; decidedAt: string };
+}
 export type SalesType = (typeof salesTypes)[number];
 export interface SalesContext {
   actor: ExecutionContext;
@@ -10,14 +22,33 @@ export interface SalesContext {
 export interface Customer {
   id: string;
   displayName: string;
+  customerCode?: string;
 }
-export interface SalesItem {
+export interface PlanningDemandFilters {
+  search?: string;
+  itemType?: string;
+}
+interface SalesItemBase {
   id: string;
   type: SalesType;
   description: string;
-  demandedKg: string;
   allowPartialShipment: boolean;
 }
+export interface LegacySalesItem extends SalesItemBase {
+  demandedKg: string;
+  requestedPieces?: never;
+  dimensionsMm?: never;
+  grade?: never;
+  deliveryInstructions?: never;
+}
+export interface PieceSalesItem extends SalesItemBase {
+  demandedKg?: never;
+  requestedPieces: string;
+  dimensionsMm: { thickness?: string; width?: string; length?: string };
+  grade?: string;
+  deliveryInstructions?: string;
+}
+export type SalesItem = LegacySalesItem | PieceSalesItem;
 export interface SalesOrder {
   id: string;
   customerId: string;
@@ -25,7 +56,9 @@ export interface SalesOrder {
   items: readonly SalesItem[];
   commercialTerms: 'NOT_SUPPLIED';
   binding: string;
-  state: 'DRAFT' | 'SUBMITTED' | 'CONFIRMED' | 'IN_PRODUCTION';
+  state: 'DRAFT' | 'SUBMITTED' | 'CONFIRMED' | 'IN_PRODUCTION' | 'DECLINED';
+  declineReason?: string;
+  declinedAt?: string;
   confirmedAt?: string;
   confirmedAssessmentId?: string;
 }
@@ -38,6 +71,26 @@ export interface StockView {
   kind: string;
   state: string;
   availableKg: string;
+  material?: SourceMaterialDetail;
+}
+export interface SourceMaterialDetail {
+  internalCode?: string;
+  productCode?: string;
+  widthM?: string;
+  thicknessMm?: string;
+  lengthM?: string;
+  grade?: string;
+  color?: string;
+  locationId: string;
+  locationLabel?: string;
+  onHandKg: string;
+  reservedKg: string;
+}
+export interface MakeCandidate {
+  itemId: string;
+  unitId: string;
+  kind: SalesType;
+  availableKg: string;
 }
 export interface FulfillmentAssessment {
   id: string;
@@ -49,17 +102,32 @@ export interface FulfillmentAssessment {
   mode?: 'STOCK' | 'MAKE';
   selections?: readonly StockSelection[];
   stock?: readonly StockView[];
+  makeCandidates?: readonly MakeCandidate[];
   observedAt?: string;
 }
 /** Sales-owned persistence; all lookups are customer-scoped on the supplied transaction. */
 export interface SalesStore {
+  createCustomer?(
+    context: SalesContext,
+    customer: Customer & { customerCode: string },
+  ): Promise<boolean>;
   planningOrders?(
     context: SalesContext,
     orderId: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters?: PlanningDemandFilters,
   ): Promise<
-    readonly { orderId: string; state: string; confirmedAt: string; validBinding: boolean }[]
+    readonly {
+      orderId: string;
+      state: string;
+      confirmedAt: string;
+      validBinding: boolean;
+      customerName: string;
+      customerCode?: string;
+      items: readonly SalesItem[];
+      proposalCount: number;
+    }[]
   >;
   shippingOrders?(
     context: SalesContext,
@@ -98,11 +166,34 @@ export interface SalesStore {
   recordMakeAssessment?(
     context: SalesContext,
     id: string,
+    candidates?: readonly MakeCandidate[],
   ): Promise<FulfillmentAssessment | undefined>;
   customer(context: SalesContext, id: string): Promise<Customer | undefined>;
   order(context: SalesContext, id: string): Promise<SalesOrder | undefined>;
   createOrder(context: SalesContext, order: SalesOrder): Promise<void>;
   submitOrder(context: SalesContext, id: string): Promise<boolean>;
+  declineOrder?(context: SalesContext, id: string, reason: string): Promise<SalesOrder | undefined>;
+  referOrder?(
+    context: SalesContext,
+    review: Pick<SalesReview, 'orderId' | 'reviewId' | 'category' | 'reason'>,
+  ): Promise<SalesReview | undefined>;
+  resolveReview?(
+    context: SalesContext,
+    orderId: string,
+    reviewId: string,
+    decision: FeasibilityDecision,
+    reason: string,
+  ): Promise<SalesReview | undefined>;
+  review?(
+    context: SalesContext,
+    orderId: string,
+    reviewId?: string,
+  ): Promise<SalesReview | undefined>;
+  pendingReviews?(
+    context: SalesContext,
+    afterId: string | undefined,
+    take: number,
+  ): Promise<readonly SalesReview[]>;
   confirmOrder(
     context: SalesContext,
     id: string,
@@ -120,7 +211,21 @@ export interface SalesStore {
 }
 /** Inventory availability is a read; it neither reserves nor guarantees future stock. */
 export interface InventorySalesPort {
+  readMakeSourceDetails?(
+    context: SalesContext,
+    unitIds: readonly string[],
+  ): Promise<
+    readonly {
+      unitId: string;
+      kind: string;
+      material: Omit<SourceMaterialDetail, 'onHandKg' | 'reservedKg'>;
+    }[]
+  >;
   readStock(context: SalesContext, unitIds: readonly string[]): Promise<readonly StockView[]>;
+  readMakeCandidates?(
+    context: SalesContext,
+    unitIds: readonly string[],
+  ): Promise<readonly StockView[]>;
 }
 export interface ReservationCompetitor {
   orderId: string;
@@ -141,7 +246,7 @@ export interface ReservationReadDemand {
   customerId: string;
   confirmedAssessmentId: string;
   confirmedAt: string;
-  items: readonly SalesItem[];
+  items: readonly LegacySalesItem[];
   selections: readonly StockSelection[];
 }
 export interface ProductionDemandView {
@@ -149,10 +254,17 @@ export interface ProductionDemandView {
   customerId: string;
   binding: string;
   confirmedAt: string;
-  items: readonly { id: string; type: string; demandedKg: string; allowPartialShipment: boolean }[];
+  items: readonly (Pick<SalesItem, 'id' | 'type' | 'allowPartialShipment'> &
+    (
+      | { demandedKg: string; requestedPieces?: never }
+      | { requestedPieces: string; demandedKg?: never }
+    ))[];
 }
 export interface SalesPolicy {
+  canResolveReview?(context: SalesContext): Promise<boolean>;
+  grantCreatedCustomer?(context: SalesContext, customerId: string): Promise<boolean>;
   canReadPlanning?(context: SalesContext): Promise<boolean>;
+  canReadExecution?(context: SalesContext): Promise<boolean>;
   canReadShipping?(context: SalesContext): Promise<boolean>;
   canReadReservationDemand?(context: SalesContext): Promise<boolean>;
   canRecordInvoiceEvidence?(context: SalesContext): Promise<boolean>;

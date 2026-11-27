@@ -35,6 +35,7 @@ export interface SelfSession {
   hasCustomerShipping?: boolean;
   hasCustomerPlanning?: boolean;
   hasCustomerExecution?: boolean;
+  executionStations?: readonly string[];
   installationId?: string;
   authorityScopeId?: string;
 }
@@ -362,6 +363,65 @@ export class IdentityService {
     });
   }
 
+  async setOperatorStation(
+    token: string,
+    input: { accountId: string; station: string; enabled: boolean },
+  ): Promise<void> {
+    if (
+      ![
+        'HEAVY_ROLL_OPENER',
+        'LIGHT_ROLL_HOT',
+        'LIGHT_ROLL_COLD_GALVANIZED',
+        'GUILLOTINE_6M',
+        'GUILLOTINE_3M',
+        'GUILLOTINE_2M',
+        'GUILLOTINE_1M',
+        'ANGLE_SHEAR',
+        'PUNCH',
+        'PLASMA',
+      ].includes(input.station) ||
+      typeof input.enabled !== 'boolean' ||
+      !this.store.setOperatorStation
+    )
+      throw new IdentityError('invalid');
+    const tokenDigest = digest(token);
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, tokenDigest),
+        target = await this.requireAccount(tx, input.accountId);
+      if (
+        input.enabled &&
+        (!target.enabled ||
+          !(await this.store.grants(tx, this.installationId, target.id)).some(
+            (g) =>
+              g.actorRole === 'ACT-OP' &&
+              g.authorityScopeId === this.authorityScopeId &&
+              validUuid(g.customerScope),
+          ))
+      )
+        throw new IdentityError('conflict');
+      await this.store.setOperatorStation!(
+        tx,
+        this.installationId,
+        this.authorityScopeId,
+        target.id,
+        input.station,
+        input.enabled,
+      );
+      await this.store.audit(
+        tx,
+        this.installationId,
+        'GRANT_CHANGED',
+        actor.personId,
+        target.personId,
+        {
+          actorRole: 'ACT-OP',
+          authorityScopeId: this.authorityScopeId,
+          station: input.station,
+          enabled: input.enabled,
+        },
+      );
+    });
+  }
   async disableAccount(token: string, accountId: string): Promise<void> {
     const tokenDigest = digest(token);
     await this.transaction(async (tx) => {
@@ -454,6 +514,15 @@ export class IdentityService {
         hasCustomerShipping: projection.hasCustomerShipping === true,
         hasCustomerPlanning: projection.hasCustomerPlanning === true,
         hasCustomerExecution: projection.hasCustomerExecution === true,
+        executionStations:
+          projection.hasCustomerExecution && this.store.operatorStations
+            ? await this.store.operatorStations(
+                this.installationId,
+                this.authorityScopeId,
+                session.accountId,
+                tx,
+              )
+            : [],
         installationId: this.installationId,
         authorityScopeId: this.authorityScopeId,
       };
@@ -859,6 +928,59 @@ export class IdentityService {
     authenticatedContexts.add(context);
     return context;
   }
+  async operatorStations(
+    actor: ExecutionContext,
+    tx?: TransactionContext,
+  ): Promise<readonly string[]> {
+    const binding = this.issued.get(actor);
+    if (
+      !binding ||
+      actor.actorRole !== 'ACT-OP' ||
+      actor.temporary === true ||
+      !validUuid(actor.customerScope) ||
+      !this.store.executionAccess ||
+      !this.store.operatorStations ||
+      !(await this.store.executionAccess(
+        this.installationId,
+        this.authorityScopeId,
+        binding.digest,
+        binding.accountId,
+        actor.principal.subject,
+        'ACT-OP',
+        [actor.customerScope],
+        tx,
+      ))
+    )
+      return [];
+    return this.store.operatorStations(
+      this.installationId,
+      this.authorityScopeId,
+      binding.accountId,
+      tx,
+    );
+  }
+  async operatorStationAllowed(
+    actor: ExecutionContext,
+    station: string,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    return (await this.operatorStations(actor, tx)).includes(station);
+  }
+  async authorizeExecutionStations(
+    principal: ExecutionBrowserPrincipal,
+    stations: readonly string[],
+    signal?: AbortSignal,
+  ) {
+    if (principal.actorRole !== 'ACT-OP' || stations.length === 0) return;
+    await this.authorizeExecutionReader(principal, [], undefined, signal);
+    const granted = await this.store.operatorStations?.(
+      this.installationId,
+      this.authorityScopeId,
+      principal.accountId,
+    );
+    if (!granted || stations.some((station) => !granted.includes(station)))
+      throw new IdentityError('forbidden');
+  }
 
   async executionCustomers(
     principal: ExecutionBrowserPrincipal,
@@ -941,6 +1063,71 @@ export class IdentityService {
         customerScope: context.customerScope ?? '',
       },
       tx,
+    );
+  }
+
+  /** Owner port for an atomic Sales creation; account and authority come from the live session. */
+  async grantCreatedSalesCustomer(
+    context: ExecutionContext,
+    customerId: string,
+    tx: TransactionContext,
+  ): Promise<boolean> {
+    const issued = this.issued.get(context);
+    if (
+      !issued ||
+      context.actorRole !== 'ACT-SALES' ||
+      context.temporary === true ||
+      !validUuid(context.customerScope) ||
+      !validUuid(customerId) ||
+      context.customerScope === customerId ||
+      !(await this.isCurrent(context, tx))
+    )
+      return false;
+    if (!this.store.hasCustomerGrants) throw new IdentityError('busy');
+    if (
+      await this.store.hasCustomerGrants(this.installationId, this.authorityScopeId, customerId, tx)
+    )
+      return false;
+    const grant: Grant = {
+      actorRole: 'ACT-SALES',
+      authorityScopeId: this.authorityScopeId,
+      customerScope: customerId,
+    };
+    await this.store.setGrant(tx, this.installationId, issued.accountId, grant, true);
+    await this.store.audit(
+      tx,
+      this.installationId,
+      'GRANT_CHANGED',
+      context.principal.subject,
+      context.principal.subject,
+      { ...grant, enabled: true },
+    );
+    return true;
+  }
+
+  async canSeeCreatedSalesCustomer(
+    context: ExecutionContext,
+    customerId: string,
+    tx?: TransactionContext,
+  ): Promise<boolean> {
+    const issued = this.issued.get(context);
+    return (
+      !!issued &&
+      context.actorRole === 'ACT-SALES' &&
+      context.temporary !== true &&
+      validUuid(customerId) &&
+      (await this.store.currentGrant(
+        this.installationId,
+        issued.digest,
+        issued.accountId,
+        context.principal.subject,
+        {
+          actorRole: 'ACT-SALES',
+          authorityScopeId: this.authorityScopeId,
+          customerScope: customerId,
+        },
+        tx,
+      ))
     );
   }
 

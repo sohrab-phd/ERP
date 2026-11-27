@@ -93,11 +93,17 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       `GRANT SELECT,INSERT,UPDATE ON identity.account,identity.session TO ${quotedRole}`,
     );
     await owner.query(`GRANT SELECT,INSERT,DELETE ON identity.role_grant TO ${quotedRole}`);
+    await owner.query(
+      `GRANT SELECT,INSERT,DELETE ON identity.operator_station_grant TO ${quotedRole}`,
+    );
     await owner.query(`GRANT SELECT,INSERT ON identity.security_event TO ${quotedRole}`);
     await owner.query(
-      'TRUNCATE production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
+      'TRUNCATE production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
     );
     await owner.query(`GRANT USAGE ON SCHEMA production TO ${quotedRole}`);
+    await owner.query(
+      `GRANT SELECT,INSERT ON production.station_instruction,production.station_event TO ${quotedRole}`,
+    );
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON production.production_order,production.operation,production.allocation TO ${quotedRole}`,
     );
@@ -121,13 +127,21 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     await owner.query(`GRANT USAGE ON SCHEMA sales TO ${quotedRole}`);
     await owner.query(`GRANT SELECT ON sales.customer TO ${quotedRole}`);
     await owner.query(
+      `GRANT INSERT (installation_id, authority_scope, customer_id, display_name, customer_code) ON sales.customer TO ${quotedRole}`,
+    );
+    await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON sales.sales_order,sales.fulfillment_assessment TO ${quotedRole}`,
+    );
+    await owner.query(`GRANT SELECT,INSERT ON sales.order_review TO ${quotedRole}`);
+    await owner.query(
+      `GRANT UPDATE(decision,decision_reason,decided_at) ON sales.order_review TO ${quotedRole}`,
     );
     await owner.query(`GRANT USAGE ON SCHEMA procurement TO ${quotedRole}`);
     await owner.query(
       `GRANT SELECT,INSERT ON procurement.inbound_arrival,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_received_unit,inventory.inbound_unit_origin TO ${quotedRole}`,
     );
     await owner.query(`GRANT SELECT ON procurement.inbound_physical_code_claim TO ${quotedRole}`);
+    await owner.query(`GRANT SELECT ON procurement.sales_source_specs TO ${quotedRole}`);
     await owner.query(
       `GRANT EXECUTE ON FUNCTION procurement.i2_immutable(),procurement.i2_legacy_identity_guard(),procurement.i2_arrival_complete(),procurement.i2_claim_complete(),inventory.i2_legacy_code_exact(),inventory.i2_origin_complete(),inventory.i2_receiving_stock_matches(uuid,uuid,uuid) TO ${quotedRole}`,
     );
@@ -152,13 +166,13 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     );
     await owner.query('TRUNCATE inventory.reservation_request');
     await owner.query(
-      'TRUNCATE finance.invoice_evidence,sales.make_reference,sales.sales_order,sales.fulfillment_assessment,sales.customer',
+      'TRUNCATE finance.invoice_evidence,sales.make_reference,sales.order_review,sales.sales_order,sales.fulfillment_assessment,sales.customer',
     );
     await owner.query(
       'TRUNCATE inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',
     );
     await owner.query(
-      'TRUNCATE identity.security_event,identity.session,identity.role_grant,identity.account',
+      'TRUNCATE identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
     );
     await owner.query('CREATE SCHEMA IF NOT EXISTS envelope_test');
     await owner.query(

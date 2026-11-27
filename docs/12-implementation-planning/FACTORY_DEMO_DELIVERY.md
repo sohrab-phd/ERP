@@ -12,6 +12,12 @@ approval: null
 
 # Windows factory demonstration
 
+The current development MES round is described in
+[Production Execution development](P5B_MES_DEVELOPMENT.md). The Owner has paused
+ZIP generation during iterative testing. Portable release and clean-machine
+qualification evidence below describes the previous immutable demo, not the new
+development candidate. No new portable release has been generated in this round.
+
 The Owner authorized the demo finishing and distribution work from the integrated
 P5b baseline `175ae8c7e2e2`. The demonstration serves Warehouse, Sales, Planning,
 and individual Operators through the existing PostgreSQL application. It also
@@ -21,6 +27,157 @@ gate and production rollout remain separate.
 
 [Persian installation guide](FACTORY_DEMO_INSTALL_FA.md) and
 [Persian presentation runbook](FACTORY_DEMO_RUNBOOK_FA.md).
+
+## Local receipt review
+
+Use the existing verified Windows runtime files in
+`artifacts/tests/i1-environment`. From the repository root in PowerShell,
+run `.\tools\demo\development.ps1 Install` once. It builds the source, creates a
+separate synthetic development instance and opens `http://127.0.0.1:56310`.
+The installer prints the private `Demo-Accounts.txt` path. Sign in as
+`demo.warehouse` and follow the Persian runbook.
+
+For a new working-tree revision, run `.\tools\demo\development.ps1 Stop` and then
+`.\tools\demo\development.ps1 Start`. Start rebuilds the frontend assets. For an
+empty synthetic ledger, Stop, run `.\tools\demo\development.ps1 Reset` and confirm
+`RESET`, then Start. Ports 56310 and 56449 are for the development instance.
+The Owner has deferred the next ZIP until explicit release approval.
+
+The form uses the frozen Procurement calendar profile for both the picker and
+manual validation. Its local Vazirmatn 33.003 WOFF2 is bundled with the SIL Open
+Font License. Conditional fields follow the existing order relationship,
+catalogue and quantity rules. [Vazirmatn release](https://github.com/rastikerdar/vazirmatn/releases/tag/v33.003).
+
+## Local Sales review
+
+Use Stop and Start to load this revision. The development launcher applies the
+versioned database changes on startup and keeps the existing demo records.
+
+### Scenario 1
+
+Sales enters an editable customer order, reviews material, selects the supply
+method and approves after one review. The approval records the order and its
+MAKE assessment inside one Sales transaction and one auditable command outcome.
+During an uncertain response the browser retains the encrypted request in the
+same tab. Reopen Sales with the original account and customer, then use
+**پیگیری با همان درخواست**. A definitive rejection keeps the demand available
+for correction. A recovered approval reads the authoritative saved order.
+
+Quantity by piece and exact dimensions in millimeters are stored as structured
+order-line fields alongside optional grade and delivery instructions. Sheet
+requires thickness, width and length. Coil requires thickness and width, with
+length optional. Angle and Beam accept a length and the technical description
+records the requested section. Other uses the technical description. Existing
+weight-based orders retain their stored kilogram quantity. The existing immutable
+JSONB records accommodate both shapes without a schema change.
+
+The Sales material view uses inventory-unit identity, source receipt codes and
+specifications, current location reference and eligible available kilograms.
+The lookup is scoped to authorized Sales and the selected customer. Planning
+sees piece requirements and advisory nominations with observed availability.
+An approved piece order carries unresolved mass requirements. Planning can
+record a separate technical input-weight basis. Piece-based STOCK still has no
+piece-to-unit matching policy. Legacy kilogram workflows remain available.
+
+- Sales follows customer selection, demand details, supply review and explicit
+  decision. A new customer requires a name and a unique normalized code. The
+  creation transaction grants the creator access only to the new customer.
+- Sales product categories remain structural. A requested product name, optional
+  proposed code and technical specifications are saved in the demand line and
+  forwarded with its multiline description. These are customer requirements.
+  A shared approved SKU catalogue and its approval workflow are open decisions.
+- For MAKE, Sales can look for permitted source units by type and exact UUID.
+  The assessment stores the proposed units and observed available kg as
+  evidence. Planning sees the customer specification and latest eligibility.
+  Inventory quantity, reservations, allocations and issues are changed only by
+  their existing commands. Sales inventory details remain bounded by customer
+  scope and the authorized Sales projection.
+- Sales can record a reason and decline an unconfirmed order commercially.
+  Technical, material and capacity referrals go to the customer's Planning queue.
+  Planning records a reasoned feasibility result. Sales still owns the approval
+  decision, which requires existing assessment evidence and a resolved referral.
+  Declined demands and referral evidence are retained. Confirmed orders are
+  outside this decline action.
+
+## Local Production Planning review
+
+Planning has customer-scoped workbench views for approved MAKE demand,
+technical referrals, unreleased orders, released orders and orders in execution.
+The default incoming MAKE view discovers demands from all customers with a
+current exact ACT-PLAN grant. Opening a result establishes the exact customer
+scope for its detail and commands. The remaining views keep the explicit
+customer filter. Released list results include their saved route, and lookup
+errors use a read-specific status message.
+
+Open a demand to review customer requirements and Sales proposals. Resume a
+related production order if applicable. Initial guided creation checks for an
+unfinished order under the Sales-demand lock. Creating a separate order for the
+same line is an explicit choice. This view does not calculate remaining split
+demand.
+
+The five progress markers sit within three tasks: order and route, materials,
+and preparation for operators. Eligible Sales-nominated units are checked in
+one scoped lookup and can be selected without a second inventory search.
+Unavailable proposals remain visible as historical evidence. Manual inventory
+search stays available for unproposed or replacement materials.
+Routine creation, route saving and material assignment use direct actions.
+The guided client supplies the observed route version when saving or releasing
+and the observed unit and whole weight when issuing. These values are checked
+under the relevant locks. Consequential confirmations explain the specific
+effect. An uncertain request keeps its encrypted payload and idempotency key
+for recovery in the same tab and customer scope. The order view reopens only
+after current authorization and a fresh read.
+
+Dimensional Sales demand retains its requested pieces and dimensions. Planning
+records a separate, exact input weight and a documented technical basis before
+creating a production order from that demand. This value is a manual plan.
+Density, yields and nesting are outside the current catalogue and are not
+inferred. Legacy kilogram demand follows its existing workflow.
+
+`AllocateProductionMaterial` records an allocation and its selected inventory
+unit atomically. An attached allocation is a plan. Physical issue exclusively
+commits the entire unit to the production order. For example, an allocation of
+110 kg can issue a 500 kg Coil. The 390 kg difference is not available inventory.
+Consumption, reusable remainder and scrap come from actual production evidence.
+The existing operator and disposition workflows retain ownership of those facts.
+Release does not require material assignment first and does not start execution.
+A released order with a saved, unstarted route and fully issued active
+allocations displays readiness for operator handoff once the documented input
+basis, when present, is covered. Readiness is derived. The existing operator
+queue and predecessor checks are unchanged, and supplementary materials remain
+a separate optional action.
+
+### Final Planning remediation evidence
+
+The Released workbench error originated in a successful list response whose
+summary omitted the route expected by the renderer. Exact and related lookups
+now expose the same saved route. Read failures use retrieval-specific messages.
+The previous generic transport message incorrectly described a read or render
+failure as a potentially unknown write.
+
+Read-only examination of the Owner's existing released order confirmed a
+three-station route, one 110 kg allocation and an active 500 kg whole-unit issue.
+Its approved MAKE command had an empty payload, and neither of the other two
+draft assessments contained a nomination. This historical demand therefore
+has no recorded Sales source proposal to display. The related Sales identifier
+also differs from the transposed identifier in the supplied directive.
+The original approval and material records were preserved.
+
+Browser verification covered direct nomination, independent selection and
+replacement while retaining the original Sales evidence. Measured material
+task actions were 1, 5 and 6 respectively. The direct path used the existing
+documented input-weight basis without re-entering it. The other two paths each
+required one inventory search. All three used one allocation action with no
+additional confirmation page. Release and physical issue retained their
+individual consequence reviews.
+
+Verification passed 412 unit tests, the 34 affected PostgreSQL tests and a
+10-test final Planning/security rerun, plus Planning, Sales and full P5b
+Chromium rehearsals. Read-only live Chromium verified the Owner's saved order
+through Released list, exact identifier and related demand with zero business
+commands. The complete PostgreSQL integration suite was not run in this round.
+Evidence is under ignored `artifacts/tests/factory-demo/planning-remediation*`
+and `planning-owner-readonly`.
 
 ## Distribution and isolation
 

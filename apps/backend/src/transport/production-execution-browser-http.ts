@@ -24,15 +24,15 @@ const kinds: readonly ExecutionBrowserReadKind[] = [
   'activity/query',
 ];
 const operatorCommands = [
-  'StartProductionOrder',
-  'CompleteOperationPartial',
-  'CompleteProductionOrder',
-  'RecordStationEntry',
-  'DeclareStationCompletion',
-  'StartProductionOperation',
-  'CompleteProductionOperation',
+  'BeginStationInstruction',
+  'ConfirmStationInstruction',
+  'BlockStationInstruction',
 ];
-const managerCommands = ['CompleteProductionOrder', 'CloseProductionOrder'];
+const managerCommands = [
+  'CompleteProductionOrder',
+  'CloseProductionOrder',
+  'ResolveStationInstruction',
+];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);
   if (
@@ -134,7 +134,10 @@ export function createProductionExecutionBrowserHandler(ports: {
         respond(response, 405, { error: 'method-not-allowed' });
         return;
       }
-      if (kind === 'customers/query') {
+      if (
+        kind === 'customers/query' ||
+        (kind === 'work/query' && request.headers['x-customer-id'] === undefined)
+      ) {
         if (request.headers['x-customer-id'] !== undefined) throw new IdentityError('forbidden');
       } else {
         if (!uniqueHeader(request, 'x-customer-id') || !validUuid(request.headers['x-customer-id']))
@@ -174,6 +177,16 @@ export function createProductionExecutionBrowserHandler(ports: {
           controller.signal,
         );
         const result = await ports.command(JSON.stringify(input), actor);
+        if (
+          result.status === 'completed' &&
+          result.result.outcome === 'accepted' &&
+          typeof result.result.data?.station === 'string'
+        )
+          await ports.identity.authorizeExecutionStations(
+            principal,
+            [result.result.data.station],
+            controller.signal,
+          );
         await ports.identity.authorizeExecutionReader(
           principal,
           [customer!],

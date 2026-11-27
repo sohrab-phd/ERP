@@ -3,7 +3,7 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { withDatabase } from '../support/database-fixture.js';
 import { completed } from '../support/receipt-harness.js';
-import { productionApp } from '../support/production-harness.js';
+import { productionMesRegressionApp } from '../support/production-mes-regression-harness.js';
 
 function sqlState(code: string) {
   return (error: unknown): boolean =>
@@ -12,9 +12,10 @@ function sqlState(code: string) {
 
 void test('runtime cannot insert already-advanced production lifecycles or alter pinned bindings', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare();
+      completed(await h.run(h.begin(p.ops[0]!), h.operator), 'accepted');
       await assert.rejects(
         db.runtime.query(
           "INSERT INTO production.production_order(installation_id,authority_scope,customer_id,order_id,sales_order_id,item_id,record,state) SELECT installation_id,authority_scope,customer_id,$2::uuid,sales_order_id,item_id,record||jsonb_build_object('id',$2::uuid::text,'state','IN_PROGRESS'),'IN_PROGRESS' FROM production.production_order WHERE order_id=$1",
@@ -82,7 +83,7 @@ void test('runtime cannot insert already-advanced production lifecycles or alter
         ).rows[0]?.n,
         1,
       );
-      completed(await h.run(h.complete(p.ops[0]!, p.source).input), 'accepted');
+      completed(await h.run(h.confirm(p.ops[0]!, p.source), h.operator), 'accepted');
     } finally {
       await h.app.stop();
     }
@@ -90,10 +91,10 @@ void test('runtime cannot insert already-advanced production lifecycles or alter
 
 void test('source facts, route snapshots, product batches and MAKE links retain database immutability and least privilege', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare();
-      completed(await h.run(h.complete(p.ops[0]!, p.source).input), 'accepted');
+      completed(await h.run(h.confirm(p.ops[0]!, p.source), h.operator), 'accepted');
       const protectedTables = [
         'production.source_fact',
         'production.route_snapshot',
@@ -164,7 +165,7 @@ void test('source facts, route snapshots, product batches and MAKE links retain 
   }));
 void test('missing or null JSON identity bindings fail even at legal initial production states', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare();
       for (const record of [

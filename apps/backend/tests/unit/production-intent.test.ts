@@ -33,6 +33,7 @@ void test('Planning recovery preserves every exact envelope/key and authenticate
     ['DraftProductionOrder', { salesOrderId: randomUUID(), itemId: randomUUID() }],
     ['PlanProductionOrder', { route: planningRoute(['PUNCH', 'PUNCH', 'PLASMA']) }],
     ['ReleaseProductionOrder', {}],
+    ['ReleaseProductionOrder', { expectedRouteVersion: 1 }],
     [
       'PlanMaterialAllocation',
       { productionOrderId: randomUUID(), kg: '9007199254740993.123456789012345678' },
@@ -68,7 +69,7 @@ void test('Planning encryption rejects unsupported roles, paths, fields, command
     { body: JSON.stringify({ ...b, command: 'StartProductionOrder' }) },
     { body: JSON.stringify({ ...b, idempotency_key: 'fresh-key' }) },
     { body: JSON.stringify({ ...b, preconditions: { routeVersion: 1 } }) },
-    { body: JSON.stringify({ ...b, payload: { expectedRouteVersion: 1 } }) },
+    { body: JSON.stringify({ ...b, payload: { expectedRouteVersion: -1 } }) },
     { body: JSON.stringify({ ...b, target: { kind: 'production-operation', id: randomUUID() } }) },
   ])
     await assert.rejects(

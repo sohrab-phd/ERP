@@ -932,11 +932,6 @@ export function createShipping(deps: ShippingDependencies) {
                 ? 'سابقه بسته بازشده حفظ می‌شود؛ برای بسته‌بندی دوباره باید بسته جدید بسازید.'
                 : 'اطلاعات را پیش از ارسال فرمان بررسی کنید.';
     confirmRegion.append(node('p', warning));
-    const ack = node('input');
-    ack.type = 'checkbox';
-    const label = node('label', 'اطلاعات و محدودیت این عملیات را بررسی کردم. ');
-    label.prepend(ack);
-    confirmRegion.append(label);
     const cancel = button('انصراف از تأیید', () => {
       confirmation = undefined;
       confirmRegion.hidden = true;
@@ -945,11 +940,6 @@ export function createShipping(deps: ShippingDependencies) {
     const confirm = button(
       'تأیید نهایی ' + actionNames[command],
       async () => {
-        if (!ack.checked) {
-          notice('ابتدا تأیید بررسی اطلاعات را علامت بزنید.', true);
-          ack.focus();
-          return;
-        }
         const active = confirmation,
           selectedCustomer = customer;
         if (!active || !selectedCustomer || deps.writeBlocked()) return;

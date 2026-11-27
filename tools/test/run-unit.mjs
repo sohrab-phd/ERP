@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import '../build/operator-assets.mjs';
 const files = [
   'apps/backend/dist/tests/unit/production-execution-ui.test.js',
   'apps/backend/dist/tests/unit/production-execution-intent.test.js',
@@ -23,6 +24,7 @@ const files = [
   'apps/backend/dist/tests/unit/receipt.test.js',
   'apps/backend/dist/tests/unit/purchase.test.js',
   'apps/backend/dist/tests/unit/inbound-values.test.js',
+  'apps/backend/dist/tests/unit/jalali-picker.test.js',
   'apps/backend/dist/tests/unit/receiving.test.js',
   'apps/backend/dist/tests/unit/receiving-projection.test.js',
   'apps/backend/dist/tests/unit/invoice-evidence.test.js',

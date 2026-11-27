@@ -514,10 +514,9 @@ export function p4dActions(cdp) {
           ? 'ساخت محموله جدید برای این سفارش'
           : names[command],
     );
-    await waitFor(confirmRegion + ' input[type=checkbox]');
+    await waitFor(confirmRegion + ' button[type=button]');
   }
-  async function confirm(command, ack = true) {
-    if (ack) await click(confirmRegion + ' input[type=checkbox]');
+  async function confirm(command) {
     await text('تأیید نهایی ' + names[command], confirmRegion);
     await idle();
   }
@@ -637,8 +636,6 @@ async function runChromium() {
         async function execute(command) {
           const before = (await a.log()).filter((r) => r.path.endsWith('/commands')).length;
           await a.prepare(command);
-          assert.equal((await a.log()).filter((r) => r.path.endsWith('/commands')).length, before);
-          await a.confirm(command, false);
           assert.equal((await a.log()).filter((r) => r.path.endsWith('/commands')).length, before);
           await a.confirm(command);
           const row = await a.last('/shipping/v1/commands');

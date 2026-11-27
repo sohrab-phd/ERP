@@ -29,6 +29,22 @@ export async function p5aUntil(work, message, timeout = 15000) {
   }
   throw Error(message);
 }
+
+export async function openLegacySalesDraft(cdp, click) {
+  await p5aUntil(
+    () =>
+      cdp.evaluate("Boolean(document.querySelector('#sales-new-order')?.getClientRects().length)"),
+    'Expected the new Sales order entry action',
+  );
+  const selector = await cdp.evaluate(`(() => {
+    const legacy = document.getElementById('sales-new-legacy-order');
+    if (!legacy) return '#sales-new-order';
+    const disclosure = legacy.closest('details');
+    if (disclosure) disclosure.open = true;
+    return '#sales-new-legacy-order';
+  })()`);
+  await click(selector);
+}
 class DevTools {
   constructor(socket) {
     this.socket = socket;
@@ -256,9 +272,13 @@ async function attachP5aOwnerBrowser(origin, output) {
     throw error;
   }
 }
-export async function startP5aBrowser(origin, logDirectory = output) {
+export async function startP5aBrowser(
+  origin,
+  logDirectory = output,
+  { attachOwnerBrowser = true } = {},
+) {
   const output = logDirectory;
-  const attached = await attachP5aOwnerBrowser(origin, output);
+  const attached = attachOwnerBrowser && (await attachP5aOwnerBrowser(origin, output));
   if (attached) return attached;
   const executable = [
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -403,6 +423,8 @@ export function p5aActions(cdp) {
     await pause(60);
   }
   const action = (name, id) => click(`[data-action="p5a-${name}"]${id ? `[data-id="${id}"]` : ''}`);
+  const showsAction = (name, id) =>
+    visible(`[data-action="p5a-${name}"]${id ? `[data-id="${id}"]` : ''}`);
   async function login(username = 'sales.plan') {
     await wait('#username');
     await value('#username', username);
@@ -415,27 +437,101 @@ export function p5aActions(cdp) {
     await idle();
   }
   async function customer(id) {
+    for (
+      let step = 0;
+      step < 2 && !(await showsAction('select-customer', id)) && (await showsAction('workbench'));
+      step++
+    ) {
+      await action('workbench');
+      await idle();
+    }
     await action('select-customer', id);
     await idle();
   }
   async function demand(id) {
+    if (!(await showsAction('select-demand', id))) {
+      if (await visible('.planning-steps')) {
+        await action('workbench');
+        await idle();
+      }
+      if (await showsAction('tab-demands')) {
+        await action('tab-demands');
+        await idle();
+      }
+    }
     await action('select-demand', id);
     await idle();
   }
   async function order(id) {
-    await value('#production-production-order-id', id);
-    await click('[data-action="production-production-order-id-search"]');
-    await idle();
+    const search = async () => {
+      await value('#production-production-order-id', id);
+      await click('[data-action="production-production-order-id-search"]');
+      await idle();
+    };
+    if (await visible('.planning-steps')) {
+      await action('workbench');
+      await idle();
+    }
+    if (await showsAction('tab-planning')) {
+      for (const tab of ['tab-planning', 'tab-released', 'tab-execution']) {
+        await action(tab);
+        await idle();
+        await search();
+        if (await showsAction('select-order', id)) break;
+      }
+    } else await search();
     await action('select-order', id);
     await idle();
   }
   async function confirm() {
-    await wait('#p5a-confirm-ack');
-    await click('#p5a-confirm-ack');
+    await wait('[data-action=p5a-confirm]');
+    if (await visible('#p5a-confirm-ack')) await click('#p5a-confirm-ack');
     await action('confirm');
     await idle();
   }
+  async function commit(name, id) {
+    await action(name, id);
+    await idle();
+    if (await visible('[data-action=p5a-confirm]')) await confirm();
+  }
   const log = () => cdp.evaluate('window.__p5a.log');
+  async function prepareMaterial(unitId, kg) {
+    const guided = await visible('.planning-steps');
+    if (!guided) await commit('release-order');
+    if (
+      !(await visible('#production-material-unit-id')) &&
+      !(await visible('#p5a-proposed-materials'))
+    ) {
+      if (await visible('[data-action=p5a-stage-material]')) await action('stage-material');
+      else await action('materials');
+    }
+    if (await visible('#p5a-proposed-materials')) {
+      const correctPreselection = await cdp.evaluate(`(() => {
+        const unitId = ${JSON.stringify(unitId)};
+        const nominated = [...document.querySelectorAll('#p5a-proposed-materials article')]
+          .find((row) => row.textContent.includes(unitId));
+        const code = nominated?.querySelector('strong')?.textContent;
+        const editor = document.getElementById('p5a-allocation-editor');
+        return !!nominated && !!editor && (editor.textContent.includes(unitId) ||
+          !!code && [...editor.querySelectorAll('bdi')].some((value) => value.textContent === code));
+      })()`);
+      if (await showsAction('use-proposal', unitId)) await action('use-proposal', unitId);
+      else if (!(correctPreselection && (await visible('#p5a-allocation-kg')))) {
+        await action('open-inventory');
+        await action('select-material', unitId);
+      }
+    } else await action('select-material', unitId);
+    await wait('#p5a-allocation-kg');
+    await value('#p5a-allocation-kg', kg);
+    await commit('plan-allocation');
+    const allocation = (await log()).findLast(({ input }) =>
+      ['PlanMaterialAllocation', 'AllocateProductionMaterial'].includes(input?.command),
+    ).input;
+    if (guided) {
+      await commit('release-order');
+    } else await commit('assign', allocation.target.id);
+    await commit('issue', allocation.target.id);
+  }
   const api = (route, input, customerId) =>
     cdp.evaluate(
       `(async()=>{const self=await(await fetch('/ui-api/identity/session',{headers:{'x-erp-browser':'1'}})).json();const r=await fetch(${JSON.stringify('/ui-api/production/v1/' + route)},{method:'POST',headers:{'x-erp-browser':'1','x-erp-csrf':self.browser.csrf,'content-type':'application/json',...${JSON.stringify(customerId ? { 'x-customer-id': customerId } : {})}},body:${JSON.stringify(JSON.stringify(input))}});return{status:r.status,body:await r.json()};})()`,
@@ -447,11 +543,13 @@ export function p5aActions(cdp) {
     value,
     idle,
     action,
+    commit,
     login,
     customer,
     demand,
     order,
     confirm,
+    prepareMaterial,
     log,
     api,
   };

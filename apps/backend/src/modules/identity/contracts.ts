@@ -45,6 +45,26 @@ export type SecurityEvent =
   | 'GRANT_CHANGED'
   | 'PASSWORD_CHANGED';
 export interface IdentityStore {
+  setOperatorStation?(
+    tx: TransactionContext,
+    installation: string,
+    authority: string,
+    accountId: string,
+    station: string,
+    enabled: boolean,
+  ): Promise<void>;
+  operatorStations?(
+    installationId: string,
+    authorityScopeId: string,
+    accountId: string,
+    tx?: TransactionContext,
+  ): Promise<readonly string[]>;
+  hasCustomerGrants?(
+    installation: string,
+    authority: string,
+    customerId: string,
+    tx: TransactionContext,
+  ): Promise<boolean>;
   planningCustomers?(
     installation: string,
     authority: string,
@@ -190,7 +210,7 @@ export interface IdentityStore {
     event: SecurityEvent,
     actorPerson?: string,
     targetPerson?: string,
-    details?: Partial<Grant> & { enabled?: boolean },
+    details?: Partial<Grant> & { enabled?: boolean; station?: string },
   ): Promise<void>;
 }
 export class IdentityError extends Error {

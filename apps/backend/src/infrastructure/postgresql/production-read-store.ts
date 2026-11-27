@@ -4,6 +4,7 @@ import type {
   ProductionReadStore,
   ProductionOrder,
   ProductionOperation,
+  StationInstructionRevision,
   MaterialAllocation,
   ProductionReferralRead,
 } from '../../modules/production/index.js';
@@ -15,19 +16,37 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
+  async relatedOrders(ctx: ProductionReadContext, salesOrderIds: readonly string[]) {
+    return (
+      await transactionClient(ctx.transaction).query<{
+        salesOrderId: string;
+        id: string;
+        itemId: string;
+        state: string;
+      }>(
+        `SELECT sales_order_id AS "salesOrderId",order_id AS id,item_id AS "itemId",state
+       FROM (SELECT sales_order_id,order_id,item_id,state,
+                    row_number() OVER(PARTITION BY sales_order_id ORDER BY (state IN ('CLOSED','COMPLETED')),order_id) AS position
+             FROM production.production_order
+             WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=ANY($4::uuid[])) o
+       WHERE position<=9 ORDER BY sales_order_id,position`,
+        [...scope(ctx), salesOrderIds],
+      )
+    ).rows;
+  }
   async list(ctx: ProductionReadContext, input: ProductionReadInput, afterId?: string) {
     const f = input.filters;
     return (
       await transactionClient(ctx.transaction).query<{ record: ProductionOrder }>(
         `SELECT record FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3
        AND ($4::uuid IS NULL OR order_id=$4) AND ($5::uuid IS NULL OR sales_order_id=$5) AND ($6::uuid IS NULL OR item_id=$6)
-       AND ($7::text IS NULL OR state=$7) AND ($8::uuid IS NULL OR order_id>$8) ORDER BY order_id LIMIT $9`,
+       AND ($7::text[] IS NULL OR state=ANY($7)) AND ($8::uuid IS NULL OR order_id>$8) ORDER BY order_id LIMIT $9`,
         [
           ...scope(ctx),
           f.productionOrderId ?? null,
           f.orderId ?? null,
           f.itemId ?? null,
-          f.state ?? null,
+          f.states ?? (f.state ? [f.state] : null),
           afterId ?? null,
           input.limit + 1,
         ],
@@ -44,8 +63,14 @@ export class PostgresProductionReadStore implements ProductionReadStore {
   }
   async operations(ctx: ProductionReadContext, ids: readonly string[]) {
     return (
-      await transactionClient(ctx.transaction).query<{ record: ProductionOperation }>(
-        'SELECT record FROM production.operation WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND operation_id=ANY($4::uuid[]) LIMIT 17',
+      await transactionClient(ctx.transaction).query<{
+        record: ProductionOperation & { instruction?: StationInstructionRevision };
+      }>(
+        `SELECT op.record || coalesce((SELECT jsonb_build_object('instruction',s.instruction || jsonb_build_object('revision',s.revision))
+         FROM production.station_instruction s WHERE (s.installation_id,s.authority_scope,s.customer_id,s.order_id,s.operation_id)=
+         (op.installation_id,op.authority_scope,op.customer_id,op.order_id,op.operation_id) ORDER BY s.revision DESC LIMIT 1),'{}'::jsonb) AS record
+         FROM production.operation op WHERE op.installation_id=$1 AND op.authority_scope=$2 AND op.customer_id=$3
+         AND op.operation_id=ANY($4::uuid[]) LIMIT 17`,
         [...scope(ctx), ids],
       )
     ).rows.map((r) => r.record);

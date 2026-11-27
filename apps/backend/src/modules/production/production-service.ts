@@ -23,9 +23,12 @@ import {
 } from '@navard/shared-kernel';
 import {
   stations,
+  routePredecessor,
+  routeLeaf,
   type Station,
   type ProductionContext,
   type ProductionOrder,
+  type PlanningMaterialBasis,
   type ProductionOperation,
   type MaterialAllocation,
   type ProductionFact,
@@ -35,7 +38,26 @@ import {
   type ProductionPolicy,
   type ProductionBatch,
   type ProductionOutput,
+  type StationInstruction,
+  type StationInstructionRevision,
+  type ProductionMaterial,
 } from './contracts.js';
+const instructionCommands = [
+  'SetStationInstruction',
+  'BeginStationInstruction',
+  'ConfirmStationInstruction',
+  'BlockStationInstruction',
+  'ResolveStationInstruction',
+];
+const stationBlocks = [
+  'MATERIAL_MISMATCH',
+  'MACHINE_FAILURE',
+  'INCOMPLETE_INSTRUCTION',
+  'SPECIFICATION_INFEASIBLE',
+  'TECHNICAL',
+  'QUALITY',
+  'OTHER',
+];
 const orderCommands = [
   'DraftProductionOrder',
   'PlanProductionOrder',
@@ -46,6 +68,7 @@ const orderCommands = [
   'CloseProductionOrder',
 ];
 const allocationCommands = [
+  'AllocateProductionMaterial',
   'PlanMaterialAllocation',
   'AssignMaterialAllocation',
   'IssueAllocatedMaterial',
@@ -57,6 +80,7 @@ const operationCommands = [
   'RecordStationEntry',
   'RecordStationReferral',
   'DeclareStationCompletion',
+  ...instructionCommands,
 ];
 export const productionCommands = [...orderCommands, ...allocationCommands, ...operationCommands];
 const commands = productionCommands;
@@ -80,6 +104,9 @@ export function productionRole(command: string): 'ACT-PLAN' | 'ACT-OP' {
     'CompleteProductionOperation',
     'RecordStationEntry',
     'DeclareStationCompletion',
+    'BeginStationInstruction',
+    'ConfirmStationInstruction',
+    'BlockStationInstruction',
   ].includes(command)
     ? 'ACT-OP'
     : 'ACT-PLAN';
@@ -112,6 +139,36 @@ function exactKg(value: unknown): string {
   const fraction = (amount % scale).toString().padStart(18, '0').replace(/0+$/u, '');
   return (amount / scale).toString() + (fraction ? '.' + fraction : '');
 }
+function planningMaterialBasis(value: unknown): PlanningMaterialBasis {
+  if (value === undefined)
+    reject('GUARD_STATE', 'Dimensional demand requires a documented planned input weight');
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    reject('GUARD_INVARIANT', 'Invalid planned input material basis');
+  const raw = value as JsonObject;
+  exact(raw, ['plannedInputKg', 'basis']);
+  const basis = raw.basis;
+  if (
+    typeof basis !== 'string' ||
+    !basis.trim() ||
+    !validUnicode(basis) ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(basis) ||
+    [...basis].length > 1000 ||
+    Buffer.byteLength(basis) > 3000
+  )
+    reject('GUARD_INVARIANT', 'A valid technical basis is required for planned input weight');
+  return { plannedInputKg: exactKg(raw.plannedInputKg), basis: basis.trim() };
+}
+function checkRouteVersion(expected: unknown, current: number): void {
+  if (expected === undefined) return;
+  if (
+    typeof expected !== 'number' ||
+    !Number.isInteger(expected) ||
+    expected < 0 ||
+    expected > 2147483647
+  )
+    reject('GUARD_INVARIANT', 'Invalid expected route revision');
+  if (expected !== current) reject('GUARD_CONFLICT', 'Production route revision changed');
+}
 function frozen<T>(value: T): T {
   return freezeJson(parseBoundedJson(canonicalJson(value as JsonObject))) as T;
 }
@@ -143,6 +200,95 @@ function ids(value: JsonValue | undefined): readonly string[] {
     reject('GUARD_INVARIANT', 'Duplicate Production identity');
   return result;
 }
+function stationText(value: unknown, max = 480): string {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    !validUnicode(value) ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value) ||
+    [...value].length > max
+  )
+    reject('GUARD_INVARIANT', 'Invalid work instruction text');
+  return value.trim();
+}
+function pieceCount(value: unknown): string {
+  if (typeof value !== 'string' || !/^[1-9][0-9]{0,19}$/u.test(value) || value.endsWith('\n'))
+    reject('GUARD_INVARIANT', 'Invalid observed or expected piece count');
+  return value;
+}
+function instructionVersion(value: unknown, allowZero = false): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < (allowZero ? 0 : 1) ||
+    value > 2147483647
+  )
+    reject('GUARD_INVARIANT', 'Invalid work instruction revision');
+  return value;
+}
+function parseStationInstruction(value: JsonValue | undefined): StationInstruction {
+  if (value === undefined) reject('GUARD_INVARIANT', 'Work instruction required');
+  const raw = object(value);
+  exact(raw, ['description', 'mode', 'input', 'maxInputKg', 'output', 'notes']);
+  const { mode } = raw;
+  if ((mode !== 'PROCESS' && mode !== 'TRANSFORM') || raw.input === undefined)
+    reject('GUARD_INVARIANT', 'Invalid work instruction mode or source');
+  const input = object(raw.input);
+  exact(input, ['kind', 'unitIds']);
+  if (
+    (input.kind !== 'ISSUED' && input.kind !== 'PREDECESSOR') ||
+    (input.kind === 'PREDECESSOR' && input.unitIds !== undefined)
+  )
+    reject('GUARD_INVARIANT', 'Work instruction source is invalid');
+  const unitIds = input.unitIds === undefined ? undefined : ids(input.unitIds);
+  if (unitIds && (!unitIds.length || unitIds.length > 16))
+    reject('GUARD_INVARIANT', 'Invalid original material selection');
+  if (mode === 'TRANSFORM' && (raw.output === undefined || raw.maxInputKg === undefined))
+    reject('GUARD_INVARIANT', 'Transformation needs an input limit and approved output');
+  if (mode === 'PROCESS' && raw.maxInputKg !== undefined)
+    reject('GUARD_INVARIANT', 'Processing without transformation has no consumption authorization');
+  const result: StationInstruction = {
+    mode,
+    description: stationText(raw.description),
+    input: { kind: input.kind, ...(unitIds ? { unitIds } : {}) },
+    ...(raw.notes !== undefined ? { notes: stationText(raw.notes) } : {}),
+    ...(raw.maxInputKg !== undefined ? { maxInputKg: exactKg(raw.maxInputKg) } : {}),
+  };
+  if (raw.output === undefined) return result;
+  const output = object(raw.output);
+  exact(output, ['kind', 'description', 'dimensionsMm', 'pieces', 'locationId']);
+  const { kind, locationId } = output;
+  if (typeof kind !== 'string' || !['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'].includes(kind))
+    reject('GUARD_INVARIANT', 'Invalid approved output kind');
+  if (locationId !== undefined) id(locationId);
+  const dimensionsMm: NonNullable<StationInstruction['output']>['dimensionsMm'] = {};
+  if (output.dimensionsMm !== undefined) {
+    const dimensions = object(output.dimensionsMm);
+    exact(dimensions, ['thickness', 'width', 'length']);
+    for (const key of ['thickness', 'width', 'length'] as const) {
+      const amount = dimensions[key];
+      if (amount === undefined) continue;
+      if (
+        typeof amount !== 'string' ||
+        !/^(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,6})?$/u.test(amount) ||
+        amount.endsWith('\n') ||
+        !/[1-9]/u.test(amount)
+      )
+        reject('GUARD_INVARIANT', 'Invalid output dimensions in millimetres');
+      dimensionsMm[key] = amount;
+    }
+  }
+  return {
+    ...result,
+    output: {
+      kind,
+      description: stationText(output.description),
+      ...(Object.keys(dimensionsMm).length ? { dimensionsMm } : {}),
+      ...(output.pieces !== undefined ? { pieces: pieceCount(output.pieces) } : {}),
+      ...(locationId !== undefined ? { locationId } : {}),
+    },
+  };
+}
 function snapshot(supplied: ProductionContext): ProductionContext {
   validateContext(supplied.actor);
   const actor =
@@ -160,9 +306,12 @@ function snapshot(supplied: ProductionContext): ProductionContext {
 }
 function publicRecord(
   value: ProductionOrder | ProductionOperation | MaterialAllocation,
+  planning = false,
 ): JsonObject {
   const record = Object.fromEntries(
-    Object.entries(value).filter(([name]) => name !== 'orderBinding'),
+    Object.entries(value).filter(
+      ([name]) => name !== 'orderBinding' && (planning || name !== 'materialBasis'),
+    ),
   );
   return frozen<JsonObject>(record);
 }
@@ -182,6 +331,17 @@ interface ReleaseAdmission {
 }
 /** Production source/lifecycle owner. Inventory alone performs identity and quantity mutations. */
 export class ProductionService {
+  private readonly stationResultAdmissions = new WeakMap<
+    TransactionContext,
+    { actor: ExecutionContext; request: string }
+  >();
+  stationDispositionAllowed(ctx: ProductionContext): boolean {
+    const admission = this.stationResultAdmissions.get(ctx.transaction);
+    return (
+      admission?.actor === ctx.actor &&
+      admission.request === canonicalJson(ctx.request as unknown as JsonObject).toString('utf8')
+    );
+  }
   private readonly admissions = new WeakMap<TransactionContext, Admission>();
   private readonly releases = new WeakMap<TransactionContext, ReleaseAdmission>();
   constructor(
@@ -197,12 +357,60 @@ export class ProductionService {
       type: 'array' as const,
       element: { type: 'object' as const, fields },
     });
+    const fields = (value: Record<string, FieldShape>) => ({
+      type: 'object' as const,
+      fields: value,
+    });
     const shapes: Record<string, Record<string, FieldShape>> = {
-      DraftProductionOrder: { salesOrderId: scalar, itemId: scalar },
-      PlanProductionOrder: { route: record({ id: scalar, station: scalar }) },
+      DraftProductionOrder: {
+        salesOrderId: scalar,
+        itemId: scalar,
+        initialOnly: scalar,
+        materialBasis: { type: 'object', fields: { plannedInputKg: scalar, basis: scalar } },
+      },
+      PlanProductionOrder: {
+        route: record({ id: scalar, station: scalar, branchId: scalar }),
+        branches: record({ id: scalar, name: scalar, requestedPieces: scalar }),
+        expectedRouteVersion: scalar,
+      },
+      ReleaseProductionOrder: { expectedRouteVersion: scalar },
       PlanMaterialAllocation: { productionOrderId: scalar, kg: scalar },
+      AllocateProductionMaterial: { productionOrderId: scalar, unitId: scalar, kg: scalar },
       AssignMaterialAllocation: { unitId: scalar },
+      IssueAllocatedMaterial: { expectedUnitId: scalar, expectedPhysicalKg: scalar },
       RecordStationReferral: { nextOperationId: scalar },
+      SetStationInstruction: {
+        expectedRevision: scalar,
+        instruction: fields({
+          description: scalar,
+          mode: scalar,
+          input: fields({ kind: scalar, unitIds: arr }),
+          maxInputKg: scalar,
+          notes: scalar,
+          output: fields({
+            kind: scalar,
+            description: scalar,
+            pieces: scalar,
+            locationId: scalar,
+            dimensionsMm: fields({ thickness: scalar, width: scalar, length: scalar }),
+          }),
+        }),
+      },
+      BeginStationInstruction: { revision: scalar },
+      ConfirmStationInstruction: {
+        revision: scalar,
+        inputs: record({ unitId: scalar, kg: scalar }),
+        output: fields({ kg: scalar, pieces: scalar }),
+        remainder: record({ sourceUnitId: scalar, kg: scalar }),
+        scrap: record({ sourceUnitId: scalar, kg: scalar }),
+      },
+      BlockStationInstruction: {
+        revision: scalar,
+        reasonCode: scalar,
+        reason: scalar,
+        observations: scalar,
+      },
+      ResolveStationInstruction: { revision: scalar, reason: scalar },
       CompleteProductionOperation: {
         inputs: record({ unitId: scalar, kg: scalar }),
         outputs: record({
@@ -243,8 +451,12 @@ export class ProductionService {
           }),
         allocation_pkey: () =>
           Promise.resolve({
-            family: 'GUARD_CONFLICT' as const,
-            message: 'Allocation identity already exists',
+            ...(command === 'AllocateProductionMaterial'
+              ? { family: 'GUARD_ACTOR' as const, message: 'Allocation unavailable' }
+              : {
+                  family: 'GUARD_CONFLICT' as const,
+                  message: 'Allocation identity already exists',
+                }),
           }),
       },
     }));
@@ -271,13 +483,15 @@ export class ProductionService {
     await this.store.lockOrder(ctx, initial.id);
     const value = await this.order(ctx, initial.id);
     const demand = await this.demand.demand(ctx, value.salesOrderId, value.customerId);
+    const item = demand?.items.find((line) => line.id === value.itemId);
     if (
       !demand ||
       demand.customerId !== value.customerId ||
       demand.binding !== value.orderBinding ||
-      !demand.items.some((item) => item.id === value.itemId)
+      !item
     )
       reject('GUARD_CONFLICT', 'Confirmed MAKE demand changed');
+    if (item.requestedPieces !== undefined) planningMaterialBasis(value.materialBasis);
     return value;
   }
   private result(
@@ -292,7 +506,10 @@ export class ProductionService {
       ...(from ? { sourceState: from } : {}),
       targetState: value.state,
       event,
-      data: frozen({ ...publicRecord(value), customerId: ctx.actor.customerScope! }),
+      data: frozen({
+        ...publicRecord(value, ctx.actor.actorRole === 'ACT-PLAN'),
+        customerId: ctx.actor.customerScope!,
+      }),
     };
   }
   private async writeFact(
@@ -334,8 +551,12 @@ export class ProductionService {
       Object.keys(r.preconditions).length
     )
       reject('GUARD_INVARIANT', 'Invalid Production command');
+    if (instructionCommands.includes(r.command)) return this.stationCommand(ctx);
+    if (actor.actorRole === 'ACT-OP' && this.policy.canOperateStation)
+      reject('GUARD_ACTOR', 'Use the assigned workstation instruction');
     await this.authorize(ctx);
     if (r.command === 'DraftProductionOrder') return this.draft(ctx);
+    if (r.command === 'AllocateProductionMaterial') return this.allocateMaterial(ctx);
     if (r.command === 'PlanMaterialAllocation') return this.planAllocation(ctx);
     if (allocationCommands.includes(r.command)) return this.allocation(ctx);
     if (operationCommands.includes(r.command)) return this.operation(ctx);
@@ -343,30 +564,48 @@ export class ProductionService {
   }
   private async draft(ctx: ProductionContext): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
-    exact(ctx.request.payload, ['salesOrderId', 'itemId']);
-    const { salesOrderId, itemId } = ctx.request.payload;
+    exact(ctx.request.payload, ['salesOrderId', 'itemId', 'materialBasis', 'initialOnly']);
+    const { salesOrderId, itemId, materialBasis, initialOnly } = ctx.request.payload;
     id(salesOrderId);
     id(itemId);
+    if (initialOnly !== undefined && initialOnly !== true)
+      reject('GUARD_INVARIANT', 'Invalid initial production order request');
     await this.store.lockSalesOrder(ctx, salesOrderId);
     await this.store.lockOrder(ctx, ctx.request.target.id);
     await this.authorize(ctx, 'ACT-PLAN');
     const demand = await this.demand.demand(ctx, salesOrderId, ctx.actor.customerScope!);
-    if (!demand || !demand.items.some((item) => item.id === itemId))
+    const item = demand?.items.find((line) => line.id === itemId);
+    if (!demand || demand.customerId !== ctx.actor.customerScope || !item)
       reject('GUARD_ACTOR', 'Confirmed MAKE demand unavailable');
+    const verifiedBasis =
+      item.requestedPieces !== undefined ? planningMaterialBasis(materialBasis) : undefined;
+    if (item.requestedPieces === undefined && materialBasis !== undefined)
+      reject('GUARD_INVARIANT', 'Legacy weighed demand already supplies its quantity basis');
     const previous = await this.store.order(ctx, ctx.request.target.id);
     if (previous)
       reject(
-        previous.salesOrderId === salesOrderId && previous.itemId === itemId
+        previous.salesOrderId === salesOrderId &&
+          previous.itemId === itemId &&
+          previous.materialBasis?.plannedInputKg === verifiedBasis?.plannedInputKg &&
+          previous.materialBasis?.basis === verifiedBasis?.basis
           ? 'GUARD_IDEMPOTENT_DUP'
           : 'GUARD_CONFLICT',
         'Production identity already exists',
       );
+    // The Sales-order advisory lock already held above linearizes all draft
+    // creation against other order commands, including this scoped line lookup.
+    if (initialOnly === true) {
+      if (!this.store.hasUnfinishedOrderForLine) throw new TechnicalError('incompatible');
+      if (await this.store.hasUnfinishedOrderForLine(ctx, salesOrderId, itemId))
+        reject('GUARD_CONFLICT', 'Continue the existing production order for this Sales line');
+    }
     const value: ProductionOrder = {
       id: ctx.request.target.id,
       salesOrderId,
       itemId,
-      customerId: ctx.actor.customerScope!,
+      customerId: demand.customerId,
       orderBinding: demand.binding,
+      ...(verifiedBasis ? { materialBasis: verifiedBasis } : {}),
       state: 'DRAFT',
       routeVersion: 0,
       route: [],
@@ -387,19 +626,53 @@ export class ProductionService {
     const value = await this.lock(ctx, await this.order(ctx, ctx.request.target.id));
     const from = value.state;
     if (c === 'PlanProductionOrder') {
-      exact(ctx.request.payload, ['route']);
+      exact(ctx.request.payload, ['route', 'branches', 'expectedRouteVersion']);
       if (!['DRAFT', 'PLANNED'].includes(from))
         reject('GUARD_STATE', 'Only unreleased order can be planned');
+      checkRouteVersion(ctx.request.payload.expectedRouteVersion, value.routeVersion);
       const route = list(ctx.request.payload.route, 16).map((raw) => {
         const row = object(raw);
-        exact(row, ['id', 'station']);
+        exact(row, ['id', 'station', 'branchId']);
         id(row.id);
+        if (row.branchId !== undefined) id(row.branchId);
         if (typeof row.station !== 'string' || !stations.includes(row.station as Station))
           reject('GUARD_INVARIANT', 'Unknown factory Station');
-        return { id: row.id, station: row.station as Station };
+        return {
+          id: row.id,
+          station: row.station as Station,
+          ...(row.branchId !== undefined ? { branchId: row.branchId } : {}),
+        };
       });
       if (!route.length || new Set(route.map((row) => row.id)).size !== route.length)
         reject('GUARD_INVARIANT', 'Route requires unique operation identities');
+      const branches =
+        ctx.request.payload.branches === undefined
+          ? undefined
+          : list(ctx.request.payload.branches, 4).map((raw) => {
+              const branch = object(raw);
+              exact(branch, ['id', 'name', 'requestedPieces']);
+              id(branch.id);
+              const name = stationText(branch.name, 80);
+              return { id: branch.id, name, requestedPieces: pieceCount(branch.requestedPieces) };
+            });
+      if (branches) {
+        const demand = await this.demand.demand(ctx, value.salesOrderId, value.customerId);
+        const requested = demand?.items.find((item) => item.id === value.itemId)?.requestedPieces;
+        if (
+          branches.length < 2 ||
+          new Set(branches.map((row) => row.id)).size !== branches.length ||
+          !requested ||
+          branches.reduce((sum, row) => sum + BigInt(row.requestedPieces), 0n) !==
+            BigInt(requested) ||
+          route.some((row) => !branches.some((branch) => branch.id === row.branchId)) ||
+          branches.some((branch) => !route.some((row) => row.branchId === branch.id))
+        )
+          reject(
+            'GUARD_INVARIANT',
+            'Independent branches must divide the dimensional demand exactly and each contain stations',
+          );
+      } else if (route.some((row) => row.branchId !== undefined))
+        reject('GUARD_INVARIANT', 'Branch definitions required');
       if (canonicalJson(route).equals(canonicalJson(value.route)))
         reject('GUARD_IDEMPOTENT_DUP', 'Route already planned');
       for (const row of route)
@@ -409,8 +682,10 @@ export class ProductionService {
         ...value,
         routeVersion: value.routeVersion + 1,
         route,
+        ...(branches ? { branches } : {}),
         state: 'PLANNED',
       };
+      if (!branches) delete updated.branches;
       await this.store.saveOrder(ctx, updated);
       for (const [index, row] of route.entries())
         await this.store.saveOperation(
@@ -426,14 +701,72 @@ export class ProductionService {
         );
       return this.result(ctx, updated, 'ProductionOrderPlanned', from);
     }
-    exact(ctx.request.payload, []);
+    exact(ctx.request.payload, c === 'ReleaseProductionOrder' ? ['expectedRouteVersion'] : []);
     const operations = await this.store.operations(ctx, value.id);
+    if (
+      (this.policy.canOperateStation || value.branches) &&
+      ['CompleteProductionOrder', 'CloseProductionOrder'].includes(c)
+    ) {
+      if (!this.store.stationEvent || !this.inventory.closureReady)
+        throw new TechnicalError('incompatible');
+      for (const op of operations)
+        if (
+          op.state !== 'COMPLETED' ||
+          ((await this.store.stationInstruction?.(ctx, op)) &&
+            (await this.store.stationEvent(ctx, op))?.kind !== 'RESULT')
+        )
+          reject(
+            'GUARD_STATE',
+            'Every station needs an authoritative completed result before order reconciliation',
+          );
+      if (value.branches) {
+        for (const branch of value.branches) {
+          const leaf = value.route.filter((row) => row.branchId === branch.id).at(-1);
+          const result = leaf
+            ? await this.store.stationEvent(
+                ctx,
+                operations.find((op) => op.id === leaf.id)!,
+              )
+            : undefined;
+          if (result?.kind !== 'RESULT' || result.data.actualPieces !== branch.requestedPieces)
+            reject('GUARD_STATE', 'Every independent branch must reconcile its actual piece share');
+        }
+      }
+      const facts = await this.store.facts(ctx, value.id),
+        allocations = await this.store.allocations(ctx, value.id);
+      const units = [
+        ...new Set([
+          ...allocations.flatMap((row) =>
+            row.state === 'ISSUED' && row.unitId ? [row.unitId] : [],
+          ),
+          ...facts.flatMap((row) =>
+            row.kind === 'OUTPUT' && row.data.disposition === 'WIP' && validUuid(row.data.unitId)
+              ? [row.data.unitId]
+              : [],
+          ),
+        ]),
+      ];
+      for (let index = 0; index < units.length; index += 32)
+        if (!(await this.inventory.closureReady(ctx, value.id, units.slice(index, index + 32))))
+          reject(
+            'GUARD_STATE',
+            'Issued material or WIP remains in production custody; managerial reconciliation is required',
+          );
+    }
     let state: ProductionOrder['state'];
     let event: string;
     if (c === 'ReleaseProductionOrder') {
       if (from === 'RELEASED') reject('GUARD_IDEMPOTENT_DUP', 'Order already released');
       if (from !== 'PLANNED' || !value.route.length)
         reject('GUARD_STATE', 'Planned route required');
+      checkRouteVersion(ctx.request.payload.expectedRouteVersion, value.routeVersion);
+      if (this.policy.canOperateStation || value.branches) {
+        if (!this.store.stationInstruction) throw new TechnicalError('incompatible');
+        for (const op of operations)
+          if (!(await this.store.stationInstruction(ctx, op)))
+            reject('GUARD_STATE', 'Work instruction required for Station ' + op.station);
+        if (value.branches) await this.validateBranchInstructions(ctx, value, operations);
+      }
       if (this.releases.has(ctx.transaction)) throw new TechnicalError('incompatible');
       this.releases.set(
         ctx.transaction,
@@ -489,7 +822,10 @@ export class ProductionService {
     await this.store.saveOrder(ctx, updated);
     return this.result(ctx, updated, event, from);
   }
-  private async planAllocation(ctx: ProductionContext): Promise<CommandDecision> {
+  private async planAllocation(
+    ctx: ProductionContext,
+    attachUnit?: string,
+  ): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
     exact(ctx.request.payload, ['productionOrderId', 'kg']);
     const { productionOrderId, kg: amount } = ctx.request.payload;
@@ -501,7 +837,9 @@ export class ProductionService {
     const old = await this.store.allocation(ctx, ctx.request.target.id);
     if (old)
       reject(
-        old.productionOrderId === order.id && old.kg === amount
+        old.productionOrderId === order.id &&
+          old.kg === amount &&
+          (attachUnit === undefined || old.unitId === attachUnit)
           ? 'GUARD_IDEMPOTENT_DUP'
           : 'GUARD_CONFLICT',
         'Allocation identity already exists',
@@ -514,6 +852,29 @@ export class ProductionService {
     };
     await this.store.saveAllocation(ctx, value, true);
     return this.result(ctx, value, 'MaterialAllocationPlanned');
+  }
+  /** Existing plan and attach transitions share the command transaction and savepoint. */
+  private async allocateMaterial(ctx: ProductionContext): Promise<CommandDecision> {
+    const { productionOrderId, unitId, kg: amount } = ctx.request.payload;
+    exact(ctx.request.payload, ['productionOrderId', 'unitId', 'kg']);
+    id(productionOrderId);
+    id(unitId);
+    kg(amount);
+    await this.planAllocation(
+      {
+        ...ctx,
+        request: {
+          ...ctx.request,
+          command: 'PlanMaterialAllocation',
+          payload: { productionOrderId, kg: amount ?? null },
+        },
+      },
+      unitId,
+    );
+    return this.allocation({
+      ...ctx,
+      request: { ...ctx.request, command: 'AssignMaterialAllocation', payload: { unitId } },
+    });
   }
   private async allocation(ctx: ProductionContext): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
@@ -543,7 +904,13 @@ export class ProductionService {
         reject('GUARD_INVARIANT', 'Allocation exceeds available material');
       updated = { ...value, unitId, state: 'ASSIGNED' };
     } else if (c === 'IssueAllocatedMaterial') {
-      exact(ctx.request.payload, []);
+      exact(ctx.request.payload, ['expectedUnitId', 'expectedPhysicalKg']);
+      const { expectedUnitId, expectedPhysicalKg } = ctx.request.payload;
+      let reviewedKg: bigint | undefined;
+      if (expectedUnitId !== undefined || expectedPhysicalKg !== undefined) {
+        id(expectedUnitId);
+        reviewedKg = kg(expectedPhysicalKg);
+      }
       if (value.state === 'ISSUED') reject('GUARD_IDEMPOTENT_DUP', 'Allocation already issued');
       if (
         value.state !== 'ASSIGNED' ||
@@ -551,6 +918,8 @@ export class ProductionService {
         !['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state)
       )
         reject('GUARD_STATE', 'Released assigned allocation required');
+      if (expectedUnitId !== undefined && expectedUnitId !== value.unitId)
+        reject('GUARD_CONFLICT', 'Assigned material differs from issue review');
       const entry: Admission = {
         actor: ctx.actor,
         request: canonicalJson(ctx.request as unknown as JsonObject).toString('utf8'),
@@ -560,8 +929,11 @@ export class ProductionService {
       this.admissions.set(ctx.transaction, entry);
       try {
         const [material] = await this.inventory.issue(ctx, order.id, [value.unitId]);
-        if (!material || kg(value.kg) > kg(material.kg))
-          reject('GUARD_INVARIANT', 'Allocation exceeds issued stock');
+        if (!material || material.unitId !== value.unitId) throw new TechnicalError('incompatible');
+        const actualKg = kg(material.kg);
+        if (reviewedKg !== undefined && actualKg !== reviewedKg)
+          reject('GUARD_CONFLICT', 'Physical material weight changed since issue review');
+        if (kg(value.kg) > actualKg) reject('GUARD_INVARIANT', 'Allocation exceeds issued stock');
       } finally {
         this.admissions.delete(ctx.transaction);
       }
@@ -591,6 +963,8 @@ export class ProductionService {
     const initial = await this.store.operation(ctx, ctx.request.target.id);
     if (!initial) reject('GUARD_ACTOR', 'Operation unavailable');
     const order = await this.lock(ctx, await this.order(ctx, initial.productionOrderId));
+    if (order.branches)
+      reject('GUARD_STATE', 'Independent branches require approved workstation instructions');
     const value = await this.store.operation(ctx, initial.id);
     if (!value || !order.route.some((row) => row.id === value.id))
       reject('GUARD_STATE', 'Operation is not in current route');
@@ -646,13 +1020,369 @@ export class ProductionService {
       !['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state)
     )
       reject('GUARD_STATE', 'Started operation required');
-    return this.complete(ctx, order, value, operations);
+    return this.complete(ctx, order, value);
+  }
+  private async stationCommand(ctx: ProductionContext): Promise<CommandDecision> {
+    const command = ctx.request.command;
+    const role =
+      command === 'SetStationInstruction' || command === 'ResolveStationInstruction'
+        ? 'ACT-PLAN'
+        : 'ACT-OP';
+    await this.authorize(ctx, role);
+    const initial = await this.store.operation(ctx, ctx.request.target.id);
+    if (!initial) reject('GUARD_ACTOR', 'Workstation instruction unavailable');
+    const order = await this.lock(ctx, await this.order(ctx, initial.productionOrderId));
+    const op = await this.store.operation(ctx, initial.id);
+    if (!op || order.route[op.index]?.id !== op.id || order.route[op.index]?.station !== op.station)
+      reject('GUARD_STATE', 'Workstation instruction is outside the current route');
+    if (role === 'ACT-OP') await this.authorizeStation(ctx, op);
+    if (
+      !this.store.stationInstruction ||
+      !this.store.saveStationInstruction ||
+      !this.store.stationEvent ||
+      !this.store.saveStationEvent
+    )
+      throw new TechnicalError('incompatible');
+    const instruction = await this.store.stationInstruction(ctx, op);
+    const event = await this.store.stationEvent(ctx, op);
+    const payload = ctx.request.payload;
+    if (command === 'SetStationInstruction') {
+      exact(payload, ['expectedRevision', 'instruction']);
+      const expected = instructionVersion(payload.expectedRevision, true);
+      if (expected !== (instruction?.revision ?? 0))
+        reject('GUARD_CONFLICT', 'Work instruction revision changed');
+      if (op.state === 'COMPLETED' || ['COMPLETED', 'CLOSED'].includes(order.state))
+        reject('GUARD_STATE', 'Completed work instructions are immutable');
+      if (!['DRAFT', 'PLANNED'].includes(order.state)) {
+        if (instruction && event?.kind !== 'BLOCKED')
+          reject(
+            'GUARD_STATE',
+            'Released instruction can change only as a blocked-work correction',
+          );
+        const facts = await this.store.facts(ctx, order.id);
+        if (
+          facts.some(
+            (fact) =>
+              fact.operationId === op.id &&
+              ['CONSUMPTION', 'OUTPUT', 'RESIDUAL', 'SCRAP', 'FINALIZED'].includes(fact.kind),
+          )
+        )
+          reject('GUARD_STATE', 'Work with posted material requires separate reconciliation');
+      }
+      const plan = parseStationInstruction(payload.instruction);
+      if (!routePredecessor(order, op.id) && plan.input.kind === 'PREDECESSOR')
+        reject('GUARD_INVARIANT', 'The first workstation cannot select a predecessor');
+      if (plan.output && routeLeaf(order, op.id)) {
+        const demand = await this.demand.demand(ctx, order.salesOrderId, order.customerId);
+        if (demand?.items.find((item) => item.id === order.itemId)?.type !== plan.output.kind)
+          reject('GUARD_INVARIANT', 'Final work instruction must match the approved demand kind');
+      }
+      const revision = instructionVersion(expected + 1);
+      await this.store.saveStationInstruction(ctx, op, { ...plan, revision });
+      if (order.branches)
+        await this.validateBranchInstructions(
+          ctx,
+          order,
+          await this.store.operations(ctx, order.id),
+        );
+      return this.result(ctx, op, 'StationInstructionRecorded');
+    }
+    const revision = instructionVersion(payload.revision);
+    if (!instruction || instruction.revision !== revision)
+      reject('GUARD_CONFLICT', 'Current work instruction revision required');
+    if (
+      !['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state) ||
+      op.state === 'COMPLETED'
+    )
+      reject('GUARD_STATE', 'Open released workstation operation required');
+    if (command === 'ResolveStationInstruction') {
+      exact(payload, ['revision', 'reason']);
+      if (event?.kind !== 'BLOCKED') reject('GUARD_STATE', 'No blocked instruction to resolve');
+      await this.store.saveStationEvent(ctx, op, revision, 'RESOLVED', {
+        reason: stationText(payload.reason),
+      });
+      return this.result(ctx, op, 'StationInstructionResolved');
+    }
+    const operations = await this.store.operations(ctx, order.id);
+    if (
+      operations.length !== order.route.length ||
+      operations.some(
+        (step) =>
+          step.index < op.index &&
+          order.route[step.index]?.branchId === order.route[op.index]?.branchId &&
+          step.state !== 'COMPLETED',
+      )
+    )
+      reject('GUARD_STATE', 'Prior workstation result must be completed first');
+    if (event?.kind === 'BLOCKED')
+      reject('GUARD_STATE', 'Blocked instruction requires Production Planning resolution');
+    if (command === 'BlockStationInstruction') {
+      exact(payload, ['revision', 'reasonCode', 'reason', 'observations']);
+      if (typeof payload.reasonCode !== 'string' || !stationBlocks.includes(payload.reasonCode))
+        reject('GUARD_INVARIANT', 'Invalid blocked instruction reason');
+      await this.store.saveStationEvent(ctx, op, revision, 'BLOCKED', {
+        reasonCode: payload.reasonCode,
+        reason: stationText(payload.reason),
+        started: op.state === 'IN_PROGRESS',
+        ...(payload.observations !== undefined
+          ? { observations: stationText(payload.observations, 1000) }
+          : {}),
+      });
+      return this.result(ctx, op, 'StationInstructionBlocked');
+    }
+    const materials = await this.stationMaterials(ctx, order, op, operations, instruction);
+    if (command === 'BeginStationInstruction') {
+      exact(payload, ['revision']);
+      if (op.state !== 'PLANNED')
+        reject('GUARD_IDEMPOTENT_DUP', 'Workstation operation already started');
+      const started = await this.startStation(ctx, order, op);
+      return this.result(ctx, started, 'StationInstructionStarted', 'PLANNED');
+    }
+    return this.confirmStation(ctx, order, op, operations, instruction, materials);
+  }
+  private async authorizeStation(ctx: ProductionContext, op: ProductionOperation) {
+    if (!(await this.policy.canOperateStation?.(ctx, op.station)))
+      reject('GUARD_ACTOR', 'Current workstation authorization required');
+  }
+  private async validateBranchInstructions(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    operations: readonly ProductionOperation[],
+  ) {
+    const owners = new Map<string, string>();
+    for (const op of operations) {
+      const branchId = order.route[op.index]?.branchId;
+      const branch = order.branches?.find((row) => row.id === branchId);
+      if (!branch) reject('GUARD_INVARIANT', 'Every parallel operation requires a demand branch');
+      const instruction = await this.store.stationInstruction?.(ctx, op);
+      if (!instruction) continue;
+      if (instruction.input.kind === 'ISSUED') {
+        if (!instruction.input.unitIds?.length)
+          reject(
+            'GUARD_INVARIANT',
+            'Independent branches require explicit physical material assignments',
+          );
+        for (const unitId of instruction.input.unitIds) {
+          if (owners.has(unitId) && owners.get(unitId) !== branch.id)
+            reject(
+              'GUARD_CONFLICT',
+              'A physical material unit cannot belong to independent branches',
+            );
+          owners.set(unitId, branch.id);
+        }
+      }
+      if (routeLeaf(order, op.id) && instruction.output?.pieces !== branch.requestedPieces)
+        reject('GUARD_INVARIANT', 'Final station instruction must match its branch piece share');
+    }
+  }
+  private async startStation(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    op: ProductionOperation,
+  ) {
+    if (order.state === 'RELEASED')
+      await this.store.saveOrder(ctx, { ...order, state: 'IN_PROGRESS' });
+    if (op.state === 'IN_PROGRESS') return op;
+    const started = { ...op, state: 'IN_PROGRESS' as const };
+    await this.store.saveOperation(ctx, started);
+    return started;
+  }
+  private async stationMaterials(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    op: ProductionOperation,
+    operations: readonly ProductionOperation[],
+    instruction: StationInstruction,
+  ) {
+    let units: readonly string[];
+    if (instruction.input.kind === 'ISSUED') {
+      const allocations = await this.store.allocations(ctx, order.id);
+      const assigned = new Set(
+        allocations.flatMap((row) => (row.state === 'ISSUED' && row.unitId ? [row.unitId] : [])),
+      );
+      units = instruction.input.unitIds ?? [...assigned];
+      if (units.some((unit) => !assigned.has(unit)))
+        reject('GUARD_STATE', 'Assigned workstation material has not been issued');
+    } else {
+      const predecessor = operations.find((step) => step.id === routePredecessor(order, op.id)?.id);
+      if (!predecessor || predecessor.state !== 'COMPLETED')
+        reject('GUARD_STATE', 'Predecessor material is unavailable');
+      const result = await this.store.stationEvent?.(ctx, predecessor);
+      units =
+        result?.kind === 'RESULT'
+          ? ids(result.data.handoffUnitIds)
+          : (await this.store.facts(ctx, order.id)).flatMap((fact) =>
+              fact.operationId === predecessor.id &&
+              fact.kind === 'OUTPUT' &&
+              fact.data.disposition === 'WIP' &&
+              validUuid(fact.data.unitId)
+                ? [fact.data.unitId]
+                : [],
+            );
+    }
+    if (!units.length || units.length > 16)
+      reject('GUARD_STATE', 'Workstation instruction needs eligible physical material');
+    const material = await this.inventory.inspect(ctx, order.id, units);
+    if (
+      material.length !== units.length ||
+      new Set(material.map((item) => item.unitId)).size !== units.length ||
+      material.some(
+        (row) =>
+          !units.includes(row.unitId) ||
+          !['ISSUED_TO_PRODUCTION', 'PARTIALLY_CONSUMED'].includes(row.state),
+      )
+    )
+      reject('GUARD_STATE', 'Workstation instruction material has no current production custody');
+    return material;
+  }
+  private async confirmStation(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    op: ProductionOperation,
+    operations: readonly ProductionOperation[],
+    instruction: StationInstructionRevision,
+    materials: readonly ProductionMaterial[],
+  ): Promise<CommandDecision> {
+    const payload = ctx.request.payload;
+    const final = routeLeaf(order, op.id);
+    let handoffUnitIds: readonly string[] = materials.map((row) => row.unitId);
+    let actualPieces: string | undefined;
+    const materialById = new Map(materials.map((row) => [row.unitId, row]));
+    let facts: JsonObject = {
+      inputs: [],
+      outputs: [],
+      residuals: [],
+      scraps: [],
+      finalizeUnitIds: [],
+    };
+    if (instruction.mode === 'PROCESS') {
+      exact(payload, ['revision']);
+      const predecessor = operations.find((step) => step.id === routePredecessor(order, op.id)?.id);
+      const previousResult = predecessor
+        ? await this.store.stationEvent?.(ctx, predecessor)
+        : undefined;
+      if (previousResult?.kind === 'RESULT' && typeof previousResult.data.actualPieces === 'string')
+        actualPieces = previousResult.data.actualPieces;
+      if (
+        order.branches &&
+        final &&
+        actualPieces !==
+          order.branches.find((branch) => branch.id === order.route[op.index]?.branchId)
+            ?.requestedPieces
+      )
+        reject('GUARD_STATE', 'Final processing must preserve the measured branch piece quantity');
+      if (instruction.output && materials.some((row) => row.kind !== instruction.output?.kind))
+        reject('GUARD_STATE', 'Processing cannot change the approved physical material kind');
+      if (final && instruction.input.kind === 'PREDECESSOR') {
+        const wip = (await this.store.facts(ctx, order.id)).filter(
+          (fact) =>
+            fact.kind === 'OUTPUT' &&
+            fact.data.disposition === 'WIP' &&
+            validUuid(fact.data.unitId) &&
+            materialById.has(fact.data.unitId),
+        );
+        if (wip.length && !instruction.output)
+          reject(
+            'GUARD_STATE',
+            'Final processing needs an approved output specification for existing WIP',
+          );
+        facts = { ...facts, finalizeUnitIds: wip.map((fact) => fact.data.unitId!) };
+      }
+    } else {
+      exact(payload, ['revision', 'inputs', 'output', 'remainder', 'scrap']);
+      if (!instruction.output || !instruction.maxInputKg || payload.output === undefined)
+        reject('GUARD_INVARIANT', 'Actual transformation result is required');
+      const inputs = list(payload.inputs, 16).map((value) => {
+        const row = object(value);
+        exact(row, ['unitId', 'kg']);
+        id(row.unitId);
+        if (!materialById.has(row.unitId))
+          reject('GUARD_ACTOR', 'Observed source is outside the assigned instruction');
+        return { unitId: row.unitId, kg: exactKg(row.kg) };
+      });
+      if (
+        !inputs.length ||
+        inputs.reduce((sum, row) => sum + kg(row.kg), 0n) > kg(instruction.maxInputKg)
+      )
+        reject('GUARD_INVARIANT', 'Actual input exceeds the approved workstation limit');
+      const observed = object(payload.output);
+      exact(observed, ['kg', 'pieces']);
+      actualPieces = observed.pieces === undefined ? undefined : pieceCount(observed.pieces);
+      if (instruction.output.pieces !== undefined && actualPieces !== instruction.output.pieces)
+        reject(
+          'GUARD_INVARIANT',
+          'Observed piece count differs from the instruction; report the deviation as blocked work',
+        );
+      const outputId = randomUUID();
+      const locations = new Set(
+        inputs.map((source) => materialById.get(source.unitId)!.locationId),
+      );
+      const locationId =
+        instruction.output.locationId ?? (locations.size === 1 ? [...locations][0] : undefined);
+      if (!locationId) reject('GUARD_STATE', 'Output location requires Production Planning');
+      const leftovers = (input: JsonValue | undefined, reusable: boolean) =>
+        list(input ?? [], 16).map((value) => {
+          const row = object(value);
+          exact(row, ['sourceUnitId', 'kg']);
+          id(row.sourceUnitId);
+          const source = materialById.get(row.sourceUnitId);
+          if (!source || !inputs.some((input) => input.unitId === source.unitId))
+            reject(
+              'GUARD_ACTOR',
+              'Observed remainder or scrap lacks an authorized consumed source',
+            );
+          const result = { sourceUnitId: source.unitId, kg: exactKg(row.kg) };
+          return reusable
+            ? { ...result, unitId: randomUUID(), kind: source.kind, locationId: source.locationId }
+            : result;
+        });
+      facts = {
+        inputs,
+        outputs: [
+          {
+            unitId: outputId,
+            kg: exactKg(observed.kg),
+            kind: instruction.output.kind,
+            locationId,
+            sourceUnitIds: inputs.map((source) => source.unitId),
+          },
+        ],
+        residuals: leftovers(payload.remainder, true),
+        scraps: leftovers(payload.scrap, false),
+        finalizeUnitIds: [],
+      };
+      handoffUnitIds = [outputId];
+    }
+    const started = await this.startStation(ctx, order, op);
+    const internal: ProductionContext = {
+      ...ctx,
+      request: { ...ctx.request, command: 'CompleteProductionOperation', payload: facts },
+    };
+    // The posting command is reachable only through this validated instruction
+    // path; retain its exact owner admission and Inventory invariants.
+    this.stationResultAdmissions.set(ctx.transaction, {
+      actor: internal.actor,
+      request: canonicalJson(internal.request as unknown as JsonObject).toString('utf8'),
+    });
+    let result: CommandDecision;
+    try {
+      result = await this.complete(internal, order, started);
+    } finally {
+      this.stationResultAdmissions.delete(ctx.transaction);
+    }
+    await this.authorizeStation(ctx, op);
+    if (!this.store.saveStationEvent) throw new TechnicalError('incompatible');
+    await this.store.saveStationEvent(ctx, op, instruction.revision, 'RESULT', {
+      handoffUnitIds: final ? [] : handoffUnitIds,
+      ...(instruction.mode === 'TRANSFORM' ? { actuals: ctx.request.payload } : {}),
+      ...(actualPieces !== undefined ? { actualPieces } : {}),
+    });
+    return result;
   }
   private async complete(
     ctx: ProductionContext,
     order: ProductionOrder,
     op: ProductionOperation,
-    operations: readonly ProductionOperation[],
   ): Promise<CommandDecision> {
     const input = ctx.request.payload;
     exact(input, ['inputs', 'outputs', 'residuals', 'scraps', 'finalizeUnitIds']);
@@ -712,7 +1442,7 @@ export class ProductionService {
       return { kg: exactKg(v.kg), sourceUnitId: v.sourceUnitId };
     });
     const finalized = ids(input.finalizeUnitIds);
-    const final = operations.every((other) => other.index <= op.index);
+    const final = routeLeaf(order, op.id);
     if (!final && finalized.length)
       reject('GUARD_STATE', 'WIP may finalize only at last required operation');
     const all = [
@@ -950,10 +1680,12 @@ export class ProductionService {
     const ctx = snapshot(supplied);
     id(idValue);
     await this.authorize(ctx);
+    if (this.policy.canOperateStation && ctx.actor.actorRole === 'ACT-OP')
+      reject('GUARD_ACTOR', 'Use the station-scoped execution read interface');
     if (kind === 'GetProductionOrder') {
       const value = await this.store.order(ctx, idValue);
       return value && value.customerId === ctx.actor.customerScope
-        ? publicRecord(value)
+        ? publicRecord(value, ctx.actor.actorRole === 'ACT-PLAN')
         : undefined;
     }
     if (kind !== 'GetOperation' && kind !== 'GetAllocation')

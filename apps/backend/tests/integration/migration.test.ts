@@ -51,7 +51,10 @@ void test('fresh/second migration and concurrent runners are checksum-bound and 
     const ledger = await db.owner.query(
       'SELECT version,sha256 FROM kernel.schema_migrations ORDER BY version',
     );
-    assert.equal(ledger.rowCount, 19);
+    const inventory = await migrationProbe(
+      'console.log(JSON.stringify(entries.map(({version,sha256})=>({version,sha256}))));',
+    );
+    assert.deepEqual(ledger.rows, JSON.parse(inventory.stdout.trim()));
     assert.ok(ledger.rows.every((row: { sha256: string }) => /^[0-9a-f]{64}$/.test(row.sha256)));
     await runTool('tools/db/migrate.mjs');
     assert.deepEqual(
@@ -62,7 +65,7 @@ void test('fresh/second migration and concurrent runners are checksum-bound and 
   });
 });
 
-void test('Inventory visibility upgrades a populated 0018 schema with only the five approved indexes', async () => {
+void test('Inventory visibility migration preserves stock and adds only the five approved indexes', async () => {
   await withDatabase(async (db) => {
     const version = '0019_inventory_visibility_indexes.sql';
     const indexes = [
@@ -72,7 +75,7 @@ void test('Inventory visibility upgrades a populated 0018 schema with only the f
       ['p4a_unit_lot', 'unit', 'lot_id'],
       ['p4a_unit_state', 'unit', 'state'],
     ] as const;
-    // Reproduce the previous schema in the guarded test fixture. 0019 has only index DDL.
+    // Remove this migration from the baseline fixture. 0019 has only index DDL.
     await db.owner.query(
       `DROP INDEX ${indexes.map(([name]) => `inventory.${name}`).join(', ')};
        DELETE FROM kernel.schema_migrations WHERE version = '${version}'`,
@@ -103,7 +106,7 @@ void test('Inventory visibility upgrades a populated 0018 schema with only the f
       ).rows;
     const beforeLedger = await ledger();
     const beforeStock = await stock();
-    assert.equal(beforeLedger.length, 18);
+    assert.ok(!beforeLedger.some((row) => row.version === version));
     assert.equal(beforeStock[0]?.units.length, 1);
     assert.equal(beforeStock[0]?.entries.length, 1);
     await assert.rejects(db.runtime.query('CREATE INDEX p4a_unit_lot ON inventory.unit (lot_id)'), {
@@ -122,8 +125,11 @@ void test('Inventory visibility upgrades a populated 0018 schema with only the f
     );
     assert.deepEqual(await stock(), beforeStock);
     const afterLedger = await ledger();
-    assert.deepEqual(afterLedger.slice(0, -1), beforeLedger);
-    assert.equal(afterLedger.at(-1)?.version, version);
+    assert.deepEqual(
+      afterLedger.filter((row) => row.version !== version),
+      beforeLedger,
+    );
+    assert.equal(afterLedger.filter((row) => row.version === version).length, 1);
     await runTool('tools/db/migrate.mjs');
     assert.deepEqual(await ledger(), afterLedger);
     assert.deepEqual(await stock(), beforeStock);
@@ -200,13 +206,13 @@ void test('failed file SQL and ledger insert rollback together while earlier mig
       null,
     );
     await runTool('tools/db/migrate.mjs');
-    assert.equal(
-      (
-        await db.owner.query<{ count: number }>(
-          'SELECT count(*)::integer AS count FROM kernel.schema_migrations',
-        )
-      ).rows[0]?.count,
-      19,
+    const inventory = await migrationProbe(
+      'console.log(JSON.stringify(entries.map(({version,sha256})=>({version,sha256}))));',
+    );
+    assert.deepEqual(
+      (await db.owner.query('SELECT version,sha256 FROM kernel.schema_migrations ORDER BY version'))
+        .rows,
+      JSON.parse(inventory.stdout.trim()),
     );
   });
 });

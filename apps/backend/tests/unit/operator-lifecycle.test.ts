@@ -1,4 +1,5 @@
 import { validExecutionBody } from '../../src/operator/execution.js';
+import { planningActionLabel } from '../../src/operator/production.js';
 import * as executionIntent from '../../src/operator/execution-intent.js';
 import * as productionIntent from '../../src/operator/production-intent.js';
 import * as shippingIntent from '../../src/operator/shipping-intent.js';
@@ -11,6 +12,7 @@ import * as intent from '../../src/operator/intent.js';
 import * as salesIntent from '../../src/operator/sales-intent.js';
 import * as reservationIntent from '../../src/operator/reservation-intent.js';
 import { textValue } from '../../src/operator/display.js';
+import { JALALI_LEAP_YEARS } from '../../src/modules/procurement/index.js';
 
 // Component tests execute the built application, not a second session/rendering
 // implementation. This deliberately small DOM/clock adapter is not browser E2E.
@@ -164,6 +166,7 @@ async function harness() {
     ...productionIntent,
     ...executionIntent,
     validExecutionBody,
+    planningActionLabel,
     textValue,
     document: Object.assign(document, {
       visibilityState: 'visible',
@@ -310,6 +313,16 @@ async function harness() {
   });
   // Only static module linkage and auto-start are supplied by the test adapter.
   // All application functions and event registrations remain the actual code.
+  const pickerSource = await readFile(
+    new URL('../../src/operator/jalali-picker.js', import.meta.url),
+    'utf8',
+  );
+  new Script(
+    'Object.assign(globalThis, (() => {' +
+      `const JALALI_LEAP_YEARS = ${JSON.stringify(JALALI_LEAP_YEARS)};\n` +
+      pickerSource.replace(/^import[^\n]+\n/gmu, '').replace(/^export /gmu, '') +
+      '\n;return { attachJalaliPicker, parseJalaliDate };})());',
+  ).runInContext(context);
   const editorSource = await readFile(
     new URL('../../src/operator/receiving.js', import.meta.url),
     'utf8',
@@ -405,8 +418,11 @@ async function receivingEditorHarness() {
     `catalogues.get('MATERIAL_TYPE').set('${material}',{optionId:'${material}',catalogue:'MATERIAL_TYPE',label:'COIL'});navigate('receiving-panel')`,
   );
   const root = h.element('receiving-panel');
-  const control = (prefix: string) =>
-    root.querySelectorAll('input,select').find((c) => c.id.startsWith(prefix))!;
+  const control = (prefix: string) => {
+    const controls = root.querySelectorAll('input,select');
+    return (controls.find((c) => c.id === prefix) ??
+      controls.find((c) => c.id.startsWith(prefix)))!;
+  };
   // Native selects choose their first option; this minimal DOM adapter does not.
   for (const prefix of [
     'state-colorOptionId',
@@ -900,6 +916,7 @@ for (const mode of ['NOT_RECORDED', 'ABSENT', 'VALUE']) {
       h.emit(state, 'change');
       h.control(name + '-').value = value;
     }
+    if (mode === 'VALUE') h.control('accept-specificationMismatch').checked = true;
     h.prepare();
     const actual = h.root
       .querySelectorAll('div')
@@ -1685,6 +1702,30 @@ void test('Shipping accepted reply arriving after session lock retains ciphertex
   assert.equal(h.storage.get(shippingIntent.shippingPendingSlot), encrypted);
   assert.equal(h.run('writeBlocked()'), true);
 });
+void test('Planning opens the authorized aggregate incoming read before a customer scope is selected', async () => {
+  const h = await harness();
+  h.run("role='ACT-PLAN';self.browser.hasCustomerPlanning=true;productionCustomer=undefined;");
+  const before = h.requests.length;
+  await h.run<Promise<unknown>>("api('/production/v1/demand/query',{limit:25},'ACT-PLAN')");
+  assert.equal(h.requests.length, before + 1);
+  assert.equal(h.requests.at(-1)?.path, '/ui-api/production/v1/demand/query');
+  assert.equal(h.requests.at(-1)?.headers?.['x-customer-id'], undefined);
+  const customer = randomUUID();
+  h.run('productionCustomer=' + JSON.stringify(customer));
+  const detail = (scope: string) =>
+    h.run<Promise<unknown>>(
+      "api('/production/v1/demand/detail',{orderId:'" +
+        randomUUID() +
+        "'},'ACT-PLAN',undefined," +
+        JSON.stringify(scope) +
+        ')',
+    );
+  await detail(customer);
+  assert.equal(h.requests.at(-1)?.headers?.['x-customer-id'], customer);
+  await assert.rejects(detail(randomUUID()));
+  assert.equal(h.requests.length, before + 2);
+});
+
 void test('Production-only app recovery preserves exact material/key after a lost reply and blocks every other workspace', async () => {
   const h = await harness(),
     customer = randomUUID();
@@ -1717,10 +1758,7 @@ void test('Production-only app recovery preserves exact material/key after a los
   assert.equal(h.requests.length, count);
   h.state.dropCommand = false;
   assert.equal(await h.run<Promise<string>>('dispatchProductionPending()'), 'accepted');
-  assert.equal(
-    h.element('message').textContent,
-    'فرمان برنامه‌ریزی تولید قطعی شد؛ وضعیت فعلی را از سرور دریافت کنید.',
-  );
+  assert.equal(h.element('message').textContent, '');
   const sends = h.requests.filter((r) => r.path.endsWith('/production/v1/commands'));
   assert.equal(sends.length, 2);
   assert.deepEqual(sends[0]?.body, sends[1]?.body);
@@ -1848,11 +1886,11 @@ void test('Execution-only app recovery preserves exact material/key after a lost
       JSON.stringify(customer),
   );
   const body = JSON.stringify({
-    command: 'StartProductionOrder',
+    command: 'BeginStationInstruction',
     contract_version: 1,
     idempotency_key: randomUUID(),
-    target: { kind: 'production-order', id: randomUUID() },
-    payload: {},
+    target: { kind: 'production-operation', id: randomUUID() },
+    payload: { revision: 1 },
     preconditions: {},
   });
   h.state.dropCommand = true;
@@ -1893,11 +1931,11 @@ void test('Execution persist/readback failures never publish or send an intent a
         JSON.stringify(customer),
     );
     const body = JSON.stringify({
-      command: 'StartProductionOrder',
+      command: 'BeginStationInstruction',
       contract_version: 1,
       idempotency_key: randomUUID(),
-      target: { kind: 'production-order', id: randomUUID() },
-      payload: {},
+      target: { kind: 'production-operation', id: randomUUID() },
+      payload: { revision: 1 },
       preconditions: {},
     });
     const before = h.requests.length;
@@ -1940,11 +1978,11 @@ void test('Execution encryption completion cannot publish or send after session,
         JSON.stringify(customer),
     );
     const body = JSON.stringify({
-      command: 'StartProductionOrder',
+      command: 'BeginStationInstruction',
       contract_version: 1,
       idempotency_key: randomUUID(),
-      target: { kind: 'production-order', id: randomUUID() },
-      payload: {},
+      target: { kind: 'production-operation', id: randomUUID() },
+      payload: { revision: 1 },
       preconditions: {},
     });
     const before = h.requests.length,
@@ -1966,11 +2004,11 @@ void test('Execution accepted reply arriving after session lock retains cipherte
       JSON.stringify(customer),
   );
   const body = JSON.stringify({
-    command: 'StartProductionOrder',
+    command: 'BeginStationInstruction',
     contract_version: 1,
     idempotency_key: randomUUID(),
-    target: { kind: 'production-order', id: randomUUID() },
-    payload: {},
+    target: { kind: 'production-operation', id: randomUUID() },
+    payload: { revision: 1 },
     preconditions: {},
   });
   let finish: (response: Response) => void = () => {};
@@ -2003,11 +2041,11 @@ void test('Execution terminal cleanup retries never resubmit the accepted produc
       JSON.stringify(customer),
   );
   const body = JSON.stringify({
-    command: 'StartProductionOrder',
+    command: 'BeginStationInstruction',
     contract_version: 1,
     idempotency_key: randomUUID(),
-    target: { kind: 'production-order', id: randomUUID() },
-    payload: {},
+    target: { kind: 'production-operation', id: randomUUID() },
+    payload: { revision: 1 },
     preconditions: {},
   });
   h.state.executionRemoveFailure = true;

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openLegacySalesDraft } from './p5a-chromium.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -294,10 +295,10 @@ async function direct(path, input, customer, extra = {}) {
   );
 }
 async function draft(type, kg, description = 'تقاضای کاربر آزمون') {
-  await click('#sales-new-order');
+  await openLegacySalesDraft(cdp, click);
   await waitFor('#sales-lines');
   await value('#sales-lines select[id$="-type"]', type);
-  await value('#sales-lines input[id$="-description"]', description);
+  await value('#sales-lines :is(input,textarea)[id$="-description"]', description);
   await value('#sales-lines input[id$="-kg"]', kg);
   await value('#sales-lines select[id$="-partial"]', 'true');
   await clickText('بازبینی پیش از ثبت');
@@ -520,7 +521,7 @@ try {
   await check(
     'linked Persian form errors, hint retention, keyboard focus and invalid fractional demand',
     async () => {
-      await click('#sales-new-order');
+      await openLegacySalesDraft(cdp, click);
       await waitFor('#sales-lines');
       await clickText('بازبینی پیش از ثبت');
       assert.equal(
@@ -530,7 +531,7 @@ try {
       await clickElement("document.querySelector('.sales-error-summary a')");
       assert.equal(await cdp.evaluate("document.activeElement.id.endsWith('-type')"), true);
       await value('#sales-lines select[id$="-type"]', 'COIL');
-      await value('#sales-lines input[id$="-description"]', 'تقاضای صحیح');
+      await value('#sales-lines :is(input,textarea)[id$="-description"]', 'تقاضای صحیح');
       await value('#sales-lines input[id$="-kg"]', '1.5');
       await value('#sales-lines select[id$="-partial"]', 'false');
       const before = (await logs()).filter((r) => r.path.endsWith('/commands')).length;
@@ -685,7 +686,7 @@ try {
     async () => {
       const before = (await logs()).filter((r) => r.path.endsWith('/commands')).length;
       const rejected = await cdp.evaluate(
-        `(async()=>{const m=await import('/operator/sales.js');try{m.salesCommandBody('DraftSalesOrder',crypto.randomUUID(),{customerId:${JSON.stringify(ready.refs.customerA)},description:'ب'.repeat(4096)});return false;}catch(e){return e.message.includes('۴۰۹۶');}})()`,
+        `(async()=>{const m=await import('/operator/sales.js');try{m.salesCommandBody('SubmitSalesOrder',crypto.randomUUID(),{customerId:${JSON.stringify(ready.refs.customerA)},description:'ب'.repeat(4096)});return false;}catch(e){return e.message.includes('۴۰۹۶');}})()`,
       );
       assert.equal(rejected, true);
       assert.equal((await logs()).filter((r) => r.path.endsWith('/commands')).length, before);
@@ -694,10 +695,10 @@ try {
   await check(
     'storage denial prevents the first Sales command without plaintext persistence',
     async () => {
-      await click('#sales-new-order');
+      await openLegacySalesDraft(cdp, click);
       await waitFor('#sales-lines');
       await value('#sales-lines select[id$="-type"]', 'COIL');
-      await value('#sales-lines input[id$="-description"]', 'ذخیره امن');
+      await value('#sales-lines :is(input,textarea)[id$="-description"]', 'ذخیره امن');
       await value('#sales-lines input[id$="-kg"]', '5');
       await value('#sales-lines select[id$="-partial"]', 'true');
       await clickText('بازبینی پیش از ثبت');
@@ -801,10 +802,10 @@ try {
   await check(
     'uncertain Sales reply preserves exact key/target/body and blocks PROC/WH writes',
     async () => {
-      await click('#sales-new-order');
+      await openLegacySalesDraft(cdp, click);
       await waitFor('#sales-lines');
       await value('#sales-lines select[id$="-type"]', 'COIL');
-      await value('#sales-lines input[id$="-description"]', 'پیگیری همان ثبت');
+      await value('#sales-lines :is(input,textarea)[id$="-description"]', 'پیگیری همان ثبت');
       await value('#sales-lines input[id$="-kg"]', '5');
       await value('#sales-lines select[id$="-partial"]', 'true');
       await clickText('بازبینی پیش از ثبت');

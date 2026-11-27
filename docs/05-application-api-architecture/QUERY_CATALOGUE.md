@@ -37,6 +37,75 @@ abortable, with fresh authority after release. Commands retain4096-byte limits
 and whole-kg demand distinct from fractional Inventory strings.
 [Actual delivery status](../12-implementation-planning/P4B_IMPLEMENTATION_STATUS.md).
 
+### Factory demo Sales iteration
+
+The development candidate extends the Sales routes above. `customers/query`
+accepts a bounded literal name/code search within the current grant intersection.
+`stock/query` accepts a source category for advisory MAKE discovery. It keeps
+the Inventory-owned field allowlist and observes available weight after existing
+commitments. Sales order detail includes commercial decline and latest referral
+evidence. Its state filter includes `DECLINED`.
+
+`POST /ui-api/sales/v1/materials/query` discovers source material before an order
+is recorded. It requires the current browser Sales grant for the selected
+customer. The required `filters.sourceKind` and optional exact `internalCode`,
+`unitId`, `widthM`, `thicknessMm`, `lengthM`, and `grade` filters apply before
+paging. Dimensions use the unit named by each field. The observation uses the
+same signed cursor and `observation.snapshotAt` contract as the other Sales
+queries. Results contain eligible stock from the current customer or shared
+facility stock. Receipt-origin internal and product codes, recorded dimensions,
+and catalogue labels appear when present. A location label is provided when its
+identifier matches the configured receiving location. Remaining, reserved, and available kg
+are verified against Inventory Ledger and Balance. Unissued Planning assignments
+do not change those quantities. Receiving references and third-party data stay
+in the owning modules. The Planning demand detail resolves recorded MAKE source
+identities against current availability and scope and retains the original
+observed kg if eligibility changes. Same-scope historical Inventory origins
+can still supply material codes and recorded specifications, with current kg
+and custody omitted for an ineligible source. Source evidence is advisory and does not
+certify compatibility, quality clearance, or stock commitment.
+
+Production Planning adds `sales-reviews/query` and `sales-reviews/detail` under
+`/ui-api/production/v1/`. The queue lists pending referrals for the selected
+authorized customer. Detail includes the original demand and review outcome.
+Review queries use the existing Planning snapshot and cursor bounds.
+
+Planning workbench details and commands require an explicit customer scope.
+`customers/query` looks up configured names and optional codes within current
+Planning grants. `demand/query` permits an unscoped request to discover only the
+authenticated account's exact current Planning customer grants. A customer
+header narrows the same query to one authorized customer. Each row identifies
+its customer for subsequent scoped reads and actions. The server reapplies grant
+checks to returned and look-ahead customers before responding. The discovery
+query filters by literal `search` (customer, product type, grade or technical
+description) and exact `itemType`. It summarizes the
+approved MAKE demand, up to three lines, the proposal count, and up to eight
+related production orders. `demand/detail` returns the full order lines; the
+matching production orders can be paged in `orders/query` with `filters.orderId`.
+`orders/query` accepts a single `state` or a bounded `states` set and returns
+the bounded saved route on each summary.
+
+`materials/query` allows exact internal code, kind, grade, and dimension filters
+and accepts up to sixteen unique `unitIds` for rechecking nominated sources.
+Results are eligible Inventory in the scoped Planning workflow. The read uses
+Procurement's published receiving specifications when present. `orders/detail`
+includes recorded planning material basis, where present, and authorized
+physical-source evidence for assigned or issued allocations. The allocation's
+planned kg and Inventory's recorded whole-unit issue kg are distinct. Issue
+weight, issue time and custody come from the same production order's immutable
+Inventory issue record. Availability remains subject to authoritative command
+validation when Planning assigns or issues the unit.
+
+The integrated MES route extension preserves optional `branches` (id, name,
+requestedPieces) and each `route[].branchId` in Planning detail and execution
+detail. Parallel operation readiness and predecessor material use the previous
+operation in the same branch, while historical routes remain sequential.
+Execution detail includes operation branch identity for separate branch monitoring;
+operator/customer/station admission remains unchanged. These fields describe
+independent split-demand paths, not assembly or cross-branch material merging.
+See [MES delivery](../12-implementation-planning/P5B_MES_DEVELOPMENT.md#independent-parallel-paths)
+for command validation, whole-unit isolation, quantity aggregation and limits.
+
 ## Implemented P4a browser-only Inventory reads — APR-048
 
 | Query/version | Exact POST route | Authority / projection |

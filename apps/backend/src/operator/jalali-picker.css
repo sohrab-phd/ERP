@@ -1,0 +1,120 @@
+.jalali-calendar-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.jalali-calendar-field label {
+  min-inline-size: 0;
+}
+.jalali-calendar-field .receive-field-error {
+  grid-column: 1 / -1;
+}
+.jalali-calendar-field .jalali-calendar-trigger {
+  margin: 0;
+  align-self: end;
+  background: var(--workspace-surface);
+  color: var(--workspace-action);
+}
+.jalali-calendar {
+  inline-size: min(460px, calc(100% - 24px));
+  max-inline-size: none;
+  max-block-size: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(12px, 4vw, 22px);
+  border: 1px solid var(--workspace-border);
+  border-radius: 12px;
+  background: var(--workspace-surface);
+  color: var(--workspace-ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.jalali-calendar::backdrop {
+  background: rgb(12 32 26 / 55%);
+}
+.jalali-calendar-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-end: 12px;
+}
+.jalali-calendar-heading h3,
+.jalali-calendar button {
+  margin: 0;
+}
+.jalali-calendar-heading button,
+.jalali-calendar-navigation button,
+.jalali-calendar-day {
+  background: var(--workspace-surface);
+  color: var(--workspace-action);
+}
+.jalali-calendar-navigation {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.jalali-calendar-navigation select {
+  margin: 0;
+}
+.jalali-calendar-navigation button {
+  min-inline-size: 44px;
+  padding-inline: 6px;
+  font-size: 1.4rem;
+  line-height: 1;
+}
+.jalali-calendar-current {
+  margin: 10px 0 4px;
+  text-align: center;
+  font-weight: 700;
+}
+.jalali-calendar table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 2px;
+  margin: 0;
+}
+.jalali-calendar th,
+.jalali-calendar td {
+  min-width: 0;
+  text-align: center;
+  border: 0;
+  padding: 0;
+}
+.jalali-calendar th {
+  font-size: 0.76rem;
+  background: transparent;
+  line-height: 2;
+}
+.jalali-calendar-weekday-short {
+  display: none;
+}
+.jalali-calendar .jalali-calendar-day {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 0;
+  border-color: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.jalali-calendar button:not(:disabled):hover,
+.jalali-calendar-field .jalali-calendar-trigger:not(:disabled):hover {
+  background: #eaf4ef;
+  color: var(--workspace-action);
+}
+.jalali-calendar .jalali-calendar-day[aria-pressed='true'],
+.jalali-calendar .jalali-calendar-day[aria-pressed='true']:hover {
+  background: var(--workspace-action);
+  color: #fff;
+}
+@media (max-width: 440px) {
+  .jalali-calendar-weekday-full {
+    display: none;
+  }
+  .jalali-calendar-weekday-short {
+    display: inline;
+  }
+}

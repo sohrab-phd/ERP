@@ -9,6 +9,8 @@ import {
   productionCommand,
   productionCounts,
 } from '../support/production-harness.js';
+import { productionMesRegressionApp } from '../support/production-mes-regression-harness.js';
+import { mesFacts } from '../support/mes-browser-harness.js';
 
 async function lockedCompetition<T>(
   db: DatabaseFixture,
@@ -51,26 +53,26 @@ async function lockedCompetition<T>(
 
 void test('same-key concurrent completions replay once; different keys/principals cannot consume operation twice', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare(),
-        c = h.complete(p.ops[0]!, p.source);
-      const results = await Promise.all([h.run(c.input), h.run(c.input)]);
+        c = h.confirm(p.ops[0]!, p.source);
+      const results = await Promise.all([h.run(c, h.operator), h.run(c, h.operator)]);
       results.forEach((r) => completed(r, 'accepted'));
       assert.equal(results.filter((r) => r.status === 'completed' && r.replayed).length, 1);
-      assert.equal((await h.run(c.input, h.other)).status, 'conflict');
+      assert.equal((await h.run(c, h.other)).status, 'conflict');
       const q = await h.prepare(),
-        d = h.complete(q.ops[0]!, q.source);
+        d = h.confirm(q.ops[0]!, q.source);
       const race = await lockedCompetition(db, q.source, () => [
-        h.run(d.input),
-        h.run({ ...d.input, idempotency_key: randomUUID() }, h.other),
+        h.run(d, h.operator),
+        h.run({ ...d, idempotency_key: randomUUID() }, h.other),
       ]);
       assert.equal(
         race.filter((r) => r.status === 'completed' && r.result.outcome === 'accepted').length,
         1,
       );
       assert.equal(
-        race.filter((r) => r.status === 'completed' && r.result.family === 'GUARD_CONFLICT').length,
+        race.filter((r) => r.status === 'completed' && r.result.family === 'GUARD_STATE').length,
         1,
       );
       assert.equal(
@@ -183,150 +185,92 @@ void test('reserved shipment retains ownership against Production issue, includi
       await h.app.stop();
     }
   }));
-void test('Station activity posts no quantity; route order blocks skipping and intact WIP finalization adds no quantity', async () =>
+void test('station activity posts no quantity; route order blocks skipping and intact WIP finalization adds no quantity', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await productionMesRegressionApp(db);
     try {
-      const p = await h.prepare({ steps: 3 }),
-        before = await productionCounts(db);
-      for (const command of ['RecordStationEntry', 'DeclareStationCompletion'])
-        completed(await h.run(productionCommand(command, p.ops[0]!)), 'accepted');
-      completed(
-        await h.run(
-          productionCommand('RecordStationReferral', p.ops[0]!, { nextOperationId: p.ops[1]! }),
-        ),
-        'accepted',
-      );
+      const p = await h.prepare({ handoff: true });
+      const before = await productionCounts(db);
+      completed(await h.run(h.begin(p.ops[0]!), h.operator), 'accepted');
       assert.equal((await productionCounts(db)).ledger, before.ledger);
-      completed(
-        await h.run(productionCommand('StartProductionOperation', p.ops[2]!)),
-        'rejected',
-        'GUARD_STATE',
-      );
-      const first = h.complete(p.ops[0]!, p.source);
-      completed(await h.run(first.input), 'accepted');
+      completed(await h.run(h.begin(p.ops[2]!), h.operator), 'rejected', 'GUARD_STATE');
+      completed(await h.run(h.confirm(p.ops[0]!, p.source), h.operator), 'accepted');
       const after = await productionCounts(db);
-      completed(
-        await h.run(
-          productionCommand('RecordStationReferral', p.ops[0]!, { nextOperationId: p.ops[1]! }),
-        ),
-        'accepted',
-      );
-      completed(await h.run(productionCommand('StartProductionOperation', p.ops[1]!)), 'accepted');
-      const empty = { inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [] };
-      completed(
-        await h.run(productionCommand('CompleteProductionOperation', p.ops[1]!, empty)),
-        'accepted',
-      );
+      const outputId = (await mesFacts(db, p.orderId)).find(({ kind }) => kind === 'OUTPUT')?.data
+        .unitId;
+      assert.ok(typeof outputId === 'string');
+      completed(await h.run(h.confirm(p.ops[1]!), h.operator), 'accepted');
       assert.equal((await productionCounts(db)).ledger, after.ledger);
-      completed(await h.run(productionCommand('CompleteOperationPartial', p.orderId)), 'accepted');
-      completed(await h.run(productionCommand('StartProductionOperation', p.ops[2]!)), 'accepted');
-      completed(
-        await h.run(
-          productionCommand('CompleteProductionOperation', p.ops[2]!, {
-            ...empty,
-            finalizeUnitIds: [first.outId],
-          }),
-        ),
-        'accepted',
-      );
+      completed(await h.run(h.confirm(p.ops[2]!), h.operator), 'accepted');
       assert.equal((await productionCounts(db)).ledger, after.ledger);
-      assert.deepEqual(await balance(db, first.outId), { on_hand: '110', reserved: '0' });
+      assert.deepEqual(await balance(db, outputId), { on_hand: '110', reserved: '0' });
       assert.equal(
         (
           await db.owner.query<{ state: string }>(
             'SELECT state FROM inventory.unit WHERE unit_id=$1',
-            [first.outId],
+            [outputId],
           )
         ).rows[0]?.state,
         'AVAILABLE',
       );
-      assert.equal(
-        (
-          await db.owner.query<{ n: number }>(
-            "SELECT count(*)::int n FROM production.source_fact WHERE kind='FINALIZED'",
-          )
-        ).rows[0]?.n,
-        1,
+      assert.deepEqual(
+        (await mesFacts(db, p.orderId)).filter(({ kind }) => kind === 'FINALIZED'),
+        [{ operationId: p.ops[2], kind: 'FINALIZED', data: { unitId: outputId } }],
       );
-      completed(await h.run(productionCommand('CompleteProductionOrder', p.orderId)), 'accepted');
-    } finally {
-      await h.app.stop();
-    }
-  }));
-void test('aggregate multi-parent lineage cannot overclaim a shared input subset; feasible linked results succeed', async () =>
-  withDatabase(async (db) => {
-    const h = await productionApp(db);
-    try {
-      const p = await h.prepare({ kg: '1' }),
-        b = await h.stock('1'),
-        c = await h.stock('8');
-      for (const [unitId, kg] of [
-        [b, '1'],
-        [c, '8'],
-      ] as const) {
-        const aid = randomUUID();
-        completed(
-          await h.run(
-            productionCommand('PlanMaterialAllocation', aid, { productionOrderId: p.orderId, kg }),
-          ),
-          'accepted',
-        );
-        completed(
-          await h.run(productionCommand('AssignMaterialAllocation', aid, { unitId })),
-          'accepted',
-        );
-        completed(await h.run(productionCommand('IssueAllocatedMaterial', aid)), 'accepted');
-      }
-      const locationId = randomUUID(),
-        inputs = [
-          { unitId: p.source, kg: '1' },
-          { unitId: b, kg: '1' },
-          { unitId: c, kg: '8' },
-        ];
-      const outputs = [
-        { unitId: randomUUID(), kg: '2', kind: 'SHEET', locationId, sourceUnitIds: [p.source, b] },
-        { unitId: randomUUID(), kg: '2', kind: 'SHEET', locationId, sourceUnitIds: [p.source, b] },
-        { unitId: randomUUID(), kg: '6', kind: 'SHEET', locationId, sourceUnitIds: [c] },
-      ];
-      const command = productionCommand('CompleteProductionOperation', p.ops[0]!, {
-          inputs,
-          outputs,
-          residuals: [],
-          scraps: [],
-          finalizeUnitIds: [],
-        }),
-        before = await productionCounts(db);
-      completed(await h.run(command), 'rejected', 'GUARD_INVARIANT');
-      assert.equal((await productionCounts(db)).facts, before.facts);
-      const valid = [
-        { ...outputs[0]!, kg: '1' },
-        { ...outputs[1]!, kg: '1' },
-        { ...outputs[2]!, kg: '8' },
-      ];
       completed(
-        await h.run({
-          ...command,
-          idempotency_key: randomUUID(),
-          payload: { ...command.payload, outputs: valid },
-        }),
+        await h.run(productionCommand('CompleteProductionOrder', p.orderId), h.planner),
         'accepted',
       );
-      for (const i of inputs)
-        assert.deepEqual(await balance(db, i.unitId), { on_hand: '0', reserved: '0' });
-      assert.equal(
-        (
-          await db.owner.query<{ n: number }>(
-            'SELECT count(*)::int n FROM production.product_batch',
-          )
-        ).rows[0]?.n,
-        1,
+    } finally {
+      await h.app.stop();
+    }
+  }));
+
+void test('a multiple-input instruction rejects overclaimed mass or unapproved sources before recording exact lineage', async () =>
+  withDatabase(async (db) => {
+    const h = await productionMesRegressionApp(db);
+    try {
+      const second = await h.stock('8');
+      const unrelated = await h.stock('1');
+      const p = await h.prepare({ kg: '2', additional: [{ unitId: second, kg: '8' }] });
+      const inputs = [
+        { unitId: p.source, kg: '2' },
+        { unitId: second, kg: '8' },
+      ];
+      const before = await productionCounts(db);
+      const result = (sources: typeof inputs, kg: string, scrapKg?: string) =>
+        h.run(
+          productionCommand('ConfirmStationInstruction', p.ops[0]!, {
+            revision: 1,
+            inputs: sources,
+            output: { kg },
+            ...(scrapKg === undefined ? {} : { scrap: [{ sourceUnitId: p.source, kg: scrapKg }] }),
+          }),
+          h.operator,
+        );
+      completed(await result(inputs, '11'), 'rejected', 'GUARD_INVARIANT');
+      completed(await result(inputs, '6', '4'), 'rejected', 'GUARD_INVARIANT');
+      completed(
+        await result([...inputs, { unitId: unrelated, kg: '1' }], '11'),
+        'rejected',
+        'GUARD_ACTOR',
       );
+      assert.equal((await productionCounts(db)).facts, before.facts);
+      assert.equal((await productionCounts(db)).ledger, before.ledger);
+      completed(await result(inputs, '10'), 'accepted');
+      const output = (await mesFacts(db, p.orderId)).find(({ kind }) => kind === 'OUTPUT')?.data;
+      assert.ok(output && typeof output.unitId === 'string');
+      assert.equal(output.kg, '10');
+      assert.deepEqual(output.sourceUnitIds, [p.source, second]);
+      for (const { unitId } of inputs)
+        assert.deepEqual(await balance(db, unitId), { on_hand: '0', reserved: '0' });
+      assert.deepEqual(await balance(db, unrelated), { on_hand: '1', reserved: '0' });
+      assert.deepEqual(await balance(db, output.unitId), { on_hand: '10', reserved: '0' });
       assert.equal(
         (
           await db.owner.query<{ n: number }>(
-            'SELECT count(DISTINCT lot_id)::int n FROM inventory.unit WHERE unit_id=ANY($1::uuid[])',
-            [valid.map((o) => o.unitId)],
+            'SELECT count(*)::int n FROM production.product_batch WHERE order_id=$1',
+            [p.orderId],
           )
         ).rows[0]?.n,
         1,
@@ -335,13 +279,13 @@ void test('aggregate multi-parent lineage cannot overclaim a shared input subset
       await h.app.stop();
     }
   }));
-void test('disposition authority revoked during Inventory lock wait cannot publish tentative production facts', async () =>
+void test('station assignment revoked during Inventory lock wait cannot publish tentative production facts', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db),
+    const h = await productionMesRegressionApp(db),
       blocker = await db.owner.connect();
     try {
       const p = await h.prepare(),
-        command = h.complete(p.ops[0]!, p.source, '110', '100', { scrap: '10' }),
+        command = h.confirm(p.ops[0]!, p.source, '110', '100', '10'),
         before = await productionCounts(db);
       await blocker.query('BEGIN');
       const pid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]
@@ -349,7 +293,7 @@ void test('disposition authority revoked during Inventory lock wait cannot publi
       await blocker.query('SELECT unit_id FROM inventory.unit WHERE unit_id=$1 FOR UPDATE', [
         p.source,
       ]);
-      const pending = h.run(command.input, h.manager);
+      const pending = h.run(command, h.operator);
       let waiting = false;
       for (let i = 0; i < 40; i++) {
         waiting = (
@@ -362,15 +306,7 @@ void test('disposition authority revoked during Inventory lock wait cannot publi
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       assert.equal(waiting, true, 'must observe real Inventory lock wait before revocation');
-      assert.equal(
-        (
-          await db.owner.query(
-            "UPDATE identity.role_grant SET production_disposition=false WHERE account_id=(SELECT account_id FROM identity.account WHERE person_id=$1::uuid) AND actor_role='ACT-PLAN'",
-            [h.manager.principal.subject],
-          )
-        ).rowCount,
-        1,
-      );
+      await h.revokeStation(h.operator);
       await blocker.query('COMMIT');
       completed(await pending, 'rejected', 'GUARD_ACTOR');
       assert.equal((await productionCounts(db)).facts, before.facts);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { openLegacySalesDraft } from './p5a-chromium.mjs';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
@@ -771,11 +772,11 @@ async function runChromium() {
           `[...document.querySelectorAll('#sales-panel .sales-customers li')].find(e=>e.textContent.includes(${JSON.stringify(refs.customerA)})).querySelector('button')`,
         );
         await a.waitFor('#sales-new-order');
-        await a.click('#sales-new-order');
+        await openLegacySalesDraft(cdp, a.click);
         await a.waitFor('#sales-lines');
         await a.value('#sales-lines select[id$="-type"]', 'COIL');
         await a.value(
-          '#sales-lines input[id$="-description"]',
+          '#sales-lines :is(input,textarea)[id$="-description"]',
           'تقاضای آزمون بازگشت از فروش به رزرو',
         );
         await a.value('#sales-lines input[id$="-kg"]', '11');

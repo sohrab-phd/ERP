@@ -11,6 +11,7 @@ export async function grantRuntime(client, runtimeRole) {
       role,
   );
   await client.query('GRANT SELECT ON procurement.inbound_physical_code_claim TO ' + role);
+  await client.query('GRANT SELECT ON procurement.sales_source_specs TO ' + role);
   await client.query(
     'GRANT EXECUTE ON FUNCTION procurement.i2_immutable(),procurement.i2_legacy_identity_guard(),procurement.i2_arrival_complete(),procurement.i2_claim_complete(),inventory.i2_legacy_code_exact(),inventory.i2_origin_complete(),inventory.i2_receiving_stock_matches(uuid,uuid,uuid) TO ' +
       role,
@@ -31,6 +32,7 @@ export async function grantRuntime(client, runtimeRole) {
   await client.query('GRANT USAGE ON SCHEMA identity TO ' + role);
   await client.query('GRANT SELECT,INSERT,UPDATE ON identity.account,identity.session TO ' + role);
   await client.query('GRANT SELECT,INSERT,DELETE ON identity.role_grant TO ' + role);
+  await client.query('GRANT SELECT,INSERT,DELETE ON identity.operator_station_grant TO ' + role);
   await client.query('GRANT SELECT,INSERT ON identity.security_event TO ' + role);
   await client.query('GRANT USAGE ON SCHEMA shipping TO ' + role);
   await client.query(
@@ -39,6 +41,9 @@ export async function grantRuntime(client, runtimeRole) {
   );
   await client.query('GRANT SELECT,INSERT ON shipping.dispatch TO ' + role);
   await client.query('GRANT USAGE ON SCHEMA production TO ' + role);
+  await client.query(
+    'GRANT SELECT,INSERT ON production.station_instruction,production.station_event TO ' + role,
+  );
   await client.query(
     'GRANT SELECT,INSERT,UPDATE ON production.production_order,production.operation,production.allocation TO ' +
       role,
@@ -58,7 +63,15 @@ export async function grantRuntime(client, runtimeRole) {
   await client.query('GRANT USAGE ON SCHEMA sales TO ' + role);
   await client.query('GRANT SELECT ON sales.customer TO ' + role);
   await client.query(
+    'GRANT INSERT (installation_id, authority_scope, customer_id, display_name, customer_code) ON sales.customer TO ' +
+      role,
+  );
+  await client.query(
     'GRANT SELECT,INSERT,UPDATE ON sales.sales_order,sales.fulfillment_assessment TO ' + role,
+  );
+  await client.query('GRANT SELECT,INSERT ON sales.order_review TO ' + role);
+  await client.query(
+    'GRANT UPDATE(decision,decision_reason,decided_at) ON sales.order_review TO ' + role,
   );
   await client.query('GRANT USAGE ON SCHEMA procurement TO ' + role);
   await client.query('GRANT SELECT,INSERT,UPDATE ON procurement.goods_receipt TO ' + role);

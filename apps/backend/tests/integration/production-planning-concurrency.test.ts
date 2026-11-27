@@ -158,7 +158,32 @@ void test('release uses actual server-current route after a real blocked replan,
           })(),
         ],
       );
-      assert.ok(result.every((r) => r.status === 200));
+      assert.equal(result[0]?.status, 200);
+      assert.equal(result[1]?.status, 422, 'New route requires its own station instructions');
+      for (const [index, id] of fresh.entries())
+        completed(
+          await h.run(
+            productionCommand('SetStationInstruction', id, {
+              expectedRevision: 0,
+              instruction: {
+                description: 'Synthetic revised route instruction',
+                mode: 'PROCESS',
+                input: { kind: index === 0 ? 'ISSUED' : 'PREDECESSOR' },
+              },
+            }),
+          ),
+          'accepted',
+        );
+      assert.equal(
+        (
+          await c.call(
+            '/production/v1/commands',
+            productionCommand('ReleaseProductionOrder', p.orderId, { expectedRouteVersion: 2 }),
+            h.people.customerId,
+          )
+        ).status,
+        200,
+      );
       const read = await planningResponse(
         await c.call(
           '/production/v1/orders/detail',

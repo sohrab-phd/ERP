@@ -265,7 +265,11 @@ export function compose(config: Readonly<Config>) {
     identity.isCurrent(ctx.actor, ctx.transaction);
   const salesResource = async (ctx: SalesContext) => {
     if (!(await salesCurrent(ctx))) return false;
-    if (['SubmitSalesOrder', 'ConfirmSalesOrder'].includes(ctx.request.command))
+    if (
+      ['SubmitSalesOrder', 'ConfirmSalesOrder', 'DeclineSalesOrder', 'ReferSalesOrder'].includes(
+        ctx.request.command,
+      )
+    )
       return (
         ctx.request.target.kind === 'sales-order' &&
         (await salesStore.order(ctx, ctx.request.target.id)) !== undefined
@@ -414,12 +418,25 @@ export function compose(config: Readonly<Config>) {
     salesStore,
     {
       readStock: (ctx, ids) => inventory.availability(ctx, ids),
+      readMakeCandidates: (ctx, ids) => inventorySalesDiscovery.checkMakeCandidates(ctx, ids),
+      readMakeSourceDetails: (ctx, ids) => inventorySalesDiscovery.checkMakeSourceDetails(ctx, ids),
     },
     {
+      canResolveReview: (ctx) =>
+        ctx.request.command === 'ResolveSalesOrderReview' && ctx.actor.actorRole === 'ACT-PLAN'
+          ? productionCurrent(ctx)
+          : Promise.resolve(false),
       canReadPlanning: (ctx) =>
         Promise.resolve(
           planningReadAdmissions.get(ctx.transaction) === ctx.actor &&
             ctx.actor.actorRole === 'ACT-PLAN' &&
+            ctx.actor.temporary !== true &&
+            validUuid(ctx.actor.customerScope),
+        ),
+      canReadExecution: (ctx) =>
+        Promise.resolve(
+          executionAdmissions.get(ctx.transaction) === ctx.actor &&
+            ['ACT-PLAN', 'ACT-OP'].includes(ctx.actor.actorRole) &&
             ctx.actor.temporary !== true &&
             validUuid(ctx.actor.customerScope),
         ),
@@ -441,6 +458,8 @@ export function compose(config: Readonly<Config>) {
         ),
       canRecordInvoiceEvidence: async (ctx) =>
         ctx.actor.actorRole === 'ACT-SALES' && current(ctx.actor, ctx.transaction),
+      grantCreatedCustomer: (ctx, customerId) =>
+        identity.grantCreatedSalesCustomer(ctx.actor, customerId, ctx.transaction),
       canStartMake: async (ctx, salesId, productionId, itemId) =>
         (await productionCurrent(ctx)) &&
         production.admittedRelease(ctx, salesId, productionId, itemId),
@@ -499,6 +518,7 @@ export function compose(config: Readonly<Config>) {
           (Array.isArray(ctx.request.payload.residuals) && ctx.request.payload.residuals.length) ||
           (Array.isArray(ctx.request.payload.scraps) && ctx.request.payload.scraps.length)
         ) ||
+          production.stationDispositionAllowed(ctx) ||
           (await identity.canDispose(ctx.actor, ctx.transaction))),
     },
   );
@@ -511,7 +531,12 @@ export function compose(config: Readonly<Config>) {
     },
     {
       current: productionCurrent,
-      canDispose: (ctx) => identity.canDispose(ctx.actor, ctx.transaction),
+      canDispose: (ctx) =>
+        production.stationDispositionAllowed(ctx)
+          ? Promise.resolve(true)
+          : identity.canDispose(ctx.actor, ctx.transaction),
+      canOperateStation: (ctx, station) =>
+        identity.operatorStationAllowed(ctx.actor, station, ctx.transaction),
     },
   );
   const reservations: ReservationService = new ReservationService(
@@ -622,22 +647,44 @@ export function compose(config: Readonly<Config>) {
   const salesPolicies = sales.contracts().map((contract) => ({
     command: contract.command,
     version: 1,
-    roles: ['ACT-SALES' as const],
+    roles:
+      contract.command === 'ResolveSalesOrderReview'
+        ? ['ACT-PLAN' as const]
+        : ['ACT-SALES' as const],
     canTarget: async (
       actor: ExecutionContext,
       request: CommandRequest,
       tx?: TransactionContext,
     ) => {
+      if (request.command === 'ResolveSalesOrderReview') {
+        if (
+          actor.actorRole !== 'ACT-PLAN' ||
+          actor.temporary === true ||
+          !validUuid(actor.customerScope) ||
+          request.target.kind !== 'sales-order'
+        )
+          return false;
+        const context = tx ? { actor, request, transaction: tx } : undefined;
+        return (
+          context === undefined ||
+          ((await productionCurrent(context)) &&
+            (await salesStore.order(context, request.target.id)) !== undefined)
+        );
+      }
       if (
         actor.actorRole !== 'ACT-SALES' ||
         actor.temporary === true ||
         !validUuid(actor.customerScope)
       )
         return false;
-      if (request.command === 'DraftSalesOrder')
+      if (request.command === 'DraftSalesOrder' || request.command === 'ApproveMakeDemand')
         return (
           request.target.kind === 'sales-order' &&
           request.payload.customerId === actor.customerScope
+        );
+      if (request.command === 'CreateSalesCustomer')
+        return (
+          request.target.kind === 'sales-customer' && request.target.id !== actor.customerScope
         );
       if (request.command === 'DraftFulfillmentAssessment') {
         if (request.target.kind !== 'fulfillment-assessment' || !validUuid(request.payload.orderId))
@@ -657,10 +704,17 @@ export function compose(config: Readonly<Config>) {
         );
       return salesResource({ actor, request, transaction: tx });
     },
-    canDisclose: (actor: ExecutionContext, _request: CommandRequest, result: StableResult) =>
-      Promise.resolve(
-        result.outcome === 'rejected' || result.data?.customerId === actor.customerScope,
-      ),
+    canDisclose: async (
+      actor: ExecutionContext,
+      request: CommandRequest,
+      result: StableResult,
+      tx?: TransactionContext,
+    ) =>
+      result.outcome === 'rejected' ||
+      (request.command === 'CreateSalesCustomer'
+        ? result.data?.customerId === request.target.id &&
+          (await identity.canSeeCreatedSalesCustomer(actor, request.target.id, tx))
+        : result.data?.customerId === actor.customerScope),
   }));
   const productionPolicies = production.contracts().map((contract) => ({
     command: contract.command,
@@ -688,9 +742,21 @@ export function compose(config: Readonly<Config>) {
         ((Array.isArray(request.payload.residuals) && request.payload.residuals.length > 0) ||
           (Array.isArray(request.payload.scraps) && request.payload.scraps.length > 0));
       if (hasLeftover && !(await identity.canDispose(actor, tx))) return false;
-      if (!tx || ['DraftProductionOrder', 'PlanMaterialAllocation'].includes(request.command))
+      if (
+        !tx ||
+        ['DraftProductionOrder', 'PlanMaterialAllocation', 'AllocateProductionMaterial'].includes(
+          request.command,
+        )
+      )
         return true;
       const ctx = { actor, request, transaction: tx };
+      if (actor.actorRole === 'ACT-OP') {
+        if (request.target.kind !== 'production-operation') return false;
+        const operation = await productionStore.operation(ctx, request.target.id);
+        return (
+          operation !== undefined && identity.operatorStationAllowed(actor, operation.station, tx)
+        );
+      }
       return (
         (request.target.kind === 'production-order'
           ? await productionStore.order(ctx, request.target.id)
@@ -1259,12 +1325,20 @@ export function compose(config: Readonly<Config>) {
     lockTimeoutMs: 1000,
   });
   const inventorySalesDiscovery: InventorySalesDiscoveryService =
-    new InventorySalesDiscoveryService(new PostgresInventoryDiscoveryStore(), {
-      canRead: (ctx) => Promise.resolve(salesBrowserReads.stockReadAllowed(ctx)),
-    });
+    new InventorySalesDiscoveryService(
+      new PostgresInventoryDiscoveryStore(),
+      {
+        canRead: (ctx) => Promise.resolve(salesBrowserReads.stockReadAllowed(ctx)),
+        canReadMake: (ctx) => sales.makeCandidateReadAllowed(ctx),
+      },
+      config.browser?.receivingLocation,
+    );
   const salesBrowserReads: SalesBrowserReads = new SalesBrowserReads(
     salesStore,
-    { discover: (ctx, input) => inventorySalesDiscovery.discover(ctx, input) },
+    {
+      discover: (ctx, input) => inventorySalesDiscovery.discover(ctx, input),
+      discoverMaterials: (ctx, input) => inventorySalesDiscovery.discoverMaterials(ctx, input),
+    },
     (ctx) =>
       salesReadAdmissions.get(ctx.transaction) === ctx.actor &&
       ctx.actor.actorRole === 'ACT-SALES' &&
@@ -1303,7 +1377,13 @@ export function compose(config: Readonly<Config>) {
       await identity.authorizeSalesReader(principal, customerIds, tx.context);
       if (kind === 'customers/query') {
         result = await Promise.race([
-          salesStore.customers(principal, tx.context, cursor.afterId, input.limit + 1),
+          salesStore.customers(
+            principal,
+            tx.context,
+            cursor.afterId,
+            input.limit + 1,
+            input.filters.customerSearch,
+          ),
           tx.aborted,
         ]);
         customerIds.push(...(result as { customerId: string }[]).map((row) => row.customerId));
@@ -1704,21 +1784,32 @@ export function compose(config: Readonly<Config>) {
   const planningInventory = new InventoryProductionDiscoveryService(
     new PostgresInventoryProductionDiscoveryStore(),
     (ctx, id) => planningBrowserReads.materialReadAllowed(ctx, id),
+    config.browser?.receivingLocation,
   );
   const planningBrowserReads: ProductionBrowserReads = new ProductionBrowserReads(
     new PostgresProductionReadStore(),
     {
       demand: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'order', id),
-      demandList: (ctx, id, after, take) =>
+      demandList: (ctx, id, after, take, filters) =>
         sales.planningRead(
           planningSalesContext(ctx, id ?? ctx.actor.customerScope!),
           'orders',
           id,
           after,
           take,
+          filters,
         ),
-      materials: (ctx, id, unitId, after, take) =>
-        planningInventory.discover(ctx, id, unitId, after, take),
+      salesReview: (ctx, orderId, reviewId, after, take) =>
+        sales.planningReviewRead(
+          planningSalesContext(ctx, orderId ?? ctx.actor.customerScope!),
+          orderId,
+          reviewId,
+          after,
+          take,
+        ),
+      materials: (ctx, id, unitId, after, take, filters) =>
+        planningInventory.discover(ctx, id, unitId, after, take, filters),
+      materialEvidence: (ctx, id, unitIds) => planningInventory.sourceEvidence(ctx, id, unitIds),
     },
     (ctx) => planningReadAdmissions.get(ctx.transaction) === ctx.actor,
   );
@@ -1734,8 +1825,9 @@ export function compose(config: Readonly<Config>) {
     signal: AbortSignal,
   ) => {
     const input = parseProductionRead(kind, raw),
-      roster = kind === 'customers/query';
-    if ((roster && customerId !== undefined) || (!roster && !validUuid(customerId)))
+      roster = kind === 'customers/query',
+      workQueue = kind === 'demand/query' && customerId === undefined;
+    if ((roster && customerId !== undefined) || (!roster && !workQueue && !validUuid(customerId)))
       throw new ProductionReadError(400, 'invalid');
     const binding = planningCursors.binding({
       principal,
@@ -1757,32 +1849,51 @@ export function compose(config: Readonly<Config>) {
       snapshotAt = (await tx.decisionTime()).toISOString();
       await identity.authorizePlanningReader(principal, freshCustomers, tx.context);
       if (roster) {
-        const candidates = await identity.planningCustomers(
+        const candidates = await salesStore.customers(
           principal,
+          tx.context,
           cursor.afterId,
           input.limit + 1,
+          input.filters.customerSearch,
+          'ACT-PLAN',
           input.filters.customerId,
-          tx.context,
         );
         freshCustomers = candidates.map((r) => r.customerId);
-        const rows = [];
-        for (const r of candidates) {
-          const member = await identity.planningContext(
-            principal,
-            r.customerId,
-            signal,
-            tx.context,
-          );
+        result = candidates;
+      } else if (workQueue) {
+        const candidates = await salesStore.planningOrdersForPrincipal(
+          principal,
+          tx.context,
+          input.filters.orderId,
+          cursor.afterId,
+          input.limit + 1,
+          input.filters,
+        );
+        if (
+          candidates.length > input.limit + 1 ||
+          candidates.some((row) => !validUuid(row.customerId) || !row.validBinding)
+        )
+          throw new ProductionReadError(503, 'unavailable');
+        const groups = new Map<string, typeof candidates>();
+        for (const candidate of candidates) {
+          const group = groups.get(candidate.customerId) ?? [];
+          group.push(candidate);
+          groups.set(candidate.customerId, group);
+        }
+        freshCustomers = [...groups.keys()];
+        const rows: Awaited<ReturnType<ProductionBrowserReads['demandSummaries']>> = [];
+        for (const [scope, group] of groups) {
+          const member = await identity.planningContext(principal, scope, signal, tx.context);
           planningReadAdmissions.set(tx.context, member);
           rows.push(
-            await sales.planningRead(
-              planningSalesContext({ actor: member, transaction: tx.context }, r.customerId),
-              'customer',
-              r.customerId,
-            ),
+            ...(await planningBrowserReads.demandSummaries(
+              { actor: member, transaction: tx.context },
+              group,
+              input.limit + 1,
+            )),
           );
         }
-        result = rows;
+        result = rows.sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0));
       } else {
         planningReadAdmissions.set(tx.context, actor!);
         result = await Promise.race([
@@ -1854,7 +1965,9 @@ export function compose(config: Readonly<Config>) {
             ? 'orderId'
             : kind === 'materials/query'
               ? 'unitId'
-              : 'id',
+              : kind === 'sales-reviews/query'
+                ? 'reviewId'
+                : 'id',
       );
     if (kind === 'orders/detail') {
       const detail = result as Record<string, unknown>,
@@ -1880,6 +1993,10 @@ export function compose(config: Readonly<Config>) {
   });
 
   const executionAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
+  const executionReferences = new WeakMap<
+    TransactionContext,
+    Map<string, Awaited<ReturnType<typeof sales.executionReference>>>
+  >();
   const executionInventory = new InventoryExecutionReadService(
     new PostgresInventoryExecutionReadStore(),
     (ctx, id, ids) => executionReads.materialAuthorization(ctx, id, ids),
@@ -1889,10 +2006,42 @@ export function compose(config: Readonly<Config>) {
     new PostgresProductionActivityReadStore(),
     (ctx, id) => executionAdmissions.get(ctx.transaction) === ctx.actor && validUuid(id),
   );
+  const executionReadStore = new PostgresProductionExecutionReadStore();
   const executionReads: ExecutionBrowserReads = new ExecutionBrowserReads(
-    new PostgresProductionExecutionReadStore(),
+    executionReadStore,
     {
-      materials: (ctx, id, after, take) => executionInventory.discover(ctx, id, after, take),
+      operatorStations: (ctx) => identity.operatorStations(ctx.actor, ctx.transaction),
+      reference: async (ctx, orderId, itemId) => {
+        let cache = executionReferences.get(ctx.transaction);
+        if (!cache) {
+          cache = new Map();
+          executionReferences.set(ctx.transaction, cache);
+        }
+        const key = ctx.actor.customerScope + ':' + orderId + ':' + itemId;
+        if (!cache.has(key))
+          cache.set(
+            key,
+            await sales.executionReference(
+              {
+                ...ctx,
+                request: {
+                  command: 'execution-read:reference',
+                  contract_version: 1,
+                  idempotency_key: randomUUID(),
+                  target: { kind: 'sales-order', id: orderId },
+                  payload: {},
+                  preconditions: {},
+                },
+              },
+              orderId,
+              itemId,
+            ),
+          );
+        return cache.get(key);
+      },
+      materials: async (ctx, id, after, take, authorizedIds) => {
+        return executionInventory.discover(ctx, id, after, take, authorizedIds);
+      },
       activity: (ctx, id, ids, after, take) =>
         executionActivity.activity(ctx, id, ids, after, take),
     },
@@ -1911,10 +2060,14 @@ export function compose(config: Readonly<Config>) {
     signal: AbortSignal,
   ) => {
     const roster = kind === 'customers/query';
+    const aggregateWork = kind === 'work/query' && customerId === undefined;
     const input = roster
       ? parseProductionRead('customers/query', raw)
       : parseExecutionRead(kind, raw);
-    if ((roster && customerId !== undefined) || (!roster && !validUuid(customerId)))
+    if (
+      (roster && customerId !== undefined) ||
+      (!roster && !aggregateWork && !validUuid(customerId))
+    )
       throw new ProductionReadError(400, 'invalid');
     const binding = executionCursors.binding({
       principal,
@@ -1944,6 +2097,33 @@ export function compose(config: Readonly<Config>) {
           tx.context,
         );
         freshCustomers = (result as { customerId: string }[]).map((r) => r.customerId);
+      } else if (aggregateWork) {
+        const rows = await executionReadStore.workForPrincipal(
+          tx.context,
+          principal,
+          input,
+          cursor.afterId,
+        );
+        const projected: unknown[] = [];
+        for (const row of rows) {
+          const context = await identity.executionContext(
+            principal,
+            row.customerId,
+            signal,
+            tx.context,
+          );
+          const scoped = { actor: context, transaction: tx.context };
+          executionAdmissions.set(tx.context, context);
+          const allowed =
+            principal.actorRole === 'ACT-OP'
+              ? await identity.operatorStations(context, tx.context)
+              : undefined;
+          projected.push(
+            ...(await executionReads.projectWork(scoped, [row], input.limit, allowed)),
+          );
+        }
+        result = projected;
+        freshCustomers = [...new Set(rows.map((row) => row.customerId))];
       } else {
         executionAdmissions.set(tx.context, actor!);
         result = await Promise.race([
@@ -1970,6 +2150,11 @@ export function compose(config: Readonly<Config>) {
     }
     signal.throwIfAborted();
     await identity.authorizeExecutionReader(principal, freshCustomers, undefined, signal);
+    await identity.authorizeExecutionStations(
+      principal,
+      executionReads.stationsRead(tx.context),
+      signal,
+    );
     signal.throwIfAborted();
     if (failure !== undefined) {
       if (failure instanceof IdentityError || failure instanceof ProductionReadError) throw failure;

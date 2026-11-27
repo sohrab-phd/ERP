@@ -2,34 +2,60 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { withDatabase } from '../support/database-fixture.js';
-import { completed } from '../support/receipt-harness.js';
-import { salesCommand, follow } from '../support/sales-harness.js';
-import { balance } from '../support/reservation-harness.js';
 import {
-  productionApp,
-  productionCommand,
-  productionCounts,
-} from '../support/production-harness.js';
-void test('own allocated kg bounds cumulative consumption even when the whole physically issued Unit has more kg; WIP and remainder cannot be selected as saleable stock', async () =>
+  mesBrowserHarness,
+  mesAccounts,
+  mesFacts,
+  mesInventory,
+} from '../support/mes-browser-harness.js';
+import { productionCommand, productionCounts } from '../support/production-harness.js';
+import { salesCommand, follow } from '../support/sales-harness.js';
+import { completed } from '../support/receipt-harness.js';
+
+void test('own approved allocation bounds actual consumption; retained original/WIP are not saleable and predecessor cannot consume the original again', async () =>
   withDatabase(async (db) => {
-    const h = await productionApp(db);
+    const h = await mesBrowserHarness(db);
+    const salesRun = (request: ReturnType<typeof salesCommand>) =>
+      h.app.command(JSON.stringify(request), h.actor);
     try {
-      const source = await h.stock('110'),
-        p = await h.prepare({ source, kg: '70', steps: 2 }),
-        before = await productionCounts(db);
+      const f = await h.released(undefined, 'MES-ALLOCATION-70', '110', '70');
+      const actors = await Promise.all(
+        mesAccounts.map((name) =>
+          h.app.identity.context(h.people.tokens.get(name)!, 'ACT-OP', h.people.customerId),
+        ),
+      );
+      const run = (i: number, payload: Parameters<typeof productionCommand>[2]) =>
+        h.run(
+          productionCommand('ConfirmStationInstruction', f.operations[i]!.id, payload),
+          actors[i],
+        );
+      completed(await run(0, { revision: 1 }), 'accepted');
+      const before = await productionCounts(db);
       completed(
-        await h.run(h.complete(p.ops[0]!, source, '71', '71').input),
+        await run(1, {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '71' }],
+          output: { kg: '71' },
+        }),
         'rejected',
         'GUARD_INVARIANT',
       );
-      assert.equal((await productionCounts(db)).facts, before.facts);
       assert.equal((await productionCounts(db)).ledger, before.ledger);
-      const first = h.complete(p.ops[0]!, source, '70', '70');
-      completed(await h.run(first.input), 'accepted');
-      assert.deepEqual(await balance(db, source), { on_hand: '40', reserved: '0' });
+      assert.equal((await productionCounts(db)).facts, before.facts);
+      completed(
+        await run(1, {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '70' }],
+          output: { kg: '70' },
+        }),
+        'accepted',
+      );
+      const wip = (await mesFacts(db, f.orderId)).find((row) => row.kind === 'OUTPUT')!.data
+        .unitId as string;
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '40');
       for (const [unitId, type] of [
-        [source, 'COIL'],
-        [first.outId, 'SHEET'],
+        [f.source.unitId, 'COIL'],
+        [wip, 'SHEET'],
       ] as const) {
         const itemId = randomUUID(),
           base = salesCommand(h.people.customerId),
@@ -41,22 +67,22 @@ void test('own allocated kg bounds cumulative consumption even when the whole ph
                 {
                   id: itemId,
                   type,
-                  description: 'Must not expose physically restricted material',
+                  description: 'Restricted issued material is unavailable for sale',
                   demandedKg: '1',
                   allowPartialShipment: true,
                 },
               ],
             },
           };
-        completed(await h.salesRun(draft), 'accepted');
-        completed(await h.salesRun(follow(draft, 'SubmitSalesOrder')), 'accepted');
+        completed(await salesRun(draft), 'accepted');
+        completed(await salesRun(follow(draft, 'SubmitSalesOrder')), 'accepted');
         const assessment = {
           ...follow(draft, 'DraftFulfillmentAssessment', { orderId: draft.target.id }),
           target: { kind: 'fulfillment-assessment', id: randomUUID() },
         };
-        completed(await h.salesRun(assessment), 'accepted');
+        completed(await salesRun(assessment), 'accepted');
         completed(
-          await h.salesRun(
+          await salesRun(
             follow(assessment, 'RecordFulfillmentStock', {
               selections: [{ itemId, unitIds: [unitId] }],
             }),
@@ -65,18 +91,27 @@ void test('own allocated kg bounds cumulative consumption even when the whole ph
           'GUARD_ACTOR',
         );
       }
-      completed(await h.run(productionCommand('StartProductionOperation', p.ops[1]!)), 'accepted');
       completed(
-        await h.run(h.complete(p.ops[1]!, source, '1', '1').input),
+        await run(2, {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '1' }],
+          output: { kg: '1' },
+        }),
         'rejected',
-        'GUARD_INVARIANT',
+        'GUARD_ACTOR',
       );
-      assert.deepEqual(await balance(db, source), { on_hand: '40', reserved: '0' });
-      const final = h.complete(p.ops[1]!, first.outId, '70', '70');
-      completed(await h.run(final.input), 'accepted');
-      assert.deepEqual(await balance(db, first.outId), { on_hand: '0', reserved: '0' });
-      assert.deepEqual(await balance(db, final.outId), { on_hand: '70', reserved: '0' });
+      assert.equal((await mesInventory(db, f.source.unitId))?.kg, '40');
+      completed(
+        await run(2, { revision: 1, inputs: [{ unitId: wip, kg: '70' }], output: { kg: '70' } }),
+        'accepted',
+      );
+      assert.equal((await mesInventory(db, wip))?.kg, '0');
+      const final = (await mesFacts(db, f.orderId)).find(
+        (row) => row.kind === 'OUTPUT' && row.operationId === f.operations[2]!.id,
+      )!.data.unitId as string;
+      assert.equal((await mesInventory(db, final))?.kg, '70');
+      assert.equal((await mesInventory(db, final))?.state, 'AVAILABLE');
     } finally {
-      await h.app.stop();
+      await h.close();
     }
   }));

@@ -7,7 +7,7 @@ import { compose } from '../../src/composition-root.js';
 import { IdentityService } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
 import type { DatabaseFixture } from './database-fixture.js';
-import { productionApp } from './production-harness.js';
+import { historicalProductionApp as productionApp } from './historical-production-harness.js';
 import { optionCommand, orderCommand } from './inbound-harness.js';
 import { completed, installation, receiptCommand, receiptHarness } from './receipt-harness.js';
 import { browserTestPassword } from './browser-harness.js';
@@ -37,8 +37,10 @@ export function rows(data: Row): Row[] {
 }
 
 /** Two real composed applications share the one verified disposable database.
- * The command fixture creates accepted business facts; the browser app is the
- * ordinary cookie/CSRF/Identity/Inventory stack, without a synthetic auth adapter.
+ * The command fixture prepares historical Production facts through the real
+ * owners and durable kernel; its legacy fixture registry is never exposed over HTTP.
+ * The browser app retains the ordinary cookie/CSRF/Identity/Inventory stack,
+ * without a synthetic authorization adapter.
  */
 export async function inventoryDiscoveryHarness(
   db: DatabaseFixture,

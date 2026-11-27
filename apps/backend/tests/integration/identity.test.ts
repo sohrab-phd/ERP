@@ -47,6 +47,60 @@ async function setup(db: DatabaseFixture) {
   const admin = await service.login('fixture.steward', password);
   return { service, admin: admin.token, accountId, personId };
 }
+void test('only an administrator can assign an enabled individual operator station, and revocation is immediate and audited', async () =>
+  withDatabase(async (db) => {
+    const { service, admin } = await setup(db);
+    const person = await service.createAccount(admin, {
+      username: 'fixture.station',
+      personId: randomUUID(),
+      password,
+    });
+    const customer = randomUUID();
+    await service.setGrant(admin, {
+      accountId: person.accountId,
+      actorRole: 'ACT-OP',
+      customerScope: customer,
+      enabled: true,
+    });
+    const token = (await service.login('fixture.station', password)).token;
+    const actor = await service.context(token, 'ACT-OP', customer);
+    assert.deepEqual(await service.operatorStations(actor), []);
+    await assert.rejects(
+      service.setOperatorStation(token, {
+        accountId: person.accountId,
+        station: 'PUNCH',
+        enabled: true,
+      }),
+      denied('forbidden'),
+    );
+    await assert.rejects(
+      service.setOperatorStation(admin, {
+        accountId: person.accountId,
+        station: 'UNKNOWN',
+        enabled: true,
+      }),
+      denied('invalid'),
+    );
+    await service.setOperatorStation(admin, {
+      accountId: person.accountId,
+      station: 'PUNCH',
+      enabled: true,
+    });
+    assert.deepEqual(await service.operatorStations(actor), ['PUNCH']);
+    await service.setOperatorStation(admin, {
+      accountId: person.accountId,
+      station: 'PUNCH',
+      enabled: false,
+    });
+    assert.deepEqual(await service.operatorStations(actor), []);
+    const evidence = await db.runtime.query<{ safe_details: { enabled: boolean } }>(
+      "SELECT safe_details FROM identity.security_event WHERE kind='GRANT_CHANGED' AND safe_details->>'station'='PUNCH' ORDER BY occurred_at,event_id",
+    );
+    assert.deepEqual(
+      evidence.rows.map((row) => row.safe_details.enabled),
+      [true, false],
+    );
+  }));
 
 async function personal(service: IdentityService, admin: string, username = 'fixture.operator') {
   const personId = randomUUID();

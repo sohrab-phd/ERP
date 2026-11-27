@@ -3,12 +3,17 @@ import type {
   SalesContext,
   SalesStore,
   SalesOrder,
+  SalesReview,
+  FeasibilityDecision,
   FulfillmentAssessment,
+  MakeCandidate,
   StockSelection,
   StockView,
   ReservationCompetitor,
   SalesRosterPrincipal,
   SalesReadInput,
+  PlanningDemandFilters,
+  SalesItem,
 } from '../../modules/sales/index.js';
 import { transactionClient } from './transaction.js';
 import type { TransactionContext } from '@navard/shared-kernel';
@@ -17,8 +22,33 @@ const scope = (ctx: SalesContext) => [
   ctx.actor.authorityScopeId,
   ctx.actor.customerScope,
 ];
-const orderColumns = `order_id AS id,customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId"`;
-const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt"`;
+const orderColumns = `order_id AS id,customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
+const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt",make_candidates AS "makeCandidates"`;
+const reviewColumns = `r.review_id AS "reviewId",r.order_id AS "orderId",r.category,r.reason,r.referred_at AS "referredAt",r.decision,r.decision_reason AS "decisionReason",r.decided_at AS "decidedAt"`;
+type ReviewRow = Omit<SalesReview, 'referredAt' | 'resolution'> & {
+  referredAt: Date;
+  decision: FeasibilityDecision | null;
+  decisionReason: string | null;
+  decidedAt: Date | null;
+};
+function salesReview(row: ReviewRow): SalesReview {
+  return {
+    reviewId: row.reviewId,
+    orderId: row.orderId,
+    category: row.category,
+    reason: row.reason,
+    referredAt: row.referredAt.toISOString(),
+    ...(row.decision && row.decisionReason && row.decidedAt
+      ? {
+          resolution: {
+            decision: row.decision,
+            reason: row.decisionReason,
+            decidedAt: row.decidedAt.toISOString(),
+          },
+        }
+      : {}),
+  };
+}
 function record<T>(row: object | undefined): T | undefined {
   if (!row) return undefined;
   return Object.fromEntries(
@@ -29,27 +59,162 @@ function record<T>(row: object | undefined): T | undefined {
 }
 /** All resource lookups bind installation, authority AND customer; only Sales writes these records. */
 export class PostgresSalesStore implements SalesStore {
+  async declineOrder(ctx: SalesContext, id: string, reason: string) {
+    const result = await transactionClient(ctx.transaction).query<SalesOrder>(
+      `UPDATE sales.sales_order SET state='DECLINED',decline_reason=$5,declined_at=clock_timestamp()
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND state IN('DRAFT','SUBMITTED')
+       RETURNING ${orderColumns}`,
+      [...scope(ctx), id, reason],
+    );
+    return record<SalesOrder>(result.rows[0]);
+  }
+  async referOrder(
+    ctx: SalesContext,
+    review: Pick<SalesReview, 'orderId' | 'reviewId' | 'category' | 'reason'>,
+  ) {
+    const row = (
+      await transactionClient(ctx.transaction).query<ReviewRow>(
+        `INSERT INTO sales.order_review AS r(installation_id,authority_scope,customer_id,order_id,review_id,category,reason)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${reviewColumns}`,
+        [...scope(ctx), review.orderId, review.reviewId, review.category, review.reason],
+      )
+    ).rows[0];
+    return row ? salesReview(row) : undefined;
+  }
+  async resolveReview(
+    ctx: SalesContext,
+    orderId: string,
+    reviewId: string,
+    decision: FeasibilityDecision,
+    reason: string,
+  ) {
+    const row = (
+      await transactionClient(ctx.transaction).query<ReviewRow>(
+        `UPDATE sales.order_review r SET decision=$6,decision_reason=$7,decided_at=clock_timestamp()
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND review_id=$5 AND decision IS NULL
+       RETURNING ${reviewColumns}`,
+        [...scope(ctx), orderId, reviewId, decision, reason],
+      )
+    ).rows[0];
+    return row ? salesReview(row) : undefined;
+  }
+  async review(ctx: SalesContext, orderId: string, reviewId?: string) {
+    const row = (
+      await transactionClient(ctx.transaction).query<ReviewRow>(
+        `SELECT ${reviewColumns} FROM sales.order_review r
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND ($5::uuid IS NULL OR review_id=$5)
+       ORDER BY (decision IS NOT NULL),referred_at DESC,review_id DESC LIMIT 1`,
+        [...scope(ctx), orderId, reviewId ?? null],
+      )
+    ).rows[0];
+    return row ? salesReview(row) : undefined;
+  }
+  async pendingReviews(ctx: SalesContext, afterId: string | undefined, take: number) {
+    return (
+      await transactionClient(ctx.transaction).query<ReviewRow>(
+        `SELECT ${reviewColumns} FROM sales.order_review r JOIN sales.sales_order o USING(installation_id,authority_scope,customer_id,order_id)
+       WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.customer_id=$3 AND r.decision IS NULL
+       AND o.state IN('DRAFT','SUBMITTED') AND ($4::uuid IS NULL OR r.review_id>$4)
+       ORDER BY r.review_id LIMIT $5`,
+        [...scope(ctx), afterId ?? null, take],
+      )
+    ).rows.map(salesReview);
+  }
+  async createCustomer(ctx: SalesContext, customer: Customer & { customerCode: string }) {
+    const result = await transactionClient(ctx.transaction).query(
+      `INSERT INTO sales.customer(installation_id,authority_scope,customer_id,display_name,customer_code)
+       VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [
+        ctx.actor.installationId,
+        ctx.actor.authorityScopeId,
+        customer.id,
+        customer.displayName,
+        customer.customerCode,
+      ],
+    );
+    return result.rowCount === 1;
+  }
   async planningOrders(
     ctx: SalesContext,
     orderId: string | undefined,
     afterId: string | undefined,
     take: number,
+    filters: PlanningDemandFilters = {},
   ) {
-    const result = await transactionClient(ctx.transaction).query<{
+    return this.planningOrderPage(ctx.transaction, scope(ctx), orderId, afterId, take, filters);
+  }
+  async planningOrdersForPrincipal(
+    principal: SalesRosterPrincipal,
+    tx: TransactionContext,
+    orderId: string | undefined,
+    afterId: string | undefined,
+    take: number,
+    filters: PlanningDemandFilters,
+  ) {
+    return this.planningOrderPage(
+      tx,
+      [principal.installationId, principal.authorityScopeId, null],
+      orderId,
+      afterId,
+      take,
+      filters,
+      principal,
+    );
+  }
+  private async planningOrderPage(
+    tx: TransactionContext,
+    customerScope: unknown[],
+    orderId: string | undefined,
+    afterId: string | undefined,
+    take: number,
+    filters: PlanningDemandFilters,
+    principal?: SalesRosterPrincipal,
+  ) {
+    const result = await transactionClient(tx).query<{
       orderId: string;
+      customerId: string;
       state: string;
       confirmedAt: Date;
       validBinding: boolean;
+      customerName: string;
+      customerCode: string | null;
+      items: readonly SalesItem[];
+      proposalCount: number;
     }>(
-      `SELECT o.order_id AS "orderId",o.state,o.confirmed_at AS "confirmedAt",(a.order_id=o.order_id AND a.order_binding=o.binding) AS "validBinding" FROM sales.sales_order o
+      `SELECT o.order_id AS "orderId",o.customer_id AS "customerId",o.state,o.confirmed_at AS "confirmedAt",(a.order_id=o.order_id AND a.order_binding=o.binding) AS "validBinding",
+       o.customer_name AS "customerName",c.customer_code AS "customerCode",o.items,coalesce(jsonb_array_length(a.make_candidates),0) AS "proposalCount" FROM sales.sales_order o
        JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.customer_id,a.assessment_id)=(o.installation_id,o.authority_scope,o.customer_id,o.confirmed_assessment_id)
-       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.customer_id=$3 AND o.state IN('CONFIRMED','IN_PRODUCTION')
+       JOIN sales.customer c ON (c.installation_id,c.authority_scope,c.customer_id)=(o.installation_id,o.authority_scope,o.customer_id)
+       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND ($3::uuid IS NULL OR o.customer_id=$3) AND o.state IN('CONFIRMED','IN_PRODUCTION')
+       AND ($3::uuid IS NOT NULL OR EXISTS(SELECT 1 FROM identity.role_grant g
+         JOIN identity.account p USING(installation_id,account_id) JOIN identity.session s USING(installation_id,account_id)
+         WHERE g.installation_id=o.installation_id AND g.authority_scope_id=o.authority_scope AND g.customer_scope=o.customer_id::text
+         AND g.actor_role='ACT-PLAN' AND g.account_id=$9 AND p.person_id=$10 AND s.token_digest=$11
+         AND p.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'))
        AND a.state='RECORDED' AND a.fulfillment_mode='MAKE'
        AND ($4::uuid IS NULL OR o.order_id=$4) AND ($5::uuid IS NULL OR o.order_id>$5)
+       AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE i->>'type'=$7))
+       AND ($8::text IS NULL OR strpos(lower(o.customer_name),lower($8))>0 OR strpos(lower(c.customer_code),lower($8))>0
+         OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE strpos(lower(i->>'type'),lower($8))>0
+           OR strpos(lower(i->>'description'),lower($8))>0 OR strpos(lower(i->>'grade'),lower($8))>0))
        ORDER BY o.order_id LIMIT $6`,
-      [...scope(ctx), orderId ?? null, afterId ?? null, take],
+      [
+        ...customerScope,
+        orderId ?? null,
+        afterId ?? null,
+        take,
+        filters.itemType ?? null,
+        filters.search ?? null,
+        principal?.accountId ?? null,
+        principal?.personId ?? null,
+        principal?.sessionDigest ?? null,
+      ],
     );
-    return result.rows.map((r) => ({ ...r, confirmedAt: r.confirmedAt.toISOString() }));
+    return result.rows.map(({ customerCode, confirmedAt, ...row }) => ({
+      ...row,
+      confirmedAt: confirmedAt.toISOString(),
+      ...(customerCode ? { customerCode } : {}),
+    }));
   }
   async shippingOrders(
     ctx: SalesContext,
@@ -63,6 +228,7 @@ export class PostgresSalesStore implements SalesStore {
     }>(
       `SELECT order_id AS "orderId",confirmed_at AS "confirmedAt" FROM sales.sales_order
        WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND state='CONFIRMED'
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i WHERE NOT (i ? 'demandedKg'))
        AND ($4::uuid IS NULL OR order_id=$4) AND ($5::uuid IS NULL OR order_id>$5)
        ORDER BY order_id LIMIT $6`,
       [...scope(ctx), orderId ?? null, afterId ?? null, take],
@@ -79,14 +245,24 @@ export class PostgresSalesStore implements SalesStore {
     tx: TransactionContext,
     afterId: string | undefined,
     take: number,
+    search?: string,
+    role: 'ACT-SALES' | 'ACT-PLAN' = 'ACT-SALES',
+    customerId?: string,
   ) {
     return (
-      await transactionClient(tx).query<{ customerId: string; displayName: string }>(
-        `SELECT c.customer_id AS "customerId",c.display_name AS "displayName" FROM sales.customer c
+      await transactionClient(tx).query<{
+        customerId: string;
+        displayName: string;
+        customerCode: string | null;
+      }>(
+        `SELECT c.customer_id AS "customerId",c.display_name AS "displayName",c.customer_code AS "customerCode" FROM sales.customer c
        WHERE c.installation_id=$1 AND c.authority_scope=$2 AND ($6::uuid IS NULL OR c.customer_id>$6::uuid)
+       AND ($8::text IS NULL OR strpos(lower(c.display_name),lower($8::text))>0
+         OR strpos(lower(c.customer_code),lower($8::text))>0)
+       AND ($10::uuid IS NULL OR c.customer_id=$10)
        AND EXISTS(SELECT 1 FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id)
          JOIN identity.session s USING(installation_id,account_id) WHERE g.installation_id=c.installation_id AND g.authority_scope_id=c.authority_scope
-         AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND g.actor_role='ACT-SALES' AND g.customer_scope=c.customer_id::text
+         AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND g.actor_role=$9 AND g.customer_scope=c.customer_id::text
          AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes')
        ORDER BY c.customer_id LIMIT $7`,
         [
@@ -97,9 +273,16 @@ export class PostgresSalesStore implements SalesStore {
           p.sessionDigest,
           afterId ?? null,
           take,
+          search ?? null,
+          role,
+          customerId ?? null,
         ],
       )
-    ).rows;
+    ).rows.map((row) => ({
+      customerId: row.customerId,
+      displayName: row.displayName,
+      ...(row.customerCode === null ? {} : { customerCode: row.customerCode }),
+    }));
   }
   async orders(ctx: SalesContext, input: SalesReadInput, afterId?: string) {
     const rows = await transactionClient(ctx.transaction).query<{
@@ -225,13 +408,14 @@ export class PostgresSalesStore implements SalesStore {
   async recordMakeAssessment(
     ctx: SalesContext,
     id: string,
+    candidates?: readonly MakeCandidate[],
   ): Promise<FulfillmentAssessment | undefined> {
     return record(
       (
         await transactionClient(ctx.transaction).query<Record<string, unknown>>(
-          "UPDATE sales.fulfillment_assessment SET state='RECORDED',fulfillment_mode='MAKE',observed_at=clock_timestamp() WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND assessment_id=$4 AND state='DRAFT' RETURNING " +
+          "UPDATE sales.fulfillment_assessment SET state='RECORDED',fulfillment_mode='MAKE',observed_at=clock_timestamp(),make_candidates=$5::jsonb WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND assessment_id=$4 AND state='DRAFT' RETURNING " +
             assessmentColumns,
-          [...scope(ctx), id],
+          [...scope(ctx), id, candidates === undefined ? null : JSON.stringify(candidates)],
         )
       ).rows[0],
     );
@@ -271,7 +455,7 @@ export class PostgresSalesStore implements SalesStore {
     return record(
       (
         await transactionClient(ctx.transaction).query<Record<string, unknown>>(
-          'SELECT customer_id AS id,display_name AS "displayName" FROM sales.customer WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND customer_id=$4',
+          'SELECT customer_id AS id,display_name AS "displayName",customer_code AS "customerCode" FROM sales.customer WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND customer_id=$4',
           [...scope(ctx), id],
         )
       ).rows[0],

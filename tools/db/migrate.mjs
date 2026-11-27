@@ -25,6 +25,13 @@ const inventory = [
   '0017_operational_purchase_orders.sql',
   '0018_purchase_receiving.sql',
   '0019_inventory_visibility_indexes.sql',
+  '0020_sales_make_candidates.sql',
+  '0021_sales_multiline_descriptions.sql',
+  '0022_sales_customer_creation.sql',
+  '0023_sales_order_decisions.sql',
+  '0024_receiving_sales_source_specs.sql',
+  '0025_production_work_instructions.sql',
+  '0026_operator_station_grants.sql',
 ];
 export async function loadMigrations(
   directory = fileURLToPath(new URL('../../database/migrations/', import.meta.url)),

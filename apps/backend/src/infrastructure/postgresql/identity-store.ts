@@ -17,6 +17,46 @@ const sessionColumns =
 const activeSession =
   "s.revoked_at IS NULL AND a.enabled AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'";
 export class PostgresIdentityStore implements IdentityStore {
+  async operatorStations(
+    installationId: string,
+    authorityScopeId: string,
+    accountId: string,
+    tx?: TransactionContext,
+  ) {
+    return (
+      await (tx ? transactionClient(tx) : this.pool).query<{ station: string }>(
+        'SELECT station_key AS station FROM identity.operator_station_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 ORDER BY station_key',
+        [installationId, authorityScopeId, accountId],
+      )
+    ).rows.map(({ station }) => station);
+  }
+  async setOperatorStation(
+    tx: TransactionContext,
+    installation: string,
+    authority: string,
+    accountId: string,
+    station: string,
+    enabled: boolean,
+  ) {
+    await transactionClient(tx).query(
+      enabled
+        ? 'INSERT INTO identity.operator_station_grant(installation_id,authority_scope_id,account_id,station_key) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING'
+        : 'DELETE FROM identity.operator_station_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND station_key=$4',
+      [installation, authority, accountId, station],
+    );
+  }
+  async hasCustomerGrants(
+    installation: string,
+    authority: string,
+    customerId: string,
+    tx: TransactionContext,
+  ): Promise<boolean> {
+    const result = await transactionClient(tx).query(
+      'SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND customer_scope=$3 LIMIT 1',
+      [installation, authority, customerId],
+    );
+    return result.rowCount === 1;
+  }
   constructor(private readonly pool: Pool) {}
   async planningCustomers(
     installation: string,
@@ -418,7 +458,7 @@ export class PostgresIdentityStore implements IdentityStore {
     event: SecurityEvent,
     actor?: string,
     target?: string,
-    details: Partial<Grant> & { enabled?: boolean } = {},
+    details: Partial<Grant> & { enabled?: boolean; station?: string } = {},
   ) {
     await transactionClient(tx).query(
       'INSERT INTO identity.security_event(event_id,installation_id,kind,actor_person_id,target_person_id,safe_details) VALUES($1,$2,$3,$4,$5,$6::jsonb)',

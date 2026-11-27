@@ -118,6 +118,7 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
       hasCustomerShipping: session.hasCustomerShipping === true,
       hasCustomerPlanning: session.hasCustomerPlanning === true,
       hasCustomerExecution: session.hasCustomerExecution === true,
+      executionStations: session.executionStations ?? [],
       ...(grants.some((g) => g.actorRole === 'ACT-WH') && a.config.receivingLocation
         ? { receivingLocation: a.config.receivingLocation }
         : {}),
