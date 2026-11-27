@@ -167,6 +167,7 @@ export interface ProductionStore {
     data: JsonObject,
   ): Promise<void>;
   batch(ctx: ProductionContext, id: string, orderId: string, operationId: string): Promise<void>;
+  hasOrderForSales?(ctx: ProductionContext, salesOrderId: string): Promise<boolean>;
   lockSalesOrder(ctx: ProductionContext, id: string): Promise<void>;
   hasUnfinishedOrderForLine?(
     ctx: ProductionContext,

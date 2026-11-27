@@ -174,6 +174,21 @@ consume is not an independent posting point (OQ-003 / INV-006).
 
 ## Production (`BC-PRODUCTION`)
 
+The targeted Planning review adds optional `initialMaterials:[{allocationId,unitId,kg}]`
+(1–16 distinct units) to `DraftProductionOrder`; the single `initialMaterial`
+representation is also accepted, mutually exclusive with the array. Draft creation
+and the existing plan/attach transitions
+share one command transaction/savepoint; only this internal initial-review path
+may attach while the new order is DRAFT. No issue or operator task is activated.
+Current eligible material and exact positive kg are checked authoritatively.
+
+Sales-owned `RejectPlanningOrder` is exposed through the Planning browser adapter
+to scoped current ACT-PLAN only. Payload `{reason}` is required, one line and at
+most 240 Unicode scalars. Rejection is immutable and requires no existing Production
+order under the shared Sales-order lock. It preserves Sales state and UUID/binding,
+records an audit event, appears to Sales and excludes future production admission.
+It does not cancel existing production or replace commercial decline/referral facts.
+
 PlanMaterialAllocation, AssignMaterialAllocation,
 IssueAllocatedMaterial (ACT-IPS posts), ReleaseMaterialAllocation,
 PlanProductionOperation, StartProductionOperation,

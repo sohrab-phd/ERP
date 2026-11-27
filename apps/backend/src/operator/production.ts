@@ -31,6 +31,7 @@ export type PlanningCommand =
   | 'IssueAllocatedMaterial'
   | 'ReleaseMaterialAllocation'
   | 'RecordStationReferral'
+  | 'RejectPlanningOrder'
   | 'ResolveSalesOrderReview';
 const commandTargets: Record<PlanningCommand, string> = {
   SetStationInstruction: 'production-operation',
@@ -43,6 +44,7 @@ const commandTargets: Record<PlanningCommand, string> = {
   IssueAllocatedMaterial: 'material-allocation',
   ReleaseMaterialAllocation: 'material-allocation',
   RecordStationReferral: 'production-operation',
+  RejectPlanningOrder: 'sales-order',
   ResolveSalesOrderReview: 'sales-order',
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -103,8 +105,41 @@ export function validProductionBody(serialized: string): boolean {
     const ids = (...names: string[]) =>
       names.every((n) => typeof p[n] === 'string' && uuid.test(p[n]));
     if (b.command === 'DraftProductionOrder') {
-      const { initialOnly, ...draft } = p;
+      const { initialOnly, initialMaterial, initialMaterials, ...draft } = p;
       if (Object.hasOwn(p, 'initialOnly') && initialOnly !== true) return false;
+      if (
+        initialMaterial !== undefined &&
+        (!object(initialMaterial) ||
+          !fields(initialMaterial, 'allocationId,kg,unitId') ||
+          typeof initialMaterial.allocationId !== 'string' ||
+          !uuid.test(initialMaterial.allocationId) ||
+          typeof initialMaterial.unitId !== 'string' ||
+          !uuid.test(initialMaterial.unitId) ||
+          typeof initialMaterial.kg !== 'string' ||
+          !planningKg(initialMaterial.kg))
+      )
+        return false;
+      if (
+        initialMaterials !== undefined &&
+        (initialMaterial !== undefined ||
+          !Array.isArray(initialMaterials) ||
+          initialMaterials.length < 1 ||
+          initialMaterials.length > 16 ||
+          initialMaterials.some(
+            (material) =>
+              !object(material) ||
+              !fields(material, 'allocationId,kg,unitId') ||
+              typeof material.allocationId !== 'string' ||
+              !uuid.test(material.allocationId) ||
+              typeof material.unitId !== 'string' ||
+              !uuid.test(material.unitId) ||
+              typeof material.kg !== 'string' ||
+              !planningKg(material.kg),
+          ) ||
+          new Set(initialMaterials.map((material: Record<string, unknown>) => material.unitId))
+            .size !== initialMaterials.length)
+      )
+        return false;
       const material = draft.materialBasis;
       return (
         ids('salesOrderId', 'itemId') &&
@@ -144,6 +179,10 @@ export function validProductionBody(serialized: string): boolean {
       );
     if (b.command === 'RecordStationReferral')
       return fields(p, 'nextOperationId') && ids('nextOperationId');
+    if (b.command === 'RejectPlanningOrder')
+      return (
+        fields(p, 'reason') && typeof p.reason === 'string' && validSalesReviewReason(p.reason)
+      );
     if (b.command === 'ResolveSalesOrderReview')
       return (
         fields(p, 'decision,reason,reviewId') &&
@@ -235,6 +274,8 @@ export function productionCommandBody(
     payload,
     preconditions: {},
   });
+  if (new TextEncoder().encode(result).length > 4096)
+    throw new RangeError('Planning command exceeds byte limit');
   if (!validProductionBody(result)) throw new Error('Invalid Production command');
   return result;
 }
@@ -245,6 +286,11 @@ interface Customer {
 }
 interface Demand {
   orderId: string;
+  incomingAt?: string;
+  orderNumber?: string;
+  productionAuthorized?: boolean;
+  review?: SalesReview;
+  planningRejection?: { reason: string; rejectedAt: string };
   customerId?: string;
   state?: string;
   confirmedAt: string;
@@ -279,6 +325,7 @@ interface Demand {
     description?: string;
     demandedKg?: string;
     requestedPieces?: string;
+    remainingRequestedPieces?: string;
     dimensionsMm?: { thickness?: string; width?: string; length?: string };
     grade?: string;
     deliveryInstructions?: string;
@@ -287,6 +334,11 @@ interface Demand {
 }
 interface Order {
   id: string;
+  orderNumber?: string;
+  customerName?: string;
+  item?: Demand['items'][number];
+  proposalCount?: number;
+  blocked?: boolean;
   salesOrderId: string;
   itemId: string;
   customerId: string;
@@ -295,13 +347,6 @@ interface Order {
   route: { id: string; station: PlanningStation; branchId?: string }[];
   branches?: { id: string; name: string; requestedPieces: string }[];
   materialBasis?: { plannedInputKg: string; basis: string };
-}
-interface QueueReview extends SalesReview {
-  orderId: string;
-}
-interface ReviewDetail extends QueueReview {
-  state: string;
-  items: Demand['items'];
 }
 interface Allocation {
   id: string;
@@ -393,8 +438,8 @@ const stateNames: Record<string, string> = {
   RELEASED: 'آزادشده',
   IN_PROGRESS: 'در حال اجرا',
   PARTIALLY_COMPLETED: 'بخشی تکمیل‌شده',
-  COMPLETED: 'تکمیل‌شده',
-  CLOSED: 'بسته‌شده',
+  COMPLETED: 'اجرای تولید تکمیل‌شده؛ در انتظار بسته‌شدن',
+  CLOSED: 'بسته‌شدهٔ نهایی',
   ASSIGNED: 'متصل به واحد',
   ISSUED: 'تحویل تولید',
   AVAILABLE: 'موجود',
@@ -410,6 +455,7 @@ const actionNames: Record<PlanningCommand, string> = {
   IssueAllocatedMaterial: 'تحویل کل واحد به تولید',
   ReleaseMaterialAllocation: 'آزادکردن تخصیص تحویل‌نشده',
   RecordStationReferral: 'ثبت ارجاع مدیریتی',
+  RejectPlanningOrder: 'رد سفارش',
   ResolveSalesOrderReview: 'ثبت نتیجه امکان‌سنجی فروش',
 };
 export function planningActionLabel(body: string) {
@@ -423,7 +469,7 @@ type PlanningPage =
   | 'planning'
   | 'released'
   | 'execution'
-  | 'referrals'
+  | 'history'
   | 'demand'
   | 'route'
   | 'material'
@@ -484,7 +530,6 @@ export function createProduction(deps: ProductionDependencies) {
     status: HTMLElement,
     observed: HTMLElement,
     customers: HTMLElement,
-    reviews: HTMLElement,
     demands: HTMLElement,
     demandRegion: HTMLElement,
     documents: HTMLElement,
@@ -684,8 +729,6 @@ export function createProduction(deps: ProductionDependencies) {
     observed.dir = 'auto';
     root.append(observed);
     customers = section('۱. مشتری مجاز');
-    reviews = section('صف بررسی ارجاع‌های فروش');
-    reviews.hidden = true;
     demands = section('۲. تقاضای ساخت');
     demandRegion = section('قلم سفارش فروش');
     documents = section('۳. سفارش‌های تولید و ادامه کار');
@@ -713,9 +756,8 @@ export function createProduction(deps: ProductionDependencies) {
             ? 'بررسی و تخصیص مواد اولیه'
             : 'آماده‌سازی و ارجاع به تولید';
     customers.hidden = next !== 'customers';
-    demands.hidden = next !== 'demands';
-    documents.hidden = !['planning', 'released', 'execution'].includes(next);
-    reviews.hidden = next !== 'referrals';
+    demands.hidden = next !== 'demands' && next !== 'history';
+    documents.hidden = !['planning', 'released', 'execution', 'history'].includes(next);
     demandRegion.hidden = next !== 'demand';
     detailRegion.hidden = stage < 1;
     materialRegion.hidden = next !== 'material';
@@ -727,6 +769,11 @@ export function createProduction(deps: ProductionDependencies) {
       stateHeader.append(scope);
     } else if (next === 'demands') stateHeader.append(node('span', 'همهٔ مشتریان مجاز'));
     if (order && stage >= 1) {
+      line(
+        stateHeader,
+        'شماره سفارش',
+        order.orderNumber ?? demand?.orderNumber ?? 'در انتظار شماره سفارش',
+      );
       const badge = node(
         'span',
         ready ? 'آماده ارجاع به اپراتور' : (stateNames[order.state] ?? order.state),
@@ -759,11 +806,10 @@ export function createProduction(deps: ProductionDependencies) {
     }
     if (workbench) {
       for (const [id, label] of [
-        ['demands', 'تقاضاهای ساخت'],
-        ['referrals', 'ارجاع‌های فروش'],
+        ['demands', 'سفارش‌های جدید'],
         ['planning', 'در حال برنامه‌ریزی'],
-        ['released', 'آزادشده'],
-        ['execution', 'در حال اجرا'],
+        ['execution', 'در حال تولید'],
+        ['history', 'سوابق سفارش‌ها'],
       ] as const) {
         const tab = button(label, 'p5a-tab-' + id, () => openWorkbench(id));
         tab.className = id === next ? '' : 'secondary';
@@ -866,10 +912,10 @@ export function createProduction(deps: ProductionDependencies) {
     detailRegion.focus();
     if (id === 'material') await loadMaterials();
   }
-  async function openWorkbench(
-    id: 'demands' | 'planning' | 'released' | 'execution' | 'referrals',
-  ) {
+  async function openWorkbench(id: 'demands' | 'planning' | 'released' | 'execution' | 'history') {
+    if (!leaveEdits()) return;
     fenceReads();
+    if (id === 'history') filterIncoming = true;
     if (id !== 'demands' && !customer) {
       nextScopePage = id;
       showPage('customers');
@@ -878,9 +924,9 @@ export function createProduction(deps: ProductionDependencies) {
     }
     showPage(id);
     if (id === 'demands') await loadDemand();
-    else if (id === 'referrals') {
-      reviewHome();
-      await loadReviews();
+    else if (id === 'history') {
+      await loadDemand(undefined, undefined, true);
+      await loadOrders(undefined, undefined, undefined, 'history');
     } else await loadOrders(undefined, undefined, undefined, id);
   }
   function fenceReads() {
@@ -970,160 +1016,129 @@ export function createProduction(deps: ProductionDependencies) {
   async function chooseCustomer(value: Customer) {
     if (!scopeCustomer(value)) return;
     const tab = nextScopePage;
-    filterIncoming = tab === 'demands';
+    filterIncoming = tab === 'demands' || tab === 'history';
     nextScopePage = 'demands';
-    if (tab === 'planning' || tab === 'released' || tab === 'execution' || tab === 'referrals')
+    if (tab === 'planning' || tab === 'released' || tab === 'execution' || tab === 'history')
       await openWorkbench(tab);
     else await openWorkbench('demands');
   }
-  function reviewHome() {
-    reviews.replaceChildren(
-      node('h3', 'صف بررسی ارجاع‌های فروش'),
-      button('نمایش ارجاع‌های باز مشتری', 'p5a-review-queue', () => loadReviews()),
+  function referralNotes(target: HTMLElement) {
+    if (!demand?.review) return;
+    const review = demand.review;
+    const group = node('fieldset');
+    group.append(
+      node('legend', 'یادداشت فنی و دلیل ارجاع فروش'),
+      node('strong', salesReviewCategories[review.category]),
+      node('p', review.reason),
     );
-  }
-  async function loadReviews(cursor?: string) {
-    if (!customer) return;
-    const reply = await read<Page<QueueReview>>('sales-reviews/query', {
-      limit: 25,
-      ...(cursor ? { cursor } : {}),
-    });
-    reviewHome();
-    if (!reply.data.items.length)
-      reviews.append(node('p', 'ارجاع بازی برای این مشتری وجود ندارد.'));
-    const list = node('ul');
-    for (const entry of reply.data.items) {
-      const row = node('li');
-      row.append(
-        node('strong', salesReviewCategories[entry.category]),
-        node('p', entry.reason),
-        button(
-          'بررسی ارجاع',
-          'p5a-open-review',
-          () => openReview(entry.orderId, entry.reviewId),
-          false,
-          true,
-          entry.reviewId,
-        ),
+    if (review.resolution)
+      group.append(
+        node('p', salesReviewDecisions[review.resolution.decision]),
+        node('p', review.resolution.reason),
       );
-      list.append(row);
-    }
-    reviews.append(list);
-    if (reply.data.nextCursor)
-      reviews.append(
-        button('صفحهٔ بعد ارجاع‌ها', 'p5a-more-reviews', () => loadReviews(reply.data.nextCursor)),
-      );
-  }
-  async function openReview(orderId: string, reviewId: string) {
-    const { data } = await read<ReviewDetail>(
-      'sales-reviews/detail',
-      { orderId, reviewId },
-      'sales-review-detail',
-    );
-    reviewHome();
-    const title = node('h4', salesReviewCategories[data.category]);
-    title.tabIndex = -1;
-    reviews.append(title, node('p', data.reason));
-    line(reviews, 'سفارش فروش', orderId);
-    const items = node('ul');
-    for (const item of data.items) {
-      const row = node('li');
-      if (item.requestedPieces) line(row, 'تعداد درخواستی', item.requestedPieces);
-      else if (item.demandedKg) line(row, 'وزن تقاضا (kg)', item.demandedKg);
-      row.append(node('p', item.type));
-      if (item.description) {
-        const description = node('div');
-        description.className = 'exact-multiline';
-        const content = node('pre', item.description);
-        content.dir = 'auto';
-        description.append(content);
-        row.append(description);
-      }
-      items.append(row);
-    }
-    reviews.append(items);
-    title.focus();
-    if (data.resolution) {
-      reviews.append(
-        node('strong', salesReviewDecisions[data.resolution.decision]),
-        node('p', data.resolution.reason),
-      );
-      return;
-    }
-    if (data.state === 'DECLINED') {
-      reviews.append(node('p', 'بررسی این ارجاع با رد تجاری سفارش پایان یافت.'));
-      return;
-    }
-    const label = node('label', 'نتیجه امکان‌سنجی (الزامی)');
-    const decision = node('select');
-    decision.id = 'production-review-decision';
-    for (const [value, text] of [['', 'انتخاب کنید'], ...Object.entries(salesReviewDecisions)]) {
-      const option = node('option', text);
-      option.value = value!;
-      decision.append(option);
-    }
-    label.append(decision);
-    const reason = field('دلیل نتیجه (الزامی)', 'production-review-reason');
-    reason.input.dir = 'auto';
-    reason.input.maxLength = 480;
-    const inline = node('p');
-    inline.id = 'production-review-error';
-    for (const control of [decision, reason.input]) {
-      control.setAttribute('aria-describedby', inline.id);
-      control.addEventListener('input', () => {
-        control.removeAttribute('aria-invalid');
-        inline.replaceChildren();
-      });
-    }
-    reviews.append(
-      label,
-      reason.label,
-      inline,
-      button(
-        'بازبینی نتیجه امکان‌سنجی',
+    else if (!demand.planningRejection) {
+      const reason = field('دلیل نتیجه امکان‌سنجی (الزامی)', 'production-review-reason');
+      reason.input.maxLength = 240;
+      const error = node('p');
+      error.id = 'production-review-error';
+      reason.input.setAttribute('aria-describedby', error.id);
+      const accept = button(
+        'قابل انجام؛ بازگشت برای تأیید فروش',
         'p5a-review-answer',
         (trigger) => {
           const value = reason.input.value.trim();
-          if (!decision.value)
-            return invalidField(decision, inline, 'نتیجه امکان‌سنجی را انتخاب کنید.');
           if (!validSalesReviewReason(value))
             return invalidField(
               reason.input,
-              inline,
+              error,
               'دلیل را در یک خط و حداکثر ۲۴۰ نویسه وارد کنید.',
             );
           return prepare(
             'ResolveSalesOrderReview',
-            orderId,
-            { reviewId, decision: decision.value, reason: value },
+            demand!.orderId,
+            { reviewId: review.reviewId, decision: 'FEASIBLE', reason: value },
             trigger,
           );
         },
         true,
-      ),
-    );
+      );
+      accept.className = 'secondary';
+      group.append(reason.label, error, accept);
+    }
+    target.append(group);
   }
-  async function loadDemand(cursor?: string, value?: string) {
+  function rejectionAction() {
+    if (
+      !demand ||
+      demand.planningRejection ||
+      demand.productionOrders?.length ||
+      demand.hasMoreProductionOrders
+    )
+      return;
+    const group = node('details');
+    group.append(node('summary', 'رد سفارش'));
+    const reason = field('دلیل رد سفارش (الزامی)', 'production-rejection-reason');
+    reason.input.maxLength = 240;
+    const error = node('p');
+    error.id = 'production-rejection-error';
+    reason.input.setAttribute('aria-describedby', error.id);
+    const reject = button(
+      'رد سفارش',
+      'p5a-reject-order',
+      (trigger) => {
+        const value = reason.input.value.trim();
+        if (!validSalesReviewReason(value))
+          return invalidField(
+            reason.input,
+            error,
+            'دلیل رد را در یک خط و حداکثر ۲۴۰ نویسه وارد کنید.',
+          );
+        return prepare('RejectPlanningOrder', demand!.orderId, { reason: value }, trigger);
+      },
+      true,
+    );
+    reject.className = 'secondary';
+    group.append(reason.label, error, reject);
+    demandRegion.append(group);
+  }
+  async function loadDemand(cursor?: string, value?: string, history = false) {
     if (confirmation || sending) return;
     const r = await read<Page<Demand>>('demand/query', {
       limit: 25,
       ...(cursor ? { cursor } : {}),
-      ...(value ? { filters: uuid.test(value) ? { orderId: value } : { search: value } } : {}),
+      filters: {
+        ...(history ? { history: true } : {}),
+        ...(value ? (uuid.test(value) ? { orderId: value } : { search: value }) : {}),
+      },
     });
-    demands.replaceChildren(node('h3', 'سفارش‌های جدید ارجاع‌شده از فروش'));
+    demands.replaceChildren(node('h3', history ? 'سفارش‌های ردشده' : 'سفارش‌های جدید'));
     searchControl(
       demands,
       'جست‌وجوی مشتری، محصول یا شرح',
       'production-demand-order-id',
-      (v) => loadDemand(undefined, v),
+      (v) => loadDemand(undefined, v, history),
       value,
     );
-    if (!r.data.items.length) demands.append(node('p', 'تقاضای MAKE مجاز و تأییدشده پیدا نشد.'));
+    if (!r.data.items.length)
+      demands.append(
+        node('p', history ? 'سفارش ردشده‌ای یافت نشد.' : 'سفارش جدیدی نیازمند بررسی نیست.'),
+      );
     for (const row of r.data.items) {
       const p = node('div');
       p.className = 'planning-row';
       const summary = node('div');
       summary.append(node('strong', row.customerName ?? customer?.displayName ?? 'مشتری'));
+      line(summary, 'شماره سفارش', row.orderNumber ?? 'در انتظار شماره سفارش');
+      summary.append(
+        node(
+          'p',
+          row.planningRejection
+            ? 'ردشده توسط برنامه‌ریزی'
+            : row.productionAuthorized === false
+              ? 'در انتظار بررسی فنی و تأیید فروش'
+              : 'تأیید فروش؛ در انتظار برنامه‌ریزی',
+        ),
+      );
       if (row.customerCode) summary.append(exact(row.customerCode));
       for (const item of row.items ?? []) {
         summary.append(node('p', itemSummary(item)));
@@ -1133,7 +1148,7 @@ export function createProduction(deps: ProductionDependencies) {
         node(
           'small',
           'ساخت · ' +
-            localTime(row.confirmedAt) +
+            localTime(row.incomingAt ?? row.confirmedAt) +
             ' · ' +
             (row.hasMoreProductionOrders ? 'بیش از ' : '') +
             (row.productionOrders?.length ?? 0) +
@@ -1144,9 +1159,8 @@ export function createProduction(deps: ProductionDependencies) {
       );
       p.append(
         summary,
-        technical('ارجاع فنی سفارش فروش', row.orderId),
         button(
-          'مشاهده تقاضا',
+          'بررسی سفارش',
           'p5a-select-demand',
           () => {
             const scope = row.customerId ?? customer?.customerId;
@@ -1171,7 +1185,9 @@ export function createProduction(deps: ProductionDependencies) {
     }
     if (r.data.nextCursor)
       demands.append(
-        button('صفحه بعد تقاضا', 'p5a-more-demand', () => loadDemand(r.data.nextCursor, value)),
+        button('صفحه بعد سفارش‌ها', 'p5a-more-demand', () =>
+          loadDemand(r.data.nextCursor, value, history),
+        ),
       );
   }
   function searchControl(
@@ -1217,7 +1233,15 @@ export function createProduction(deps: ProductionDependencies) {
       ]
         .filter(Boolean)
         .join(' · ');
-    return label + ' · ' + quantity + (dims ? ' · ' + dims + ' میلی‌متر' : '');
+    return (
+      label +
+      ' · ' +
+      quantity +
+      (item.remainingRequestedPieces
+        ? ' · باقیماندهٔ تقاضا ' + item.remainingRequestedPieces + ' عدد'
+        : '') +
+      (dims ? ' · ' + dims + ' میلی‌متر' : '')
+    );
   }
   async function selectDemand(orderId: string) {
     if (confirmation || sending) return;
@@ -1231,12 +1255,35 @@ export function createProduction(deps: ProductionDependencies) {
     customerInfo.append(node('p', demand.customerName ?? customer?.displayName ?? 'مشتری'));
     if (demand.customerCode ?? customer?.customerCode)
       line(customerInfo, 'کد مشتری', (demand.customerCode ?? customer?.customerCode)!);
-    customerInfo.append(node('small', 'تأیید فروش · ' + localTime(demand.confirmedAt)));
-    const references = node('details');
-    references.append(node('summary', 'شناسهٔ فنی سفارش فروش'));
-    line(references, 'سفارش فروش', demand.orderId);
-    customerInfo.append(references);
+    customerInfo.append(
+      node(
+        'small',
+        (demand.productionAuthorized === false ? 'زمان دریافت درخواست · ' : 'تأیید فروش · ') +
+          localTime(
+            demand.productionAuthorized === false
+              ? (demand.incomingAt ?? demand.confirmedAt)
+              : demand.confirmedAt,
+          ),
+      ),
+    );
+    line(customerInfo, 'شماره سفارش', demand.orderNumber ?? 'در انتظار شماره سفارش');
+    customerInfo.append(
+      node(
+        'p',
+        demand.planningRejection
+          ? 'ردشده توسط برنامه‌ریزی'
+          : demand.productionAuthorized === false
+            ? 'در انتظار تأیید فروش برای ساخت'
+            : 'تأییدشده برای ساخت',
+      ),
+    );
     demandRegion.append(customerInfo);
+    if (demand.planningRejection) {
+      const rejection = node('fieldset');
+      rejection.append(node('legend', 'دلیل رد سفارش'), node('p', demand.planningRejection.reason));
+      demandRegion.append(rejection);
+    }
+    referralNotes(demandRegion);
     if (demand.assessmentId) {
       const evidence = node('details');
       evidence.append(node('summary', 'ارزیابی فروش: ساخت'));
@@ -1256,7 +1303,8 @@ export function createProduction(deps: ProductionDependencies) {
     for (const item of demand.items) {
       const p = node('fieldset');
       p.append(
-        node('legend', itemSummary(item)),
+        node('legend', 'مشخصات محصول'),
+        node('p', itemSummary(item)),
         node('span', item.allowPartialShipment ? ' · ارسال جزئی مجاز' : ' · ارسال جزئی مجاز نیست'),
       );
       const id = node('details');
@@ -1317,13 +1365,21 @@ export function createProduction(deps: ProductionDependencies) {
           proposal.append(row);
         }
         demandRegion.append(proposal);
-      } else demandRegion.append(node('p', 'مواد اولیه پیشنهادی از فروش ثبت نشده است.'));
+      } else {
+        const proposal = node('fieldset');
+        proposal.append(
+          node('legend', 'مواد پیشنهادی فروش و موجودی'),
+          node('p', 'مواد اولیه پیشنهادی از فروش ثبت نشده است. انتخاب ماده با برنامه‌ریزی است.'),
+        );
+        demandRegion.append(proposal);
+      }
       productionForItem(
         orderId,
         item,
         demand.productionOrders?.filter((o) => o.itemId === item.id) ?? [],
       );
     }
+    rejectionAction();
   }
   function productionForItem(
     orderId: string,
@@ -1347,6 +1403,11 @@ export function createProduction(deps: ProductionDependencies) {
         technical('ارجاع فنی دستور مرتبط', row.id),
       );
     const incomplete = !!demand?.hasMoreProductionOrders;
+    if (demand?.planningRejection) {
+      area.append(node('p', 'سفارش ردشده مجاز به ورود به تولید نیست.'));
+      demandRegion.append(area);
+      return;
+    }
     const separate = related.length > 0 || incomplete;
     if (incomplete)
       area.append(
@@ -1357,8 +1418,8 @@ export function createProduction(deps: ProductionDependencies) {
           return loadOrders(undefined, orderId);
         }),
       );
-    const create = separate ? node('details') : node('div');
-    if (separate)
+    const create = separate && !item.remainingRequestedPieces ? node('details') : node('div');
+    if (separate && !item.remainingRequestedPieces)
       create.append(
         node('summary', 'ثبت دستور جداگانه برای این قلم'),
         node(
@@ -1387,6 +1448,152 @@ export function createProduction(deps: ProductionDependencies) {
     basisLabel.append(basis);
     const error = node('p');
     error.id = basis.id + '-error';
+    const reviewedMaterials = new Map<string, { material: Material; weight: HTMLInputElement }>();
+    const materialSelection = node('fieldset');
+    materialSelection.append(node('legend', 'انتخاب ماده در بررسی سفارش'));
+    const selected = node('div', 'ماده‌ای انتخاب نشده است.');
+    selected.setAttribute('aria-live', 'polite');
+    const candidates = node('div');
+    const choose = (material: Material) => {
+      if (reviewedMaterials.has(material.unitId)) return;
+      if (reviewedMaterials.size >= 16) {
+        error.textContent = 'حداکثر ۱۶ ماده را در این بررسی انتخاب کنید.';
+        return;
+      }
+      basisDirty = true;
+      if (!reviewedMaterials.size) selected.replaceChildren();
+      const entry = node('fieldset');
+      entry.append(node('legend', 'ماده انتخاب‌شده: ' + (material.internalCode ?? 'واحد موجودی')));
+      line(entry, 'موجودی قابل انتخاب (kg)', material.kg);
+      const weight = field(
+        'وزن تخصیص برنامه‌ای این ماده (kg)',
+        'p5a-review-allocation-kg-' + item.id + '-' + material.unitId,
+      );
+      weight.input.maxLength = 39;
+      weight.input.inputMode = 'decimal';
+      const planned = [...reviewedMaterials.values()].reduce(
+        (sum, row) => sum + (planningKg(row.weight.value) ?? 0n),
+        0n,
+      );
+      const required =
+        planningKg(item.requestedPieces ? kg.input.value : (item.demandedKg ?? '')) ?? 0n;
+      const available = planningKg(material.kg)!;
+      weight.input.value = displayPlanningKg(
+        required > planned && required - planned < available ? required - planned : available,
+      );
+      weight.input.setAttribute('aria-describedby', error.id);
+      weight.input.addEventListener('input', () => {
+        basisDirty = true;
+      });
+      reviewedMaterials.set(material.unitId, { material, weight: weight.input });
+      const remove = button(
+        'حذف از انتخاب و جایگزینی',
+        'p5a-review-remove-material',
+        () => {
+          reviewedMaterials.delete(material.unitId);
+          entry.remove();
+          basisDirty = true;
+          if (!reviewedMaterials.size) selected.textContent = 'ماده‌ای انتخاب نشده است.';
+        },
+        false,
+        true,
+        material.unitId,
+      );
+      remove.className = 'secondary';
+      entry.append(weight.label, remove);
+      selected.append(entry);
+      error.replaceChildren();
+    };
+    const discover = async (nominated: boolean, cursor?: string, value?: string) => {
+      const reply = await read<Page<Material>>(
+        'materials/query',
+        {
+          orderId,
+          limit: 25,
+          ...(cursor ? { cursor } : {}),
+          filters: nominated
+            ? {
+                unitIds: demand!
+                  .makeCandidates!.filter((row) => row.itemId === item.id)
+                  .map((row) => row.unitId),
+              }
+            : value
+              ? { internalCode: value }
+              : {},
+        },
+        'review-materials-' + item.id,
+      );
+      if (page !== 'demand' || demand?.orderId !== orderId) throw new Superseded();
+      candidates.replaceChildren();
+      if (!reply.data.items.length)
+        candidates.append(node('p', 'ماده واجد شرایطی یافت نشد؛ ماده جایگزین را جست‌وجو کنید.'));
+      for (const material of reply.data.items) {
+        const row = node('article');
+        row.className = 'planning-row planning-material';
+        row.append(
+          node('strong', material.internalCode ?? 'واحد موجودی'),
+          node(
+            'p',
+            [
+              material.kind,
+              material.widthM && 'عرض ' + material.widthM + ' m',
+              material.thicknessMm && 'ضخامت ' + material.thicknessMm + ' mm',
+              material.lengthM && 'طول ' + material.lengthM + ' m',
+              material.grade,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ),
+        );
+        line(row, 'موجودی کنونی (kg)', material.kg);
+        if (material.locationLabel) row.append(node('p', material.locationLabel));
+        row.append(
+          button(
+            'انتخاب ماده',
+            'p5a-review-select-material',
+            () => choose(material),
+            false,
+            true,
+            material.unitId,
+          ),
+        );
+        candidates.append(row);
+      }
+      if (reply.data.nextCursor)
+        candidates.append(
+          button('صفحه بعد مواد', 'p5a-review-more-materials', () =>
+            discover(nominated, reply.data.nextCursor, value),
+          ),
+        );
+    };
+    if (demand!.makeCandidates?.some((row) => row.itemId === item.id))
+      materialSelection.append(
+        button('بررسی و پذیرش مواد پیشنهادی فروش', 'p5a-review-proposals', () => discover(true)),
+      );
+    const replace = button('انتخاب یا جایگزینی ماده از موجودی', 'p5a-review-inventory', () =>
+      discover(false),
+    );
+    replace.className = 'secondary';
+    materialSelection.append(replace);
+    searchControl(
+      materialSelection,
+      'جست‌وجوی کد داخلی ماده',
+      'p5a-review-material-search-' + item.id,
+      (value) => discover(false, undefined, value),
+    );
+    materialSelection.append(candidates, selected, error);
+    create.append(materialSelection);
+    if (demand?.productionAuthorized === false) {
+      create.append(
+        node(
+          'p',
+          'انتخاب موقت برای بررسی؛ پس از تأیید فروش دوباره بررسی و ثبت می‌شود. ثبت نتیجه بررسی، مجوز ساخت یا تخصیص ایجاد نمی‌کند.',
+        ),
+      );
+      area.append(create);
+      demandRegion.append(area);
+      return;
+    }
     kg.input.setAttribute('aria-describedby', error.id);
     basis.setAttribute('aria-describedby', error.id);
     if (item.requestedPieces)
@@ -1401,11 +1608,25 @@ export function createProduction(deps: ProductionDependencies) {
       );
     create.append(
       button(
-        separate ? 'ایجاد دستور جداگانه' : 'ایجاد دستور تولید',
+        separate ? 'ایجاد دستور جداگانه و تعریف مسیر' : 'ادامه به تعریف مسیر و دستور ایستگاه‌ها',
         'p5a-draft',
         (b) => {
           const amount = kg.input.value.trim();
           const justification = basis.value.trim();
+          if (!reviewedMaterials.size) {
+            error.textContent = 'ماده مناسب را از پیشنهاد فروش یا موجودی انتخاب کنید.';
+            materialSelection.append(error);
+            return;
+          }
+          for (const { material, weight } of reviewedMaterials.values()) {
+            const value = planningKg(weight.value.trim());
+            if (!value || value > planningKg(material.kg)!)
+              return invalidField(
+                weight,
+                error,
+                'وزن تخصیص باید مثبت و حداکثر موجودی این ماده باشد.',
+              );
+          }
           if (item.requestedPieces && !planningKg(amount))
             return invalidField(kg.input, error, 'وزن ورودی مثبت و دقیق را وارد کنید.');
           if (
@@ -1421,7 +1642,12 @@ export function createProduction(deps: ProductionDependencies) {
             {
               salesOrderId: orderId,
               itemId: item.id,
-              ...(!separate ? { initialOnly: true } : {}),
+              initialMaterials: [...reviewedMaterials.values()].map(({ material, weight }) => ({
+                allocationId: crypto.randomUUID(),
+                unitId: material.unitId,
+                kg: weight.value.trim(),
+              })),
+              ...(!separate || item.remainingRequestedPieces ? { initialOnly: true } : {}),
               ...(item.requestedPieces
                 ? { materialBasis: { plannedInputKg: amount, basis: justification } }
                 : {}),
@@ -1441,7 +1667,7 @@ export function createProduction(deps: ProductionDependencies) {
     cursor?: string,
     salesOrderId?: string,
     exactOrderId?: string,
-    view: 'planning' | 'released' | 'execution' = 'planning',
+    view: 'planning' | 'released' | 'execution' | 'history' = 'planning',
   ) {
     if (!customer || confirmation || sending) return;
     const filters = {
@@ -1452,8 +1678,10 @@ export function createProduction(deps: ProductionDependencies) {
         : view === 'released'
           ? { state: 'RELEASED' }
           : view === 'execution'
-            ? { states: ['IN_PROGRESS', 'PARTIALLY_COMPLETED'] }
-            : { states: ['DRAFT', 'PLANNED'] }),
+            ? { states: ['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'] }
+            : view === 'history'
+              ? { states: ['COMPLETED', 'CLOSED'] }
+              : { states: ['DRAFT', 'PLANNED'] }),
     };
     documents.replaceChildren(
       node(
@@ -1463,8 +1691,10 @@ export function createProduction(deps: ProductionDependencies) {
           : view === 'released'
             ? 'دستورهای آزادشده'
             : view === 'execution'
-              ? 'دستورهای در حال اجرا'
-              : 'دستورهای در حال برنامه‌ریزی',
+              ? 'سفارش‌های در حال تولید'
+              : view === 'history'
+                ? 'سوابق تولید؛ تکمیل اجرا و بسته‌شدن نهایی'
+                : 'دستورهای در حال برنامه‌ریزی',
       ),
     );
     queryControls(
@@ -1488,13 +1718,21 @@ export function createProduction(deps: ProductionDependencies) {
       const p = node('div');
       p.className = 'planning-row';
       p.append(
+        node('strong', row.customerName ?? customer.displayName ?? 'مشتری'),
+        node('p', 'شماره سفارش: ' + (row.orderNumber ?? 'در انتظار شماره سفارش')),
+        node('p', row.item ? itemSummary(row.item) : 'مشخصات محصول در جزئیات سفارش'),
         node('strong', stateNames[row.state] ?? row.state),
+        node(
+          'p',
+          (row.blocked ? 'توقف اعلام‌شده در ایستگاه · ' : '') +
+            (row.proposalCount ?? 0) +
+            ' پیشنهاد ماده از فروش',
+        ),
         node(
           'span',
           row.route?.map((s) => stationNames[s.station]).join(' ← ') ??
             'برای مسیر، جزئیات دستور را باز کنید.',
         ),
-        technical('ارجاع فنی دستور', row.id),
         button(
           'بازکردن سفارش تولید',
           'p5a-select-order',
@@ -1578,6 +1816,11 @@ export function createProduction(deps: ProductionDependencies) {
         : undefined;
     const summary = node('fieldset');
     summary.append(node('legend', 'مشتری و مشخصات سفارش'));
+    line(
+      summary,
+      'شماره سفارش',
+      order.orderNumber ?? demand?.orderNumber ?? 'در انتظار شماره سفارش',
+    );
     summary.append(node('p', customer.displayName ?? demand?.customerName ?? 'مشتری'));
     if (matching) {
       summary.append(node('p', itemSummary(matching)));
@@ -2823,7 +3066,17 @@ export function createProduction(deps: ProductionDependencies) {
     trigger: HTMLElement,
   ) {
     if (sending || refreshing || confirmation || deps.writeBlocked() || !customer) return;
-    const body = productionCommandBody(command, targetId, payload);
+    let body: string;
+    try {
+      body = productionCommandBody(command, targetId, payload);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      note(
+        'حجم اطلاعات این اقدام بیش از حد مجاز است. شرح مبنای فنی را کوتاه کنید یا مواد تکمیلی را پس از ثبت مسیر اضافه کنید.',
+        true,
+      );
+      return;
+    }
     const revisingReleasedInstruction =
       command === 'SetStationInstruction' &&
       detail &&
@@ -2836,6 +3089,7 @@ export function createProduction(deps: ProductionDependencies) {
         'ReleaseMaterialAllocation',
         'RecordStationReferral',
         'ResolveSalesOrderReview',
+        'RejectPlanningOrder',
       ].includes(command)
     )
       return sendCommand(body);
@@ -2843,7 +3097,7 @@ export function createProduction(deps: ProductionDependencies) {
     controller.abort();
     controller = new AbortController();
     confirmation = { body, trigger };
-    detailRegion.hidden = materialRegion.hidden = demandRegion.hidden = reviews.hidden = true;
+    detailRegion.hidden = materialRegion.hidden = demandRegion.hidden = true;
     confirmRegion.replaceChildren(node('h3', actionNames[command]));
     if (command === 'ReleaseProductionOrder' && detail) {
       savedRoute(confirmRegion);
@@ -2879,6 +3133,11 @@ export function createProduction(deps: ProductionDependencies) {
           'p',
           'سابقهٔ ارجاع به عملیات مجاور ثبت می‌شود. این ثبت جابه‌جایی فیزیکی ایجاد نمی‌کند.',
         ),
+      );
+    if (command === 'RejectPlanningOrder')
+      confirmRegion.append(
+        node('p', 'با رد سفارش، شروع تولید مجاز نخواهد بود. دلیل برای فروش ثبت می‌شود.'),
+        node('p', String(payload.reason)),
       );
     if (command === 'ResolveSalesOrderReview')
       confirmRegion.append(
@@ -3014,9 +3273,13 @@ export function createProduction(deps: ProductionDependencies) {
     if (b.command === 'SetStationInstruction') instructionDrafts.delete(b.target.id);
     confirmation = undefined;
     confirmRegion.hidden = true;
-    if (b.command === 'ResolveSalesOrderReview' && b.payload.reviewId) {
-      await openReview(b.target.id, b.payload.reviewId);
-      note('نتیجهٔ بررسی فروش ثبت شد.');
+    if (b.command === 'ResolveSalesOrderReview' || b.command === 'RejectPlanningOrder') {
+      await selectDemand(b.target.id);
+      note(
+        b.command === 'RejectPlanningOrder'
+          ? 'سفارش رد شد؛ دلیل برای فروش قابل مشاهده است.'
+          : 'نتیجهٔ بررسی فروش ثبت شد.',
+      );
       return;
     }
     const orderId =

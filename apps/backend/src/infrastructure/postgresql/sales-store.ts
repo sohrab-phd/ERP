@@ -22,7 +22,7 @@ const scope = (ctx: SalesContext) => [
   ctx.actor.authorityScopeId,
   ctx.actor.customerScope,
 ];
-const orderColumns = `order_id AS id,customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
+const orderColumns = `order_id AS id,order_number AS "orderNumber",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',to_char(planning_rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
 const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt",make_candidates AS "makeCandidates"`;
 const reviewColumns = `r.review_id AS "reviewId",r.order_id AS "orderId",r.category,r.reason,r.referred_at AS "referredAt",r.decision,r.decision_reason AS "decisionReason",r.decided_at AS "decidedAt"`;
 type ReviewRow = Omit<SalesReview, 'referredAt' | 'resolution'> & {
@@ -59,6 +59,15 @@ function record<T>(row: object | undefined): T | undefined {
 }
 /** All resource lookups bind installation, authority AND customer; only Sales writes these records. */
 export class PostgresSalesStore implements SalesStore {
+  async rejectPlanningOrder(ctx: SalesContext, id: string, reason: string) {
+    const result = await transactionClient(ctx.transaction).query<SalesOrder>(
+      `UPDATE sales.sales_order SET planning_rejection_reason=$5,planning_rejected_at=clock_timestamp()
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4
+       AND planning_rejected_at IS NULL AND state IN('DRAFT','SUBMITTED','CONFIRMED') RETURNING ${orderColumns}`,
+      [...scope(ctx), id, reason],
+    );
+    return record<SalesOrder>(result.rows[0]);
+  }
   async declineOrder(ctx: SalesContext, id: string, reason: string) {
     const result = await transactionClient(ctx.transaction).query<SalesOrder>(
       `UPDATE sales.sales_order SET state='DECLINED',decline_reason=$5,declined_at=clock_timestamp()
@@ -172,31 +181,49 @@ export class PostgresSalesStore implements SalesStore {
   ) {
     const result = await transactionClient(tx).query<{
       orderId: string;
+      orderNumber: string;
       customerId: string;
       state: string;
       confirmedAt: Date;
+      incomingAt: Date;
       validBinding: boolean;
+      productionAuthorized: boolean;
       customerName: string;
       customerCode: string | null;
       items: readonly SalesItem[];
       proposalCount: number;
+      review: SalesReview | null;
+      planningRejection: { reason: string; rejectedAt: string } | null;
     }>(
-      `SELECT o.order_id AS "orderId",o.customer_id AS "customerId",o.state,o.confirmed_at AS "confirmedAt",(a.order_id=o.order_id AND a.order_binding=o.binding) AS "validBinding",
-       o.customer_name AS "customerName",c.customer_code AS "customerCode",o.items,coalesce(jsonb_array_length(a.make_candidates),0) AS "proposalCount" FROM sales.sales_order o
-       JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.customer_id,a.assessment_id)=(o.installation_id,o.authority_scope,o.customer_id,o.confirmed_assessment_id)
+      `SELECT o.order_id AS "orderId",o.order_number AS "orderNumber",o.customer_id AS "customerId",o.state,
+       coalesce(o.confirmed_at,r.referred_at,o.planning_rejected_at,o.declined_at) AS "confirmedAt",
+       coalesce(r.referred_at,o.confirmed_at,o.planning_rejected_at,o.declined_at) AS "incomingAt",true AS "validBinding",
+       (o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode='MAKE' AND a.order_binding=o.binding AND o.planning_rejected_at IS NULL) IS TRUE AS "productionAuthorized",
+       o.customer_name AS "customerName",c.customer_code AS "customerCode",o.items,
+       coalesce(jsonb_array_length(a.make_candidates),0) AS "proposalCount",
+       CASE WHEN r.review_id IS NOT NULL THEN jsonb_build_object('reviewId',r.review_id,'orderId',r.order_id,'category',r.category,'reason',r.reason,'referredAt',r.referred_at) ||
+        CASE WHEN r.decision IS NOT NULL THEN jsonb_build_object('resolution',jsonb_build_object('decision',r.decision,'reason',r.decision_reason,'decidedAt',r.decided_at)) ELSE '{}'::jsonb END END AS review,
+       CASE WHEN o.planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',o.planning_rejection_reason,'rejectedAt',o.planning_rejected_at) END AS "planningRejection"
+       FROM sales.sales_order o
+       LEFT JOIN LATERAL(SELECT a.* FROM sales.fulfillment_assessment a
+        WHERE (a.installation_id,a.authority_scope,a.customer_id,a.order_id)=(o.installation_id,o.authority_scope,o.customer_id,o.order_id)
+        AND (a.assessment_id=o.confirmed_assessment_id OR (o.confirmed_assessment_id IS NULL AND a.state='RECORDED' AND a.fulfillment_mode='MAKE' AND a.order_binding=o.binding))
+        ORDER BY a.observed_at DESC,a.assessment_id DESC LIMIT 1) a ON true
        JOIN sales.customer c ON (c.installation_id,c.authority_scope,c.customer_id)=(o.installation_id,o.authority_scope,o.customer_id)
-       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND ($3::uuid IS NULL OR o.customer_id=$3) AND o.state IN('CONFIRMED','IN_PRODUCTION')
+       LEFT JOIN LATERAL(SELECT * FROM sales.order_review r WHERE (r.installation_id,r.authority_scope,r.customer_id,r.order_id)=(o.installation_id,o.authority_scope,o.customer_id,o.order_id) ORDER BY r.referred_at DESC,r.review_id DESC LIMIT 1) r ON true
+       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND ($3::uuid IS NULL OR o.customer_id=$3)
        AND ($3::uuid IS NOT NULL OR EXISTS(SELECT 1 FROM identity.role_grant g
-         JOIN identity.account p USING(installation_id,account_id) JOIN identity.session s USING(installation_id,account_id)
+         JOIN identity.account p USING(installation_id,account_id) JOIN identity.session ss USING(installation_id,account_id)
          WHERE g.installation_id=o.installation_id AND g.authority_scope_id=o.authority_scope AND g.customer_scope=o.customer_id::text
-         AND g.actor_role='ACT-PLAN' AND g.account_id=$9 AND p.person_id=$10 AND s.token_digest=$11
-         AND p.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'))
-       AND a.state='RECORDED' AND a.fulfillment_mode='MAKE'
+         AND g.actor_role='ACT-PLAN' AND g.account_id=$9 AND p.person_id=$10 AND ss.token_digest=$11
+         AND p.enabled AND ss.revoked_at IS NULL AND ss.expires_at>clock_timestamp() AND ss.last_seen_at>clock_timestamp()-interval '30 minutes'))
+       AND (CASE WHEN $12::boolean THEN o.planning_rejected_at IS NOT NULL
+         ELSE o.planning_rejected_at IS NULL AND ((o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode='MAKE' AND a.order_binding=o.binding)
+           OR (o.state IN('DRAFT','SUBMITTED') AND r.review_id IS NOT NULL AND r.decision IS NULL)) END)
        AND ($4::uuid IS NULL OR o.order_id=$4) AND ($5::uuid IS NULL OR o.order_id>$5)
        AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE i->>'type'=$7))
-       AND ($8::text IS NULL OR strpos(lower(o.customer_name),lower($8))>0 OR strpos(lower(c.customer_code),lower($8))>0
-         OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE strpos(lower(i->>'type'),lower($8))>0
-           OR strpos(lower(i->>'description'),lower($8))>0 OR strpos(lower(i->>'grade'),lower($8))>0))
+       AND ($8::text IS NULL OR strpos(lower(o.order_number),lower($8))>0 OR strpos(lower(o.customer_name),lower($8))>0 OR strpos(lower(c.customer_code),lower($8))>0
+         OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE strpos(lower(i->>'description'),lower($8))>0 OR strpos(lower(i->>'grade'),lower($8))>0))
        ORDER BY o.order_id LIMIT $6`,
       [
         ...customerScope,
@@ -208,14 +235,21 @@ export class PostgresSalesStore implements SalesStore {
         principal?.accountId ?? null,
         principal?.personId ?? null,
         principal?.sessionDigest ?? null,
+        filters.history === true,
       ],
     );
-    return result.rows.map(({ customerCode, confirmedAt, ...row }) => ({
-      ...row,
-      confirmedAt: confirmedAt.toISOString(),
-      ...(customerCode ? { customerCode } : {}),
-    }));
+    return result.rows.map(
+      ({ customerCode, confirmedAt, incomingAt, review, planningRejection, ...row }) => ({
+        ...row,
+        confirmedAt: confirmedAt.toISOString(),
+        incomingAt: incomingAt.toISOString(),
+        ...(customerCode ? { customerCode } : {}),
+        ...(review ? { review } : {}),
+        ...(planningRejection ? { planningRejection } : {}),
+      }),
+    );
   }
+
   async shippingOrders(
     ctx: SalesContext,
     orderId: string | undefined,
@@ -294,7 +328,7 @@ export class PostgresSalesStore implements SalesStore {
       confirmedAt?: string;
       confirmedAssessmentId?: string;
     }>(
-      `SELECT order_id AS "orderId",customer_id AS "customerId",customer_name AS "customerName",state,jsonb_array_length(items) AS "itemCount",
+      `SELECT order_id AS "orderId",order_number AS "orderNumber",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',planning_rejected_at) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",state,jsonb_array_length(items) AS "itemCount",
        confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId" FROM sales.sales_order
        WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3
        AND ($4::uuid IS NULL OR order_id>$4::uuid) AND ($5::uuid IS NULL OR order_id=$5::uuid)
@@ -404,6 +438,20 @@ export class PostgresSalesStore implements SalesStore {
     customerId: string,
   ): Promise<SalesOrder | undefined> {
     return this.reservationOrder(ctx, id, customerId);
+  }
+  async planningAssessment(ctx: SalesContext, orderId: string) {
+    return record<FulfillmentAssessment>(
+      (
+        await transactionClient(ctx.transaction).query<Record<string, unknown>>(
+          `SELECT ${assessmentColumns} FROM sales.fulfillment_assessment a
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4
+       AND state='RECORDED' AND fulfillment_mode='MAKE'
+       AND order_binding=(SELECT binding FROM sales.sales_order o WHERE (o.installation_id,o.authority_scope,o.customer_id,o.order_id)=(a.installation_id,a.authority_scope,a.customer_id,a.order_id))
+       ORDER BY observed_at DESC,assessment_id DESC LIMIT 1`,
+          [...scope(ctx), orderId],
+        )
+      ).rows[0],
+    );
   }
   async recordMakeAssessment(
     ctx: SalesContext,

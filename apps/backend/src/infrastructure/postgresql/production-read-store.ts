@@ -16,6 +16,67 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
+  async blockedOrders(ctx: ProductionReadContext, ids: readonly string[]) {
+    return (
+      await transactionClient(ctx.transaction).query<{ id: string }>(
+        `SELECT DISTINCT order_id AS id FROM (
+         SELECT DISTINCT ON(order_id,operation_id) order_id,kind
+         FROM production.station_event
+         WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=ANY($4::uuid[])
+         ORDER BY order_id,operation_id,event_no DESC
+       ) latest WHERE kind='BLOCKED'`,
+        [...scope(ctx), ids],
+      )
+    ).rows.map((row) => row.id);
+  }
+  async processedItems(ctx: ProductionReadContext, salesOrderIds: readonly string[]) {
+    const rows = (
+      await transactionClient(ctx.transaction).query<{
+        record: ProductionOrder;
+        results: Record<string, string | null> | null;
+      }>(
+        `SELECT p.record,(SELECT jsonb_object_agg(e.operation_id,e.data->>'actualPieces')
+        FROM production.station_event e WHERE (e.installation_id,e.authority_scope,e.customer_id,e.order_id)=
+        (p.installation_id,p.authority_scope,p.customer_id,p.order_id) AND e.kind='RESULT') AS results
+       FROM production.production_order p
+       WHERE p.installation_id=$1 AND p.authority_scope=$2 AND p.customer_id=$3 AND p.sales_order_id=ANY($4::uuid[])`,
+        [...scope(ctx), salesOrderIds],
+      )
+    ).rows;
+    const progress = new Map<
+      string,
+      { salesOrderId: string; itemId: string; active: boolean; pieces: bigint; known: boolean }
+    >();
+    for (const { record: order, results } of rows) {
+      const key = order.salesOrderId + ':' + order.itemId;
+      const row = progress.get(key) ?? {
+        salesOrderId: order.salesOrderId,
+        itemId: order.itemId,
+        active: false,
+        pieces: 0n,
+        known: true,
+      };
+      if (!['COMPLETED', 'CLOSED'].includes(order.state)) row.active = true;
+      else {
+        const leaves = order.branches
+          ? order.branches.map(
+              (branch) => order.route.filter((op) => op.branchId === branch.id).at(-1)?.id,
+            )
+          : [order.route.at(-1)?.id];
+        if (
+          !leaves.length ||
+          leaves.some((id) => !id || !results?.[id] || !/^[1-9][0-9]{0,19}$/u.test(results[id]))
+        )
+          row.known = false;
+        else for (const leaf of leaves) row.pieces += BigInt(results![leaf!]!);
+      }
+      progress.set(key, row);
+    }
+    return [...progress.values()].map(({ known, pieces, ...row }) => ({
+      ...row,
+      ...(known && !row.active ? { completedPieces: pieces.toString() } : {}),
+    }));
+  }
   async relatedOrders(ctx: ProductionReadContext, salesOrderIds: readonly string[]) {
     return (
       await transactionClient(ctx.transaction).query<{

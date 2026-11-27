@@ -422,8 +422,10 @@ export function compose(config: Readonly<Config>) {
       readMakeSourceDetails: (ctx, ids) => inventorySalesDiscovery.checkMakeSourceDetails(ctx, ids),
     },
     {
+      canRejectPlanningOrder: async (ctx, id) => !(await production.hasSalesOrder(ctx, id)),
       canResolveReview: (ctx) =>
-        ctx.request.command === 'ResolveSalesOrderReview' && ctx.actor.actorRole === 'ACT-PLAN'
+        ['ResolveSalesOrderReview', 'RejectPlanningOrder'].includes(ctx.request.command) &&
+        ctx.actor.actorRole === 'ACT-PLAN'
           ? productionCurrent(ctx)
           : Promise.resolve(false),
       canReadPlanning: (ctx) =>
@@ -647,16 +649,15 @@ export function compose(config: Readonly<Config>) {
   const salesPolicies = sales.contracts().map((contract) => ({
     command: contract.command,
     version: 1,
-    roles:
-      contract.command === 'ResolveSalesOrderReview'
-        ? ['ACT-PLAN' as const]
-        : ['ACT-SALES' as const],
+    roles: ['ResolveSalesOrderReview', 'RejectPlanningOrder'].includes(contract.command)
+      ? ['ACT-PLAN' as const]
+      : ['ACT-SALES' as const],
     canTarget: async (
       actor: ExecutionContext,
       request: CommandRequest,
       tx?: TransactionContext,
     ) => {
-      if (request.command === 'ResolveSalesOrderReview') {
+      if (['ResolveSalesOrderReview', 'RejectPlanningOrder'].includes(request.command)) {
         if (
           actor.actorRole !== 'ACT-PLAN' ||
           actor.temporary === true ||
@@ -1790,6 +1791,7 @@ export function compose(config: Readonly<Config>) {
     new PostgresProductionReadStore(),
     {
       demand: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'order', id),
+      orderSummary: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'reference', id),
       demandList: (ctx, id, after, take, filters) =>
         sales.planningRead(
           planningSalesContext(ctx, id ?? ctx.actor.customerScope!),
@@ -1861,39 +1863,52 @@ export function compose(config: Readonly<Config>) {
         freshCustomers = candidates.map((r) => r.customerId);
         result = candidates;
       } else if (workQueue) {
-        const candidates = await salesStore.planningOrdersForPrincipal(
-          principal,
-          tx.context,
-          input.filters.orderId,
-          cursor.afterId,
-          input.limit + 1,
-          input.filters,
-        );
-        if (
-          candidates.length > input.limit + 1 ||
-          candidates.some((row) => !validUuid(row.customerId) || !row.validBinding)
-        )
-          throw new ProductionReadError(503, 'unavailable');
-        const groups = new Map<string, typeof candidates>();
-        for (const candidate of candidates) {
-          const group = groups.get(candidate.customerId) ?? [];
-          group.push(candidate);
-          groups.set(candidate.customerId, group);
-        }
-        freshCustomers = [...groups.keys()];
         const rows: Awaited<ReturnType<ProductionBrowserReads['demandSummaries']>> = [];
-        for (const [scope, group] of groups) {
-          const member = await identity.planningContext(principal, scope, signal, tx.context);
-          planningReadAdmissions.set(tx.context, member);
-          rows.push(
-            ...(await planningBrowserReads.demandSummaries(
-              { actor: member, transaction: tx.context },
-              group,
-              input.limit + 1,
-            )),
+        const customers = new Set<string>();
+        let after = cursor.afterId;
+        do {
+          const candidates = await salesStore.planningOrdersForPrincipal(
+            principal,
+            tx.context,
+            input.filters.orderId,
+            after,
+            input.limit + 1,
+            input.filters,
           );
-        }
-        result = rows.sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0));
+          if (
+            candidates.length > input.limit + 1 ||
+            candidates.some((row) => !validUuid(row.customerId) || !row.validBinding)
+          )
+            throw new ProductionReadError(503, 'unavailable');
+          const groups = new Map<string, typeof candidates>();
+          for (const candidate of candidates) {
+            const group = groups.get(candidate.customerId) ?? [];
+            group.push(candidate);
+            groups.set(candidate.customerId, group);
+          }
+          for (const [scope, group] of groups) {
+            customers.add(scope);
+            const member = await identity.planningContext(principal, scope, signal, tx.context);
+            planningReadAdmissions.set(tx.context, member);
+            rows.push(
+              ...(await planningBrowserReads.incomingRows(
+                { actor: member, transaction: tx.context },
+                group,
+                input.limit + 1,
+                input.filters.history,
+              )),
+            );
+          }
+          if (candidates.length < input.limit + 1 || rows.length >= input.limit + 1) break;
+          const last = candidates.at(-1)!.orderId;
+          if (!validUuid(last) || (after !== undefined && last <= after))
+            throw new ProductionReadError(503, 'unavailable');
+          after = last;
+        } while (true);
+        freshCustomers = [...customers];
+        result = rows
+          .sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0))
+          .slice(0, input.limit + 1);
       } else {
         planningReadAdmissions.set(tx.context, actor!);
         result = await Promise.race([

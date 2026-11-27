@@ -10,6 +10,22 @@ import {
   type ProductionDependencies,
 } from '../../src/operator/production.js';
 
+void test('Planning retains the command byte bound for combined multi-material and Persian basis input', () => {
+  assert.throws(
+    () =>
+      productionCommandBody('DraftProductionOrder', randomUUID(), {
+        salesOrderId: randomUUID(),
+        itemId: randomUUID(),
+        materialBasis: { plannedInputKg: '110', basis: 'ف'.repeat(1000) },
+        initialMaterials: Array.from({ length: 16 }, () => ({
+          allocationId: randomUUID(),
+          unitId: randomUUID(),
+          kg: '1',
+        })),
+      }),
+    RangeError,
+  );
+});
 void test('Planning uses exact positive kg without rounding, safe integers or notation coercion', () => {
   assert.equal(
     planningKg('9007199254740993.123456789012345678'),
@@ -492,12 +508,45 @@ function harness({
     },
   };
 }
+void test('initial review requires material choice and advances directly with an unissued material plan', async () => {
+  const h = harness();
+  try {
+    h.view.show();
+    await spin();
+    const tabs = all(h.root).filter((entry) => entry.dataset.action?.startsWith('p5a-tab-'));
+    assert.deepEqual(
+      tabs.map((entry) => entry.textContent),
+      ['سفارش‌های جدید', 'در حال برنامه‌ریزی', 'در حال تولید', 'سوابق سفارش‌ها'],
+    );
+    assert.equal(h.root.textContent.includes('ارجاع فنی سفارش فروش'), false);
+    await h.click('p5a-select-demand');
+    await h.click('p5a-draft');
+    assert.equal(h.commands.length, 0);
+    assert.ok(h.root.textContent.includes('ماده مناسب را'));
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
+    await h.click('p5a-draft');
+    const materials = h.commands[0]?.payload.initialMaterials as Record<string, unknown>[];
+    assert.equal(materials.length, 1);
+    assert.equal(materials[0]?.unitId, h.unitId);
+    assert.equal(materials[0]?.kg, '5');
+    assert.ok(all(h.root).some((entry) => entry.dataset.action === 'p5a-add-route'));
+    assert.equal(
+      h.commands.some((entry) => /Issue|Start/.test(entry.command)),
+      false,
+    );
+  } finally {
+    h.cleanup();
+  }
+});
 void test('saving another instruction preserves revision-bound field and material drafts until explicit discard or session clear', async () => {
   const h = harness();
   try {
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     await h.click('p5a-add-route');
@@ -592,6 +641,8 @@ void test('Planning can author approved output on a final PROCESS instruction wi
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     h.input('p5a-route-station', 'ANGLE_SHEAR');
@@ -638,6 +689,8 @@ void test('manager explicitly discovers, drafts, revises route, releases, alloca
       false,
     );
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     assert.equal(h.commands.length, 1);
     assert.equal(h.commands[0]?.command, 'DraftProductionOrder');
@@ -738,6 +791,8 @@ void test('dimensional Planning requires the input-weight basis and opens an exi
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     assert.ok(h.root.textContent.includes('تعداد درخواستی (عدد): 24'));
     assert.ok(h.root.textContent.includes('COIL-A'));
     await h.click('p5a-draft');
@@ -784,6 +839,8 @@ void test('an uncertain route save preserves the exact envelope and advances onl
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     h.nextWrite('uncertain');
@@ -808,6 +865,8 @@ async function prepareAllocationRelease(h: ReturnType<typeof harness>) {
   h.view.show();
   await spin();
   await h.click('p5a-select-demand');
+  await h.click('p5a-review-inventory');
+  await h.click('p5a-review-select-material');
   await h.click('p5a-draft');
   await h.click('p5a-add-route');
   await h.click('p5a-save-route');
@@ -964,6 +1023,8 @@ void test('invalid material kg blocks command preparation and cancelled confirma
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     await h.click('p5a-save-route');
@@ -1048,6 +1109,8 @@ void test('business searches use text while invalid technical order UUID stays l
     await invalid('production-production-order-id');
     await h.click('p5a-tab-demands');
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     await h.click('p5a-save-route');
@@ -1068,6 +1131,8 @@ void test('entering command confirmation fences an older outstanding detail read
     h.view.show();
     await spin();
     await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
     await h.click('p5a-draft');
     await h.click('p5a-add-route');
     await h.click('p5a-save-route');

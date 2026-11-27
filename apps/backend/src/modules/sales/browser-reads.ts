@@ -255,6 +255,8 @@ export class SalesBrowserReads {
       const review = await this.store.review?.(context, row.id);
       return {
         id: row.id,
+        orderNumber: row.orderNumber,
+        ...(row.planningRejection ? { planningRejection: row.planningRejection } : {}),
         customerId: row.customerId,
         customerName: row.customerName,
         items: row.items.map((item) => ({

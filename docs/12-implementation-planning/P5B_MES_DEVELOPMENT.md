@@ -1,5 +1,101 @@
 # Production Execution (MES): development round
 
+## Targeted Planning correction — 2026-11-27
+
+Authority: the Owner's targeted Planning workbench/incoming review directive in
+this chat, from baseline `04b8b946adda591c12f57e7cc7fe15003834e78d`.
+Users: Sales and the Production Planning manager. Scope is business references,
+the incoming queue, initial review/material choice and initial rejection; existing
+execution, parallel branches and unrelated `.cursor/hooks.json` remain preserved.
+
+Plan/DoD: reuse Sales-owned evidence and current grants; add persistent historical
+compatible references; unify incoming reads; shorten review through material choice
+to route/instructions; prove atomicity, rejection authorization and current UI
+with focused Windows/PostgreSQL/Chromium checks; independent review/fix, document
+and local commit. The previous full rehearsal/regression is not repeated.
+
+Sales now owns an immutable `SO-` business number backed by PostgreSQL identity,
+including historical orders. UUIDs, bindings and genealogy retain their original
+meaning. Sequence gaps are valid; numbers convey identity, not chronology or count.
+Planning's four categories are سفارش‌های جدید، در حال برنامه‌ریزی، در حال تولید،
+سوابق سفارش‌ها. Released/executing orders remain in production, with actual
+station block indicators; history distinguishes completed execution from closure.
+New demand includes untouched Sales lines and an exact piece remainder proven by
+authoritative terminal results after all related production is completed. Active
+orders and historical lines without reliable result quantities are not assumed
+to be new. Input kg and yield are never used to invent remaining piece demand.
+
+Pending Sales referrals and confirmed MAKE requests share the incoming queue.
+Referral evidence remains separate and immutable; a technical response does not
+grant Sales authorization. Initial review groups customer/order, specifications,
+Sales recommendations/current availability and referral notes. Planning selects
+or replaces eligible materials in that same stage, with exact planned kg per unit.
+The primary action atomically creates the draft and unissued assignments, then
+opens route/instruction authoring. Up to16 distinct units retain the existing
+4096-byte command envelope bound; an oversized review asks for a shorter technical
+note or subsequent material additions rather than silently dropping selections.
+Material availability is rechecked on the command; failure rolls back the draft
+and assignment. Inventory issue and operator readiness retain their existing gates.
+
+`RejectPlanningOrder {reason}` is Sales-owned and restricted to current scoped
+ACT-PLAN. A required single-line reason (maximum240 Unicode scalars) and timestamp
+are immutable and visible to Sales. A shared Sales-order lock serializes rejection
+against draft creation; rejection requires no existing Production order. It cannot
+cancel a draft, released or executing order. Rejected demand cannot be confirmed,
+drafted or released. Original Sales state/history and inventory are preserved.
+
+Verification: **targeted checks passed; ready for Owner manual review**.
+
+- 60/60 relevant unit tests passed (Planning reads/UI/recovery and Sales/UI/recovery);
+ the final two UI files were additionally rechecked:30/30 passed.
+- 8/8 distinct real PostgreSQL tests passed across
+ `planning-incoming-targeted.test.ts` and `production-planning-incoming.test.ts`.
+ Evidence includes historical migration across all five Sales states, concurrent
+ numbering, immutable references/decisions, scoped authorization and durable replay,
+ draft-versus-rejection serialization, multi-material rollback, no early issue/task
+ activation, completed/closed exact piece remainder and station block/resolution.
+- Focused actual Chromium passed with 11 screenshots and zero JavaScript exceptions:
+ unified queue, four categories, recommendation acceptance/replacement, independent
+ multiple materials, direct route handoff, required rejection reason/history and
+ actual Sales UI visibility. Desktop1366 and mobile375 RTL/reflow checks passed.
+- Pinned runtime preflight, TypeScript/build, changed-file ESLint/Prettier, module
+ boundaries and final diff whitespace checks passed. No dependency was added.
+- Independent engineering/API, database, security and frontend/test reviews have
+ no remaining required findings. The generated-column trigger comparison,
+ referral authority/date labels, history scope, remaining-piece classification,
+ multi-material handling and inline feedback findings were fixed and rechecked.
+
+Evidence lives in ignored `artifacts/tests/factory-demo/integrated-verification/`:
+ Sales/migration4/4 in `run-baEtW8`; current Planning4/4 and Chromium in
+ `run-WKVgiG/targeted-qualification.json`; `targeted-planning-unit.log` and
+ `targeted-planning-ui-final.log` retain unit output. The original WKVgiG aggregate
+ remains failed solely because two UI source files changed after its initial
+ manifest. Backend/test sources were unchanged; post-build hashes and
+ `compiled-ui-proof.json` reconcile the current UI sources exactly with the
+ compiled assets served to the fresh browser. This is a qualified targeted pass,
+ not a relabeled unchanged-source aggregate pass. Initial setup failures from an
+ unregistered migration and intermediate browser harness/concurrent-edit failures
+ are retained; final affected checks passed after correction.
+
+The existing local development application was restarted using the established
+development script, applying migration0027 additively and retaining its database.
+Final staging found that the new migration had been tested/applied with CRLF,
+while the repository requires LF. A byte comparison proved newline normalization
+was the sole change; the working file now exactly matches staged canonical bytes.
+A separately reviewed, guarded local-development reconciliation updated only this
+new migration's checksum under the migration advisory lock. All26 prior migration
+rows, all applied timestamps and business-table row fingerprints remained unchanged.
+The ordinary migration checksum validator then passed with no pending migrations;
+its protections were not weakened. The original bytes and before/after receipt are
+retained in `artifacts/tests/planning-targeted/migration-normalization/`.
+No full regression suite or full end-to-end rehearsal was repeated. Historical
+orders without authoritative terminal piece counts do not acquire an inferred
+remainder. Unconfirmed referral material selection is advisory and temporary;
+Sales authorization and current material eligibility are required before recording
+production. Owner manual acceptance and remote push remain outside engineering
+verification. The next roadmap capability remains P5c, after Owner demo acceptance;
+it has not been started by this correction.
+
 ## Integrated workflow completion — verified 2026-11-27
 
 Engineering status: **verified for Owner manual review**. Independent engineering,

@@ -44,6 +44,7 @@ export interface ProductionReadInput {
     customerSearch?: string;
     search?: string;
     itemType?: string;
+    history?: boolean;
     internalCode?: string;
     kind?: string;
     widthM?: string;
@@ -60,6 +61,13 @@ export interface ProductionReferralRead {
   occurredAt: string;
 }
 export interface ProductionReadStore {
+  blockedOrders?(ctx: ProductionReadContext, ids: readonly string[]): Promise<readonly string[]>;
+  processedItems?(
+    ctx: ProductionReadContext,
+    salesOrderIds: readonly string[],
+  ): Promise<
+    readonly { salesOrderId: string; itemId: string; active?: boolean; completedPieces?: string }[]
+  >;
   relatedOrders?(
     ctx: ProductionReadContext,
     salesOrderIds: readonly string[],
@@ -88,6 +96,11 @@ export interface ProductionReadStore {
 }
 export interface ProductionReadDemand {
   orderId: string;
+  orderNumber?: string;
+  productionAuthorized?: boolean;
+  incomingAt?: string;
+  review?: unknown;
+  planningRejection?: { reason: string; rejectedAt: string };
   customerId: string;
   customerName?: string;
   customerCode?: string;
@@ -122,6 +135,7 @@ export interface ProductionReadDemand {
     description?: string;
     demandedKg?: string;
     requestedPieces?: string;
+    remainingRequestedPieces?: string;
     dimensionsMm?: { thickness?: string; width?: string; length?: string };
     grade?: string;
     deliveryInstructions?: string;
@@ -129,6 +143,7 @@ export interface ProductionReadDemand {
   }[];
 }
 export interface ProductionReadPorts {
+  orderSummary?(ctx: ProductionReadContext, salesOrderId: string): Promise<unknown>;
   materialEvidence?(
     ctx: ProductionReadContext,
     productionOrderId: string,
@@ -147,7 +162,7 @@ export interface ProductionReadPorts {
     id: string | undefined,
     afterId: string | undefined,
     take: number,
-    filters?: Pick<ProductionReadInput['filters'], 'search' | 'itemType'>,
+    filters?: Pick<ProductionReadInput['filters'], 'search' | 'itemType' | 'history'>,
   ): Promise<unknown>;
   materials(
     ctx: ProductionReadContext,
@@ -278,6 +293,23 @@ function demandItems(items: ProductionReadDemand['items']) {
     };
   });
 }
+function demandSummaryItem(item: ReturnType<typeof demandItems>[number]) {
+  const summary = {
+    id: item.id,
+    type: item.type,
+    allowPartialShipment: item.allowPartialShipment,
+  };
+  if (!('requestedPieces' in item)) return { ...summary, demandedKg: item.demandedKg };
+  return {
+    ...summary,
+    requestedPieces: item.requestedPieces,
+    dimensionsMm: item.dimensionsMm,
+    ...(item.grade ? { grade: item.grade } : {}),
+    ...(item.deliveryInstructions
+      ? { deliveryInstructions: [...item.deliveryInstructions].slice(0, 64).join('') }
+      : {}),
+  };
+}
 function reviewProjection(raw: unknown) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) productionUnavailable();
   const value = raw as Record<string, unknown>;
@@ -321,6 +353,39 @@ function reviewProjection(raw: unknown) {
     ...(resolution ? { resolution } : {}),
   };
 }
+function demandBusiness(
+  d: Pick<
+    ProductionReadDemand,
+    'orderNumber' | 'productionAuthorized' | 'incomingAt' | 'review' | 'planningRejection'
+  >,
+) {
+  if (d.orderNumber !== undefined && !/^SO-[0-9]{1,20}$/u.test(d.orderNumber))
+    productionUnavailable();
+  if (d.productionAuthorized !== undefined && typeof d.productionAuthorized !== 'boolean')
+    productionUnavailable();
+  if (d.incomingAt !== undefined && !Number.isFinite(Date.parse(d.incomingAt)))
+    productionUnavailable();
+  const rejection = d.planningRejection;
+  if (
+    rejection &&
+    (typeof rejection.reason !== 'string' ||
+      !rejection.reason.trim() ||
+      [...rejection.reason].length > 240 ||
+      !validUnicode(rejection.reason) ||
+      /[\u0000-\u001f\u007f-\u009f]/u.test(rejection.reason) ||
+      !Number.isFinite(Date.parse(rejection.rejectedAt)))
+  )
+    productionUnavailable();
+  return {
+    ...(d.orderNumber ? { orderNumber: d.orderNumber } : {}),
+    ...(d.productionAuthorized === undefined
+      ? {}
+      : { productionAuthorized: d.productionAuthorized }),
+    ...(d.incomingAt ? { incomingAt: d.incomingAt } : {}),
+    ...(d.review ? { review: reviewProjection(d.review) } : {}),
+    ...(rejection ? { planningRejection: rejection } : {}),
+  };
+}
 function uuid(v: unknown): string {
   if (!validUuid(v)) throw new ProductionReadError(400, 'invalid');
   return v;
@@ -340,7 +405,7 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
           : kind === 'orders/detail'
             ? ['productionOrderId', 'limit', 'cursor']
             : kind === 'materials/query'
-              ? ['productionOrderId', 'limit', 'cursor', 'filters']
+              ? ['productionOrderId', 'orderId', 'limit', 'cursor', 'filters']
               : ['limit', 'cursor', 'filters'],
   );
   if (v.limit !== undefined) {
@@ -357,8 +422,13 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     out.orderId = uuid(v.orderId);
     out.reviewId = uuid(v.reviewId);
   }
-  if (kind === 'orders/detail' || kind === 'materials/query')
-    out.productionOrderId = uuid(v.productionOrderId);
+  if (kind === 'orders/detail') out.productionOrderId = uuid(v.productionOrderId);
+  if (kind === 'materials/query') {
+    if ((v.productionOrderId === undefined) === (v.orderId === undefined))
+      throw new ProductionReadError(400, 'invalid');
+    if (v.orderId !== undefined) out.orderId = uuid(v.orderId);
+    else out.productionOrderId = uuid(v.productionOrderId);
+  }
   if (v.filters !== undefined) {
     const f = object(v.filters);
     names(
@@ -366,7 +436,7 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
       kind === 'customers/query'
         ? ['customerId', 'customerSearch']
         : kind === 'demand/query'
-          ? ['orderId', 'search', 'itemType']
+          ? ['orderId', 'search', 'itemType', 'history']
           : kind === 'orders/query'
             ? ['orderId', 'itemId', 'productionOrderId', 'state', 'states']
             : [
@@ -380,6 +450,10 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
                 'grade',
               ],
     );
+    if (f.history !== undefined) {
+      if (typeof f.history !== 'boolean') throw new ProductionReadError(400, 'invalid');
+      out.filters.history = f.history;
+    }
     for (const key of ['customerId', 'orderId', 'itemId', 'productionOrderId', 'unitId'] as const)
       if (f[key] !== undefined) out.filters[key] = uuid(f[key]);
     if (f.unitIds !== undefined) {
@@ -573,6 +647,11 @@ export class ProductionBrowserReads {
       result as (Pick<
         ProductionReadDemand,
         | 'orderId'
+        | 'orderNumber'
+        | 'productionAuthorized'
+        | 'incomingAt'
+        | 'review'
+        | 'planningRejection'
         | 'customerId'
         | 'customerName'
         | 'customerCode'
@@ -589,7 +668,7 @@ export class ProductionBrowserReads {
         !Number.isInteger(r.proposalCount) ||
         r.proposalCount < 0 ||
         r.proposalCount > 16 ||
-        !['CONFIRMED', 'IN_PRODUCTION'].includes(r.state) ||
+        !['DRAFT', 'SUBMITTED', 'CONFIRMED', 'IN_PRODUCTION', 'DECLINED'].includes(r.state) ||
         typeof r.confirmedAt !== 'string' ||
         !Number.isFinite(Date.parse(r.confirmedAt))
       )
@@ -597,29 +676,14 @@ export class ProductionBrowserReads {
       const demandLines = demandItems(r.items);
       return {
         orderId: r.orderId,
+        ...demandBusiness(r),
         state: r.state,
         confirmedAt: r.confirmedAt,
         customerId: customer,
         customerName: r.customerName,
         ...(r.customerCode ? { customerCode: r.customerCode } : {}),
-        supplyMethod: 'MAKE',
-        items: demandLines.slice(0, 3).map((item) => {
-          const summary = {
-            id: item.id,
-            type: item.type,
-            allowPartialShipment: item.allowPartialShipment,
-          };
-          if (!('requestedPieces' in item)) return { ...summary, demandedKg: item.demandedKg };
-          return {
-            ...summary,
-            requestedPieces: item.requestedPieces,
-            dimensionsMm: item.dimensionsMm,
-            ...(item.grade ? { grade: item.grade } : {}),
-            ...(item.deliveryInstructions
-              ? { deliveryInstructions: [...item.deliveryInstructions].slice(0, 64).join('') }
-              : {}),
-          };
-        }),
+        ...(r.productionAuthorized === false ? {} : { supplyMethod: 'MAKE' }),
+        items: demandLines.slice(0, 3).map(demandSummaryItem),
         itemCount: demandLines.length,
         proposalCount: r.proposalCount,
       };
@@ -633,6 +697,81 @@ export class ProductionBrowserReads {
       productionOrders: (related.get(row.orderId) ?? []).slice(0, 8),
       ...(related.get(row.orderId)?.length === 9 ? { hasMoreProductionOrders: true } : {}),
     }));
+  }
+  private async remainingItems(ctx: ProductionReadContext, rows: readonly ProductionReadDemand[]) {
+    const progress =
+      (await this.store.processedItems?.(
+        ctx,
+        rows.map((row) => row.orderId),
+      )) ?? [];
+    const ids = new Set(rows.map((row) => row.orderId));
+    for (const row of progress)
+      if (
+        !ids.has(row.salesOrderId) ||
+        !validUuid(row.itemId) ||
+        (row.completedPieces !== undefined && !/^(0|[1-9][0-9]*)$/u.test(row.completedPieces))
+      )
+        productionUnavailable();
+    return rows.map((row) => ({
+      ...row,
+      items: row.items.map((item) => {
+        const done = progress.find(
+          (done) => done.salesOrderId === row.orderId && done.itemId === item.id,
+        );
+        const remaining =
+          item.requestedPieces && done?.active === false && done.completedPieces !== undefined
+            ? BigInt(item.requestedPieces) - BigInt(done.completedPieces)
+            : undefined;
+        return {
+          ...item,
+          ...(remaining !== undefined && remaining > 0n
+            ? { remainingRequestedPieces: remaining.toString() }
+            : {}),
+          outstanding: !done || (remaining !== undefined && remaining > 0n),
+        };
+      }),
+    }));
+  }
+  async incomingRows(ctx: ProductionReadContext, result: unknown, take: number, history = false) {
+    const summaries = await this.demandSummaries(ctx, result, take);
+    if (history || !this.store.processedItems) return summaries;
+    const remaining = await this.remainingItems(ctx, result as ProductionReadDemand[]);
+    return summaries.flatMap((row) => {
+      const source = remaining.find((d) => d.orderId === row.orderId)!;
+      if (!source.items.some((item) => item.outstanding)) return [];
+      return [
+        {
+          ...row,
+          items: demandItems(source.items)
+            .filter((item) => source.items.find((line) => line.id === item.id)?.outstanding)
+            .slice(0, 3)
+            .map((item) => {
+              const remainder = source.items.find(
+                (line) => line.id === item.id,
+              )?.remainingRequestedPieces;
+              return {
+                ...demandSummaryItem(item),
+                ...(remainder ? { remainingRequestedPieces: remainder } : {}),
+              };
+            }),
+        },
+      ];
+    });
+  }
+  private async salesHeader(ctx: ProductionReadContext, o: ProductionOrder) {
+    if (!this.ports.orderSummary) return {};
+    const raw = (await this.ports.orderSummary(ctx, o.salesOrderId)) as
+      (ProductionReadDemand & { proposalCount?: number }) | undefined;
+    if (!raw || raw.customerId !== o.customerId || raw.orderId !== o.salesOrderId)
+      productionUnavailable();
+    const item = demandItems(raw.items).find((item) => item.id === o.itemId);
+    if (!item) productionUnavailable();
+    return {
+      ...demandBusiness(raw),
+      ...(validText(raw.customerName) ? { customerName: raw.customerName } : {}),
+      item,
+      proposalCount: raw.proposalCount ?? raw.makeCandidates?.length ?? 0,
+    };
   }
   async query(
     ctx: ProductionReadContext,
@@ -683,14 +822,26 @@ export class ProductionBrowserReads {
       };
     }
     if (kind === 'demand/query') {
-      const result = await this.ports.demandList(
-        ctx,
-        input.filters.orderId,
-        afterId,
-        input.limit + 1,
-        input.filters,
-      );
-      return this.demandSummaries(ctx, result, input.limit + 1);
+      const rows: Awaited<ReturnType<ProductionBrowserReads['demandSummaries']>> = [];
+      let cursor = afterId;
+      do {
+        const result = await this.ports.demandList(
+          ctx,
+          input.filters.orderId,
+          cursor,
+          input.limit + 1,
+          input.filters,
+        );
+        if (!Array.isArray(result) || result.length > input.limit + 1) productionUnavailable();
+        rows.push(
+          ...(await this.incomingRows(ctx, result, input.limit + 1, input.filters.history)),
+        );
+        if (result.length < input.limit + 1 || rows.length >= input.limit + 1) break;
+        const last = (result.at(-1) as ProductionReadDemand).orderId;
+        if (!validUuid(last) || (cursor !== undefined && last <= cursor)) productionUnavailable();
+        cursor = last;
+      } while (true);
+      return rows.slice(0, input.limit + 1);
     }
     if (kind === 'demand/detail') {
       const d = (await this.ports.demand(ctx, input.orderId!)) as ProductionReadDemand | undefined;
@@ -698,12 +849,17 @@ export class ProductionBrowserReads {
       if (
         d.orderId !== input.orderId ||
         d.customerId !== customer ||
-        !['CONFIRMED', 'IN_PRODUCTION'].includes(d.state) ||
+        !['DRAFT', 'SUBMITTED', 'CONFIRMED', 'IN_PRODUCTION', 'DECLINED'].includes(d.state) ||
         typeof d.confirmedAt !== 'string' ||
         !Number.isFinite(Date.parse(d.confirmedAt))
       )
         productionUnavailable();
-      const items = demandItems(d.items);
+      const originalItems = demandItems(d.items);
+      const progress = await this.remainingItems(ctx, [{ ...d, items: originalItems }]);
+      const items = progress[0]!.items.map(({ outstanding, ...item }) => {
+        void outstanding;
+        return item;
+      });
       const hasPieceDemand = items.some((item) => 'requestedPieces' in item);
       if (
         (d.supplyMethod !== undefined && d.supplyMethod !== 'MAKE') ||
@@ -772,6 +928,7 @@ export class ProductionBrowserReads {
       });
       return {
         orderId: d.orderId,
+        ...demandBusiness(d),
         customerId: d.customerId,
         ...(validText(d.customerName) ? { customerName: d.customerName } : {}),
         ...(workbenchText(d.customerCode) ? { customerCode: d.customerCode } : {}),
@@ -790,10 +947,45 @@ export class ProductionBrowserReads {
     if (kind === 'orders/query') {
       const rows = await this.store.list(ctx, input, afterId);
       if (rows.length > input.limit + 1) productionUnavailable();
-      return rows.map((o) => ({ ...header(o, customer), route: orderRoute(o) }));
+      const blocked = new Set(
+        (await this.store.blockedOrders?.(
+          ctx,
+          rows.map((o) => o.id),
+        )) ?? [],
+      );
+      if ([...blocked].some((id) => !rows.some((o) => o.id === id))) productionUnavailable();
+      return Promise.all(
+        rows.map(async (o) => ({
+          ...header(o, customer),
+          blocked: blocked.has(o.id),
+          ...(await this.salesHeader(ctx, o)),
+          route: orderRoute(o),
+        })),
+      );
     }
     if (kind !== 'orders/detail' && kind !== 'materials/query')
       throw new ProductionReadError(400, 'invalid');
+    if (kind === 'materials/query' && input.orderId) {
+      const demand = (await this.query(ctx, 'demand/detail', {
+        limit: 25,
+        filters: {},
+        orderId: input.orderId,
+      })) as { orderId: string; planningRejection?: unknown };
+      if (demand.planningRejection) throw new ProductionReadError(404, 'not-found');
+      this.materialAdmissions.set(ctx.transaction, { actor: ctx.actor, orderId: demand.orderId });
+      try {
+        return await this.ports.materials(
+          ctx,
+          demand.orderId,
+          input.filters.unitId,
+          afterId,
+          input.limit + 1,
+          input.filters,
+        );
+      } finally {
+        this.materialAdmissions.delete(ctx.transaction);
+      }
+    }
     const o = await this.store.order(ctx, input.productionOrderId!);
     if (!o) throw new ProductionReadError(404, 'not-found');
     if (o.id !== input.productionOrderId) productionUnavailable();
@@ -918,7 +1110,12 @@ export class ProductionBrowserReads {
         });
     }
     return {
-      order: { ...h, route },
+      order: {
+        ...h,
+        ...(await this.salesHeader(ctx, o)),
+        blocked: ((await this.store.blockedOrders?.(ctx, [o.id])) ?? []).includes(o.id),
+        route,
+      },
       operations: ordered,
       allocations: {
         items: items.map((item) => {

@@ -366,6 +366,8 @@ export class ProductionService {
         salesOrderId: scalar,
         itemId: scalar,
         initialOnly: scalar,
+        initialMaterial: fields({ allocationId: scalar, unitId: scalar, kg: scalar }),
+        initialMaterials: record({ allocationId: scalar, unitId: scalar, kg: scalar }),
         materialBasis: { type: 'object', fields: { plannedInputKg: scalar, basis: scalar } },
       },
       PlanProductionOrder: {
@@ -460,6 +462,13 @@ export class ProductionService {
           }),
       },
     }));
+  }
+  /** Owner read used under the shared Sales-order lock for initial review rejection. */
+  async hasSalesOrder(ctx: ProductionContext, salesOrderId: string): Promise<boolean> {
+    await this.authorize(ctx, 'ACT-PLAN');
+    id(salesOrderId);
+    if (!this.store.hasOrderForSales) throw new TechnicalError('incompatible');
+    return this.store.hasOrderForSales(ctx, salesOrderId);
   }
   private async authorize(ctx: ProductionContext, role?: 'ACT-PLAN' | 'ACT-OP'): Promise<void> {
     if (
@@ -564,7 +573,14 @@ export class ProductionService {
   }
   private async draft(ctx: ProductionContext): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
-    exact(ctx.request.payload, ['salesOrderId', 'itemId', 'materialBasis', 'initialOnly']);
+    exact(ctx.request.payload, [
+      'salesOrderId',
+      'itemId',
+      'materialBasis',
+      'initialOnly',
+      'initialMaterial',
+      'initialMaterials',
+    ]);
     const { salesOrderId, itemId, materialBasis, initialOnly } = ctx.request.payload;
     id(salesOrderId);
     id(itemId);
@@ -611,6 +627,44 @@ export class ProductionService {
       route: [],
     };
     await this.store.saveOrder(ctx, value, true);
+    if (
+      ctx.request.payload.initialMaterial !== undefined &&
+      ctx.request.payload.initialMaterials !== undefined
+    )
+      reject('GUARD_INVARIANT', 'Choose one initial material representation');
+    const initialMaterials =
+      ctx.request.payload.initialMaterials === undefined
+        ? ctx.request.payload.initialMaterial === undefined
+          ? []
+          : [ctx.request.payload.initialMaterial]
+        : list(ctx.request.payload.initialMaterials, 16);
+    if (ctx.request.payload.initialMaterials !== undefined && !initialMaterials.length)
+      reject('GUARD_INVARIANT', 'Initial materials must not be empty');
+    const selectedUnits = new Set<string>();
+    for (const raw of initialMaterials) {
+      const material = object(raw);
+      exact(material, ['allocationId', 'unitId', 'kg']);
+      id(material.allocationId);
+      id(material.unitId);
+      if (selectedUnits.has(material.unitId))
+        reject('GUARD_INVARIANT', 'Duplicate initial material unit');
+      selectedUnits.add(material.unitId);
+      await this.allocateMaterial(
+        {
+          ...ctx,
+          request: {
+            ...ctx.request,
+            target: { kind: 'material-allocation', id: material.allocationId },
+            payload: {
+              productionOrderId: value.id,
+              unitId: material.unitId ?? null,
+              kg: material.kg ?? null,
+            },
+          },
+        },
+        true,
+      );
+    }
     return this.result(ctx, value, 'ProductionOrderDrafted');
   }
   private async advanceOrder(ctx: ProductionContext): Promise<CommandDecision> {
@@ -825,6 +879,7 @@ export class ProductionService {
   private async planAllocation(
     ctx: ProductionContext,
     attachUnit?: string,
+    initialReview = false,
   ): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
     exact(ctx.request.payload, ['productionOrderId', 'kg']);
@@ -832,7 +887,10 @@ export class ProductionService {
     id(productionOrderId);
     kg(amount);
     const order = await this.lock(ctx, await this.order(ctx, productionOrderId));
-    if (!['PLANNED', 'RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state))
+    if (
+      !(initialReview && order.state === 'DRAFT') &&
+      !['PLANNED', 'RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state)
+    )
       reject('GUARD_STATE', 'Production plan required');
     const old = await this.store.allocation(ctx, ctx.request.target.id);
     if (old)
@@ -854,7 +912,10 @@ export class ProductionService {
     return this.result(ctx, value, 'MaterialAllocationPlanned');
   }
   /** Existing plan and attach transitions share the command transaction and savepoint. */
-  private async allocateMaterial(ctx: ProductionContext): Promise<CommandDecision> {
+  private async allocateMaterial(
+    ctx: ProductionContext,
+    initialReview = false,
+  ): Promise<CommandDecision> {
     const { productionOrderId, unitId, kg: amount } = ctx.request.payload;
     exact(ctx.request.payload, ['productionOrderId', 'unitId', 'kg']);
     id(productionOrderId);
@@ -870,13 +931,20 @@ export class ProductionService {
         },
       },
       unitId,
+      initialReview,
     );
-    return this.allocation({
-      ...ctx,
-      request: { ...ctx.request, command: 'AssignMaterialAllocation', payload: { unitId } },
-    });
+    return this.allocation(
+      {
+        ...ctx,
+        request: { ...ctx.request, command: 'AssignMaterialAllocation', payload: { unitId } },
+      },
+      initialReview,
+    );
   }
-  private async allocation(ctx: ProductionContext): Promise<CommandDecision> {
+  private async allocation(
+    ctx: ProductionContext,
+    initialReview = false,
+  ): Promise<CommandDecision> {
     await this.authorize(ctx, 'ACT-PLAN');
     const initial = await this.store.allocation(ctx, ctx.request.target.id);
     if (!initial) reject('GUARD_ACTOR', 'Allocation unavailable');
@@ -896,7 +964,8 @@ export class ProductionService {
         );
       if (
         value.state !== 'PLANNED' ||
-        !['PLANNED', 'RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state)
+        (!(initialReview && order.state === 'DRAFT') &&
+          !['PLANNED', 'RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state))
       )
         reject('GUARD_STATE', 'Unissued planned allocation required');
       const [material] = await this.inventory.inspect(ctx, order.id, [unitId]);

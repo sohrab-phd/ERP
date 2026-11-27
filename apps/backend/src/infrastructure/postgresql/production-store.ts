@@ -126,6 +126,13 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
       [JSON.stringify(['sales-order', c.actor.installationId, c.actor.authorityScopeId, id])],
     );
   }
+  async hasOrderForSales(c: ProductionContext, salesOrderId: string) {
+    const result = await transactionClient(c.transaction).query<{ found: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=$4) AS found`,
+      [...scope(c), salesOrderId],
+    );
+    return result.rows[0]!.found;
+  }
   async hasUnfinishedOrderForLine(c: ProductionContext, salesOrderId: string, itemId: string) {
     const result = await transactionClient(c.transaction).query<{ found: boolean }>(
       `SELECT EXISTS(SELECT 1 FROM production.production_order

@@ -263,6 +263,7 @@ void test('Sales registers bounded non-monetary commands for fulfillment and dec
       'DeclineSalesOrder',
       'ReferSalesOrder',
       'ResolveSalesOrderReview',
+      'RejectPlanningOrder',
     ],
   );
   assert.ok(f.service.contracts().every((value) => value.active && value.version === 1));

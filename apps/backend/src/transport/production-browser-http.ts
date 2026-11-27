@@ -37,6 +37,7 @@ const commands = [
   'ReleaseMaterialAllocation',
   'RecordStationReferral',
   'ResolveSalesOrderReview',
+  'RejectPlanningOrder',
 ];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);

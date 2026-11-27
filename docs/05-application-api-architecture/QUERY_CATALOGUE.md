@@ -70,6 +70,23 @@ Production Planning adds `sales-reviews/query` and `sales-reviews/detail` under
 authorized customer. Detail includes the original demand and review outcome.
 Review queries use the existing Planning snapshot and cursor bounds.
 
+The targeted Planning correction retains these referral reads for compatibility;
+the workbench uses a single `demand/query` for pending referrals and authorized
+MAKE requests. Rows/detail include persistent `orderNumber`, `productionAuthorized`,
+referral evidence and optional `planningRejection`. `filters.history:true` discovers
+rejected requests. Production-owned item coverage removes already processed lines
+from the new queue before page filling; unprocessed lines and exact outstanding
+pieces proven by completed terminal results remain discoverable. Missing historical
+counts and input/output kg do not imply a remaining piece quantity.
+Referral review never grants MAKE authorization. Order summaries/details also
+include the Sales business number, customer, matching product/quantity, proposal
+count and actual latest station-block indication.
+
+`materials/query` accepts exactly one of `productionOrderId` or Sales `orderId`;
+the latter permits material review before draft creation under the same scoped
+Planning authorization and eligible Inventory projection. Rejected orders are
+denied. All existing cursor, availability and issue safeguards remain applicable.
+
 Planning workbench details and commands require an explicit customer scope.
 `customers/query` looks up configured names and optional codes within current
 Planning grants. `demand/query` permits an unscoped request to discover only the

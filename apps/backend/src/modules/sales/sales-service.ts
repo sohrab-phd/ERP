@@ -58,6 +58,7 @@ const commands = [
   'DeclineSalesOrder',
   'ReferSalesOrder',
   'ResolveSalesOrderReview',
+  'RejectPlanningOrder',
 ] as const;
 const itemNames = ['id', 'type', 'description', 'allowPartialShipment'];
 const pieceFields = ['requestedPieces', 'dimensionsMm', 'grade', 'deliveryInstructions'];
@@ -397,6 +398,7 @@ export class SalesService {
       RecordFulfillmentMake: { candidates: makeCandidates },
       ConfirmSalesOrder: { assessmentId: scalar },
       DeclineSalesOrder: { reason: scalar },
+      RejectPlanningOrder: { reason: scalar },
       ReferSalesOrder: { category: scalar, reason: scalar },
       ResolveSalesOrderReview: { reviewId: scalar, decision: scalar, reason: scalar },
     };
@@ -433,6 +435,7 @@ export class SalesService {
     const order = await this.store.order(context, id);
     if (!order) reject('GUARD_ACTOR', 'Sales resource unavailable');
     await this.authorize(context, order.customerId);
+    if (order.planningRejection) reject('GUARD_STATE', 'Planning rejected this order');
     return order;
   }
   private async requireAssessment(
@@ -468,6 +471,7 @@ export class SalesService {
       Object.keys(admitted.preconditions).length !== 0
     )
       reject('GUARD_INVARIANT', 'Invalid Sales command');
+    if (admitted.command === 'RejectPlanningOrder') return this.rejectPlanningOrder(context);
     if (admitted.command === 'ResolveSalesOrderReview') return this.resolveReview(context);
     await this.authorize(context, context.actor.customerScope ?? '');
     switch (admitted.command) {
@@ -572,6 +576,62 @@ export class SalesService {
       data: { ...data, reviewId: review.reviewId, category, referredAt: review.referredAt },
     };
   }
+  private async rejectPlanningOrder(context: SalesContext): Promise<CommandDecision> {
+    if (
+      context.actor.actorRole !== 'ACT-PLAN' ||
+      context.actor.temporary === true ||
+      !validUuid(context.actor.customerScope) ||
+      !(await this.policy.canResolveReview?.(context))
+    )
+      reject('GUARD_ACTOR', 'Current customer-scoped Planning permission required');
+    names(context.request.payload, ['reason']);
+    const reason = decisionReason(context.request.payload.reason);
+    const id = context.request.target.id;
+    await this.store.lockOrder(context, id);
+    const order = await this.store.order(context, id);
+    if (!order || !(await this.policy.canResolveReview?.(context)))
+      reject('GUARD_ACTOR', 'Sales order unavailable');
+    if (order.planningRejection || !['DRAFT', 'SUBMITTED', 'CONFIRMED'].includes(order.state))
+      reject('GUARD_STATE', 'Only an open initial Planning review can be rejected');
+    if (order.state === 'CONFIRMED') {
+      const assessment = order.confirmedAssessmentId
+        ? await this.store.reservationAssessment?.(
+            context,
+            order.confirmedAssessmentId,
+            order.customerId,
+          )
+        : undefined;
+      if (
+        !assessment ||
+        assessment.state !== 'RECORDED' ||
+        assessment.mode !== 'MAKE' ||
+        assessment.orderBinding !== order.binding
+      )
+        reject('GUARD_STATE', 'Confirmed MAKE demand required');
+    }
+    const review = await this.store.review?.(context, id);
+    if (order.state !== 'CONFIRMED' && (!review || review.resolution))
+      reject('GUARD_STATE', 'Sales referral required for an unconfirmed order');
+    if (!(await this.policy.canRejectPlanningOrder?.(context, id)))
+      reject('GUARD_STATE', 'Existing production must be handled through its lifecycle');
+    if (!this.store.rejectPlanningOrder) throw new TechnicalError('incompatible');
+    const rejected = await this.store.rejectPlanningOrder(context, id, reason);
+    if (!rejected?.planningRejection || !validTime(rejected.planningRejection.rejectedAt))
+      throw new TechnicalError('incompatible');
+    return {
+      outcome: 'accepted',
+      factIdentity: id,
+      sourceState: order.state,
+      targetState: order.state,
+      event: 'PlanningOrderRejected',
+      data: {
+        orderId: id,
+        customerId: order.customerId,
+        reason,
+        rejectedAt: rejected.planningRejection.rejectedAt,
+      },
+    };
+  }
   private async resolveReview(context: SalesContext): Promise<CommandDecision> {
     if (
       context.actor.actorRole !== 'ACT-PLAN' ||
@@ -591,7 +651,7 @@ export class SalesService {
     const order = await this.store.order(context, orderId);
     if (!order || !(await this.policy.canResolveReview?.(context)))
       reject('GUARD_ACTOR', 'Sales review unavailable');
-    if (order.state !== 'DRAFT' && order.state !== 'SUBMITTED')
+    if (order.planningRejection || (order.state !== 'DRAFT' && order.state !== 'SUBMITTED'))
       reject('GUARD_STATE', 'Only an unconfirmed Sales order can receive this review');
     if (!this.store.review || !this.store.resolveReview) throw new TechnicalError('incompatible');
     const review = await this.store.review(context, orderId, payload.reviewId);
@@ -1140,7 +1200,7 @@ export class SalesService {
   /** Narrow browser-only MAKE projection; no Sales write authority is conferred. */
   async planningRead(
     context: SalesContext,
-    kind: 'customer' | 'orders' | 'order',
+    kind: 'customer' | 'orders' | 'order' | 'reference',
     id: string | undefined,
     afterId?: string,
     take = 26,
@@ -1169,40 +1229,69 @@ export class SalesService {
         throw new TechnicalError('incompatible');
       const rows = await this.store.planningOrders(context, id, afterId, take, filters);
       if (rows.some((r) => r.validBinding !== true)) throw new TechnicalError('incompatible');
-      return rows.map(
-        ({ orderId, state, confirmedAt, customerName, customerCode, items, proposalCount }) => ({
-          orderId,
-          state,
-          confirmedAt,
-          customerName,
-          items,
-          proposalCount,
-          ...(customerCode === undefined ? {} : { customerCode }),
-          customerId: context.actor.customerScope,
-          supplyMethod: 'MAKE',
-        }),
-      );
+      return rows.map((row) => ({
+        orderId: row.orderId,
+        orderNumber: row.orderNumber,
+        state: row.state,
+        confirmedAt: row.confirmedAt,
+        incomingAt: row.incomingAt,
+        productionAuthorized: row.productionAuthorized,
+        ...(row.review ? { review: row.review } : {}),
+        ...(row.planningRejection ? { planningRejection: row.planningRejection } : {}),
+        customerName: row.customerName,
+        ...(row.customerCode ? { customerCode: row.customerCode } : {}),
+        items: row.items,
+        proposalCount: row.proposalCount,
+        customerId: context.actor.customerScope,
+        supplyMethod: 'MAKE',
+      }));
+    }
+
+    if (kind === 'reference') {
+      if (!validUuid(id)) throw new TechnicalError('incompatible');
+      const order = await this.store.order(context, id);
+      if (!order) return undefined;
+      const assessment = order.confirmedAssessmentId
+        ? await this.store.reservationAssessment?.(
+            context,
+            order.confirmedAssessmentId,
+            context.actor.customerScope,
+          )
+        : undefined;
+      return {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        customerId: order.customerId,
+        customerName: order.customerName,
+        items: order.items,
+        proposalCount: assessment?.makeCandidates?.length ?? 0,
+        ...(order.planningRejection ? { planningRejection: order.planningRejection } : {}),
+      };
     }
     if (kind !== 'order' || !validUuid(id) || !this.store.reservationAssessment)
       throw new TechnicalError('incompatible');
     const order = await this.store.order(context, id);
-    if (
-      !order ||
-      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
-      !order.confirmedAssessmentId ||
-      !validTime(order.confirmedAt)
-    )
-      return undefined;
-    const assessment = await this.store.reservationAssessment(
-      context,
-      order.confirmedAssessmentId,
-      context.actor.customerScope,
+    if (!order) return undefined;
+    const review = await this.store.review?.(context, id);
+    const assessment = order.confirmedAssessmentId
+      ? await this.store.reservationAssessment(
+          context,
+          order.confirmedAssessmentId,
+          context.actor.customerScope,
+        )
+      : await this.store.planningAssessment?.(context, id);
+    const productionAuthorized = !!(
+      assessment &&
+      ['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) &&
+      assessment.state === 'RECORDED' &&
+      assessment.mode === 'MAKE' &&
+      assessment.orderId === order.id &&
+      assessment.orderBinding === order.binding &&
+      !order.planningRejection
     );
-    if (!assessment || assessment.state !== 'RECORDED' || assessment.mode !== 'MAKE')
+    if (!productionAuthorized && !review && !order.planningRejection && order.state !== 'DECLINED')
       return undefined;
-    if (assessment.orderId !== order.id || assessment.orderBinding !== order.binding)
-      throw new TechnicalError('incompatible');
-    const candidates = assessment.makeCandidates;
+    const candidates = assessment?.makeCandidates;
     const customer = await this.store.customer(context, order.customerId);
     const live = candidates?.length
       ? await this.currentMakeSources(context, candidates)
@@ -1232,15 +1321,20 @@ export class SalesService {
     }
     return frozen({
       orderId: order.id,
+      orderNumber: order.orderNumber,
+      productionAuthorized,
+      ...(review ? { review } : {}),
+      ...(order.planningRejection ? { planningRejection: order.planningRejection } : {}),
+      incomingAt: review?.referredAt ?? order.confirmedAt ?? order.planningRejection?.rejectedAt,
       customerId: order.customerId,
       customerName: order.customerName,
       ...(customer?.customerCode ? { customerCode: customer.customerCode } : {}),
       state: order.state,
-      confirmedAt: order.confirmedAt!,
-      assessmentId: assessment.id,
+      confirmedAt: order.confirmedAt ?? review?.referredAt ?? order.planningRejection?.rejectedAt,
+      ...(assessment ? { assessmentId: assessment.id } : {}),
       supplyMethod: 'MAKE',
       ...(!legacyItems(order.items) ? { massStatus: 'REQUIRES_TECHNICAL_ASSESSMENT' } : {}),
-      ...(assessment.observedAt ? { assessmentObservedAt: assessment.observedAt } : {}),
+      ...(assessment?.observedAt ? { assessmentObservedAt: assessment.observedAt } : {}),
       ...(candidates?.length
         ? {
             makeCandidates: candidates.map((candidate) => {
@@ -1323,6 +1417,7 @@ export class SalesService {
     const order = await this.store.productionOrder(context, orderId, customerId);
     if (
       !order ||
+      order.planningRejection !== undefined ||
       !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
       !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)

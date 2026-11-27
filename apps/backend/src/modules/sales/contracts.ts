@@ -27,6 +27,7 @@ export interface Customer {
 export interface PlanningDemandFilters {
   search?: string;
   itemType?: string;
+  history?: boolean;
 }
 interface SalesItemBase {
   id: string;
@@ -51,6 +52,8 @@ export interface PieceSalesItem extends SalesItemBase {
 export type SalesItem = LegacySalesItem | PieceSalesItem;
 export interface SalesOrder {
   id: string;
+  orderNumber?: string;
+  planningRejection?: { reason: string; rejectedAt: string };
   customerId: string;
   customerName: string;
   items: readonly SalesItem[];
@@ -120,6 +123,11 @@ export interface SalesStore {
   ): Promise<
     readonly {
       orderId: string;
+      orderNumber?: string;
+      incomingAt?: string;
+      productionAuthorized?: boolean;
+      review?: SalesReview;
+      planningRejection?: { reason: string; rejectedAt: string };
       state: string;
       confirmedAt: string;
       validBinding: boolean;
@@ -141,6 +149,10 @@ export interface SalesStore {
     id: string,
     customerId: string,
   ): Promise<SalesOrder | undefined>;
+  planningAssessment?(
+    context: SalesContext,
+    orderId: string,
+  ): Promise<FulfillmentAssessment | undefined>;
   reservationAssessment?(
     context: SalesContext,
     id: string,
@@ -172,6 +184,11 @@ export interface SalesStore {
   order(context: SalesContext, id: string): Promise<SalesOrder | undefined>;
   createOrder(context: SalesContext, order: SalesOrder): Promise<void>;
   submitOrder(context: SalesContext, id: string): Promise<boolean>;
+  rejectPlanningOrder?(
+    context: SalesContext,
+    id: string,
+    reason: string,
+  ): Promise<SalesOrder | undefined>;
   declineOrder?(context: SalesContext, id: string, reason: string): Promise<SalesOrder | undefined>;
   referOrder?(
     context: SalesContext,
@@ -261,6 +278,7 @@ export interface ProductionDemandView {
     ))[];
 }
 export interface SalesPolicy {
+  canRejectPlanningOrder?(context: SalesContext, orderId: string): Promise<boolean>;
   canResolveReview?(context: SalesContext): Promise<boolean>;
   grantCreatedCustomer?(context: SalesContext, customerId: string): Promise<boolean>;
   canReadPlanning?(context: SalesContext): Promise<boolean>;

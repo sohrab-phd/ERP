@@ -56,6 +56,8 @@ interface Item {
 }
 interface Order {
   id: string;
+  orderNumber?: string;
+  planningRejection?: { reason: string; rejectedAt: string };
   customerId: string;
   customerName: string;
   state: State;
@@ -68,6 +70,8 @@ interface Order {
 }
 interface OrderSummary {
   orderId: string;
+  orderNumber?: string;
+  planningRejection?: { reason: string; rejectedAt: string };
   customerId: string;
   customerName: string;
   state: State;
@@ -960,14 +964,14 @@ export function createSales(deps: SalesDependencies) {
     );
     observed(reply);
     const rows = table(
-      ['شناسه سفارش', 'مشتری ثبت‌شده', 'وضعیت', 'تعداد اقلام', 'زمان تأیید', 'مشاهده'],
+      ['شماره سفارش', 'مشتری ثبت‌شده', 'وضعیت', 'تعداد اقلام', 'زمان تأیید', 'مشاهده'],
       'سفارش‌های مجاز؛ ترتیب شناسه، بدون ترتیب زمانی یا تعداد کل',
     );
     for (const item of reply.data.items)
       rows.add([
-        technical(item.orderId),
+        isolate(item.orderNumber ?? 'در انتظار شماره سفارش'),
         item.customerName,
-        states[item.state],
+        item.planningRejection ? 'ردشده توسط برنامه‌ریزی' : states[item.state],
         persian(String(item.itemCount)),
         instant(item.confirmedAt),
         button('مشاهده سفارش', () => openOrder(item.orderId)),
@@ -1047,13 +1051,25 @@ export function createSales(deps: SalesDependencies) {
             ? 1
             : 3;
     deps.root.querySelector('.sales-steps')?.replaceWith(workflow(step));
-    if (pieceOrder && order.state === 'CONFIRMED')
+    if (order.planningRejection)
+      workflowState('ردشده توسط برنامه‌ریزی', order.planningRejection.reason);
+    else if (pieceOrder && order.state === 'CONFIRMED')
       workflowState('سفارش تأیید شده', 'در برنامه‌ریزی تولید قابل مشاهده است.');
     else workflowState(states[order.state], 'اقدام‌های سفارش در ادامه نمایش داده می‌شوند.');
-    body.append(technical(order.id, 'شناسهٔ سفارش'));
+    body.append(make('p', 'شماره سفارش'), isolate(order.orderNumber ?? 'در انتظار شماره سفارش'));
     observed(reply);
     showItems(order.items);
     warnings();
+    if (order.planningRejection) {
+      const rejection = make('section');
+      rejection.className = 'sales-decisions';
+      rejection.append(
+        make('h3', 'رد سفارش توسط برنامه‌ریزی'),
+        make('p', order.planningRejection.reason),
+        instant(order.planningRejection.rejectedAt),
+      );
+      body.append(rejection);
+    }
     if (order.confirmedAt) body.append(make('p', 'زمان تأیید'), instant(order.confirmedAt));
     if (order.confirmedAssessmentId)
       body.append(
@@ -1085,6 +1101,8 @@ export function createSales(deps: SalesDependencies) {
             make('p', resolution.reason),
             instant(resolution.decidedAt),
           );
+        else if (order.planningRejection)
+          decisions.append(make('p', 'بررسی اولیه با رد سفارش توسط برنامه‌ریزی پایان یافت.'));
         else if (order.state === 'DECLINED')
           decisions.append(make('p', 'بررسی این ارجاع با رد تجاری سفارش پایان یافت.'));
         else
@@ -1107,7 +1125,7 @@ export function createSales(deps: SalesDependencies) {
         ),
       );
     }
-    if (order.state === 'DRAFT')
+    if (!order.planningRejection && order.state === 'DRAFT')
       actions.append(
         button(
           'ارسال تقاضا برای بررسی تأمین',
@@ -1122,7 +1140,7 @@ export function createSales(deps: SalesDependencies) {
           true,
         ),
       );
-    if (order.state === 'DRAFT' || order.state === 'SUBMITTED') {
+    if (!order.planningRejection && (order.state === 'DRAFT' || order.state === 'SUBMITTED')) {
       actions.append(
         button(
           'شروع بررسی تأمین',
@@ -1157,6 +1175,7 @@ export function createSales(deps: SalesDependencies) {
         );
     }
     if (
+      !order.planningRejection &&
       order.state === 'SUBMITTED' &&
       !reviewPending &&
       selected?.orderId === order.id &&
@@ -1365,7 +1384,7 @@ export function createSales(deps: SalesDependencies) {
         }
         body.append(proposed.grid);
       }
-      if (order.state === 'SUBMITTED')
+      if (!order.planningRejection && order.state === 'SUBMITTED')
         body.append(
           button(
             'انتخاب این ارزیابی برای تأیید',
