@@ -1,5 +1,12 @@
 import { validUnicode, validUuid, type TransactionContext } from '@navard/shared-kernel';
-import type { SalesContext, SalesStore } from './contracts.js';
+import type {
+  SalesContext,
+  SalesStore,
+  SalesOrder,
+  SalesItem,
+  SalesRegistration,
+  SalesReview,
+} from './contracts.js';
 
 export type SalesReadKind =
   | 'customers/query'
@@ -17,6 +24,8 @@ export interface SalesReadInput {
   itemId?: string;
   filters: {
     orderId?: string;
+    orderNumber?: string;
+    search?: string;
     state?: string;
     itemType?: string;
     unitId?: string;
@@ -94,9 +103,18 @@ export function parseSalesRead(kind: SalesReadKind, value: unknown): SalesReadIn
       kind === 'customers/query'
         ? ['customerSearch']
         : kind === 'orders/query'
-          ? ['orderId', 'state', 'itemType']
+          ? ['orderId', 'orderNumber', 'state', 'itemType']
           : kind === 'materials/query'
-            ? ['unitId', 'internalCode', 'sourceKind', 'widthM', 'thicknessMm', 'lengthM', 'grade']
+            ? [
+                'unitId',
+                'internalCode',
+                'sourceKind',
+                'widthM',
+                'thicknessMm',
+                'lengthM',
+                'grade',
+                'search',
+              ]
             : ['unitId', 'internalCode', 'sourceKind'],
     );
     for (const [key, value] of Object.entries(filters)) {
@@ -143,7 +161,11 @@ export interface SalesRosterPrincipal {
   readonly personId: string;
   readonly sessionDigest: string;
 }
-export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'assessment' | 'review'> {
+export interface SalesBrowserReadStore extends Pick<
+  SalesStore,
+  'order' | 'assessment' | 'review' | 'planningAssessment'
+> {
+  customer?: SalesStore['customer'];
   customers(
     principal: SalesRosterPrincipal,
     tx: TransactionContext,
@@ -158,6 +180,14 @@ export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'asses
   ): Promise<
     readonly {
       orderId: string;
+      orderNumber?: string;
+      customerCode?: string;
+      createdAt?: string;
+      registration?: SalesRegistration;
+      review?: SalesReview;
+      planningRejection?: SalesOrder['planningRejection'];
+      items?: readonly SalesItem[];
+      fulfillmentMode?: string;
       customerId: string;
       customerName: string;
       state: string;
@@ -183,12 +213,18 @@ export interface SalesBrowserReadStore extends Pick<SalesStore, 'order' | 'asses
   >;
 }
 export interface SalesStockReadPort {
+  recommendationMaterials?(
+    context: SalesContext,
+    refs: SalesRegistration['recommendations'],
+  ): Promise<unknown>;
+
   discoverMaterials?(
     context: SalesContext,
     input: {
       kind: string;
       unitId?: string;
       internalCode?: string;
+      search?: string;
       widthM?: string;
       thicknessMm?: string;
       lengthM?: string;
@@ -216,13 +252,156 @@ export interface SalesStockReadPort {
     }[]
   >;
 }
+function registrationProjection(registration: SalesRegistration) {
+  return {
+    revision: registration.revision,
+    stage: registration.stage,
+    supplyMethod: registration.supplyMethod,
+    lines: registration.lines.map((line) => ({
+      ...Object.fromEntries(
+        [
+          'id',
+          'type',
+          'description',
+          'demandedKg',
+          'requestedPieces',
+          'grade',
+          'deliveryInstructions',
+          'allowPartialShipment',
+        ]
+          .filter((key) => Object.hasOwn(line, key))
+          .map((key) => [key, line[key]]),
+      ),
+      ...(line.dimensionsMm &&
+      typeof line.dimensionsMm === 'object' &&
+      !Array.isArray(line.dimensionsMm)
+        ? {
+            dimensionsMm: Object.fromEntries(
+              ['thickness', 'width', 'length']
+                .filter((key) => Object.hasOwn(line.dimensionsMm as object, key))
+                .map((key) => [key, (line.dimensionsMm as Record<string, unknown>)[key]]),
+            ),
+          }
+        : {}),
+    })),
+    recommendations: registration.recommendations.map((row) => ({
+      itemId: row.itemId,
+      unitIds: [...row.unitIds],
+    })),
+  };
+}
 export class SalesBrowserReads {
   private readonly stockAdmissions = new WeakSet<object>();
   constructor(
     private readonly store: SalesBrowserReadStore,
     private readonly stock: SalesStockReadPort,
     private readonly admitted: (context: SalesContext) => boolean,
+    private readonly progress?: {
+      orders(
+        context: SalesContext,
+        orderIds: readonly string[],
+      ): Promise<
+        readonly {
+          orderId: string;
+          status: 'PLANNING' | 'READY' | 'PRODUCING' | 'BLOCKED' | 'COMPLETED' | 'CLOSED';
+          coveredItemIds?: readonly string[];
+          completedItems?: readonly { itemId: string; completedPieces?: string }[];
+        }[]
+      >;
+    },
   ) {}
+  private status(
+    row: {
+      state: string;
+      registration?: SalesRegistration;
+      planningRejection?: SalesOrder['planningRejection'];
+      fulfillmentMode?: string;
+      review?: SalesReview;
+    },
+    downstream?: string,
+  ) {
+    const code =
+      row.planningRejection || row.state === 'DECLINED'
+        ? 'REJECTED'
+        : row.registration && row.registration.stage !== 'FINALIZED'
+          ? 'REGISTERING_' + row.registration.stage
+          : (downstream ??
+            (row.state === 'CONFIRMED'
+              ? row.fulfillmentMode === 'STOCK'
+                ? 'WAITING_SHIPPING'
+                : 'WAITING_PLANNING'
+              : row.state === 'SUBMITTED' && row.registration?.supplyMethod === 'DELEGATE'
+                ? row.review?.resolution?.decision === 'FEASIBLE'
+                  ? 'WAITING_SALES_APPROVAL'
+                  : row.review?.resolution?.decision === 'NOT_FEASIBLE'
+                    ? 'TECHNICAL_NOT_FEASIBLE'
+                    : 'WAITING_REVIEW'
+                : row.state === 'IN_PRODUCTION'
+                  ? 'PRODUCING'
+                  : row.state));
+    const labels: Record<string, string> = {
+      REGISTERING_SPECIFICATIONS: 'در حال ثبت اقلام',
+      REGISTERING_SUPPLY: 'بررسی موجودی و تأمین',
+      REGISTERING_REVIEW: 'در انتظار تأیید نهایی',
+      WAITING_PLANNING: 'در انتظار برنامه‌ریزی',
+      PLANNING: 'در حال برنامه‌ریزی',
+      READY: 'آماده تولید',
+      PRODUCING: 'در حال تولید',
+      BLOCKED: 'تولید متوقف‌شده',
+      COMPLETED: 'تکمیل تولید',
+      CLOSED: 'تولید خاتمه‌یافته',
+      REJECTED: 'ردشده',
+      WAITING_SHIPPING: 'در انتظار ارسال',
+      DRAFT: 'پیش‌نویس',
+      SUBMITTED: 'در انتظار تأیید',
+      WAITING_REVIEW: 'در انتظار بررسی تولید',
+      WAITING_SALES_APPROVAL: 'در انتظار تأیید فروش',
+      TECHNICAL_NOT_FEASIBLE: 'نیازمند بازنگری مشخصات',
+    };
+    return {
+      code,
+      label: labels[code] ?? code,
+      tone:
+        code === 'REJECTED'
+          ? 'danger'
+          : code === 'BLOCKED'
+            ? 'warning'
+            : ['COMPLETED', 'CLOSED'].includes(code)
+              ? 'success'
+              : ['PRODUCING', 'READY'].includes(code)
+                ? 'info'
+                : 'neutral',
+    };
+  }
+  private downstreamStatus(
+    items: readonly SalesItem[] | undefined,
+    progress:
+      | {
+          status: string;
+          coveredItemIds?: readonly string[];
+          completedItems?: readonly { itemId: string; completedPieces?: string }[];
+        }
+      | undefined,
+  ): string | undefined {
+    if (!progress) return undefined;
+    if (
+      items &&
+      ['COMPLETED', 'CLOSED'].includes(progress.status) &&
+      items.some((item) => {
+        if (!progress.coveredItemIds?.includes(item.id)) return true;
+        const actual = progress.completedItems?.find(
+          (done) => done.itemId === item.id,
+        )?.completedPieces;
+        return (
+          item.requestedPieces !== undefined &&
+          actual !== undefined &&
+          BigInt(actual) < BigInt(item.requestedPieces)
+        );
+      })
+    )
+      return 'WAITING_PLANNING';
+    return progress.status;
+  }
   stockReadAllowed(context: object): boolean {
     return this.stockAdmissions.has(context);
   }
@@ -248,14 +427,92 @@ export class SalesBrowserReads {
         this.stockAdmissions.delete(context);
       }
     }
-    if (kind === 'orders/query') return this.store.orders(context, input, afterId);
+    if (kind === 'orders/query') {
+      const rows = await this.store.orders(context, input, afterId);
+      const progress =
+        (await this.progress?.orders(
+          context,
+          rows.map((row) => row.orderId),
+        )) ?? [];
+      if (progress.some((p) => !rows.some((row) => row.orderId === p.orderId)))
+        throw new SalesReadError(503, 'unavailable');
+      return rows.map((row) => {
+        const downstream = progress.find((p) => p.orderId === row.orderId);
+        const status = this.downstreamStatus(row.items, downstream);
+        const summary = { ...row };
+        delete summary.items;
+        return {
+          ...summary,
+          ...(row.registration
+            ? {
+                registration: {
+                  stage: row.registration.stage,
+                  revision: row.registration.revision,
+                },
+              }
+            : {}),
+          businessStatus: this.status(row, status),
+        };
+      });
+    }
     if (kind === 'orders/detail') {
       const row = await this.store.order(context, input.orderId!);
       if (!row) throw new SalesReadError(404, 'not-found');
       const review = await this.store.review?.(context, row.id);
+      const customer = await this.store.customer?.(context, row.customerId);
+      const supplyAssessment = row.confirmedAssessmentId
+        ? await this.store.assessment(context, row.confirmedAssessmentId)
+        : await this.store.planningAssessment?.(context, row.id);
+      const recommendationRefs =
+        row.registration?.recommendations ??
+        (supplyAssessment?.mode === 'MAKE'
+          ? [
+              ...new Set(
+                supplyAssessment.makeCandidates?.map((candidate) => candidate.itemId) ?? [],
+              ),
+            ].map((itemId) => ({
+              itemId,
+              unitIds: (supplyAssessment.makeCandidates ?? [])
+                .filter((candidate) => candidate.itemId === itemId)
+                .map((candidate) => candidate.unitId),
+            }))
+          : []);
+      const recommendationMaterials = this.stock.recommendationMaterials
+        ? await this.stock.recommendationMaterials(context, recommendationRefs)
+        : undefined;
+      const downstream = (await this.progress?.orders(context, [row.id]))?.find(
+        (p) => p.orderId === row.id,
+      );
       return {
         id: row.id,
         orderNumber: row.orderNumber,
+        ...(['CONFIRMED', 'IN_PRODUCTION'].includes(row.state) && supplyAssessment?.mode
+          ? { supplyMethod: supplyAssessment.mode }
+          : row.registration
+            ? { supplyMethod: row.registration.supplyMethod }
+            : supplyAssessment?.mode
+              ? { supplyMethod: supplyAssessment.mode }
+              : {}),
+        ...(supplyAssessment ? { supplyAssessmentId: supplyAssessment.id } : {}),
+        ...(recommendationMaterials ? { recommendationMaterials } : {}),
+        ...(customer?.customerCode ? { customerCode: customer.customerCode } : {}),
+        ...(row.createdAt ? { createdAt: row.createdAt } : {}),
+        ...(row.registration
+          ? {
+              registration: {
+                ...registrationProjection(row.registration),
+                ...(recommendationMaterials ? { recommendationMaterials } : {}),
+              },
+            }
+          : {}),
+        businessStatus: this.status(
+          {
+            ...row,
+            ...(review ? { review } : {}),
+            ...(supplyAssessment?.mode ? { fulfillmentMode: supplyAssessment.mode } : {}),
+          },
+          this.downstreamStatus(row.items, downstream),
+        ),
         ...(row.planningRejection ? { planningRejection: row.planningRejection } : {}),
         customerId: row.customerId,
         customerName: row.customerName,

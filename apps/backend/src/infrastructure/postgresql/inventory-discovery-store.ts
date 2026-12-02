@@ -136,6 +136,12 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       );
     }
     if (specifications) {
+      if (specifications.search !== undefined) {
+        const value = parameter(specifications.search);
+        where.push(`strpos(lower(concat_ws(' ',l.internal_code,i.internal_system_code,l.product_code,
+          i.product_number,r.material_name,CASE u.kind WHEN 'COIL' THEN 'کلاف' WHEN 'SHEET' THEN 'ورق'
+          WHEN 'ANGLE' THEN 'نبشی' WHEN 'BEAM' THEN 'تیرآهن' ELSE 'سایر' END)),lower(${value}))>0`);
+      }
       for (const [dimension, column] of [
         ['widthM', 'width_m'],
         ['thicknessMm', 'thickness_mm'],
@@ -157,7 +163,7 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       l.unit_id AS "legacyUnitId",l.lot_id AS "legacyLotId",l.material_id AS "legacyMaterialId",l.internal_code AS "legacyInternalCode",l.product_code AS "legacyProductCode",l.receipt_id AS "legacyReceiptId",l.measured_kg::text AS "legacyInitialKg",l.count::text AS "legacyCount",l.type AS "legacyType",l.location_id AS "legacyLocationId",
       i.unit_id AS "i2UnitId",i.lot_id AS "i2LotId",i.material_id AS "i2MaterialId",i.internal_system_code AS "i2InternalCode",i.product_number AS "i2ProductNumber",i.received_unit_id AS "i2ReceivedUnitId",i.arrival_id AS "i2ArrivalId",i.accepted_unit_weight_kg_text AS "i2InitialKg",i.material_type_option_id AS "i2MaterialTypeOptionId",i.classification_profile AS "i2ClassificationProfile",i.weight_basis AS "i2WeightBasis",i.type AS "i2Type",i.location_id AS "i2LocationId",
       p.unit_id AS "productionUnitId",p.product_batch_id AS "productionBatchId",p.customer_id AS "productionCustomerId",p.kg::text AS "productionInitialKg",p.disposition AS "productionDisposition"
-      ${specifications ? `,r.width_m AS "salesWidthM",r.thickness_mm AS "salesThicknessMm",r.length_m AS "salesLengthM",r.grade AS "salesGrade",r.color AS "salesColor"` : ''}
+      ${specifications ? `,r.width_m AS "salesWidthM",r.thickness_mm AS "salesThicknessMm",r.length_m AS "salesLengthM",r.grade AS "salesGrade",r.color AS "salesColor",r.material_name AS "salesMaterialName"` : ''}
       FROM inventory.unit u
       LEFT JOIN inventory.material_lot l ON (l.installation_id,l.authority_scope,l.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       LEFT JOIN inventory.inbound_unit_origin i ON (i.installation_id,i.authority_scope,i.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)

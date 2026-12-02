@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   formatSalesKg,
+  salesMetresToMillimetres,
   salesCommandBody,
   salesDraftIssues,
   type SalesDraftLine,
@@ -17,6 +18,17 @@ const draft = (overrides: Partial<SalesDraftLine> = {}): SalesDraftLine => ({
   demandedKg: '9007199254740993',
   allowPartialShipment: 'false',
   ...overrides,
+});
+void test('Sales Inventory dimensions convert to millimetres without losing decimal digits', () => {
+  assert.equal(salesMetresToMillimetres('0.5'), '500');
+  assert.equal(salesMetresToMillimetres('1.234567'), '1234.567');
+  assert.equal(
+    salesMetresToMillimetres('9007199254740993.123456789012345678'),
+    '9007199254740993123.456789012345678',
+  );
+  assert.equal(salesMetresToMillimetres('0.000000000000000001'), '0.000000000000001');
+  for (const value of ['NaN', '1e3', '-1', '01', '۱', '1\n'])
+    assert.throws(() => salesMetresToMillimetres(value));
 });
 
 void test('Sales display preserves whole demand and all fractional Inventory digits without numeric coercion', () => {

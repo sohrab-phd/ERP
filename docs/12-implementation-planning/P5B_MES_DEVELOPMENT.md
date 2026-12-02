@@ -1,5 +1,91 @@
 # Production Execution (MES): development round
 
+## Targeted Sales registration remediation — 2026-11-28
+
+Authority: the Owner's manual-acceptance corrections for `demo.sales`, from
+`c02e21d`. This bounded slice covers Sales, its necessary persistence/read ports
+and the shared operational UI requirements below. Existing Planning/MES behavior,
+historical Owner orders (including `SO-00000006`) and unrelated hook edits remain
+preserved. No release ZIP, deployment, push, full regression or MES rehearsal.
+
+Goal: Sales can initialize a real numbered draft before entering lines, save and
+resume partial registration after refresh/logout/browser closure, inspect current
+authorized material per line, and complete a three-stage linear workflow without
+technical identifiers or assessment-management screens.
+
+Plan: extend the Sales-owned draft compatibly; reuse the existing number sequence
+and immutable final order/assessment transitions; implement the guided Sales UI
+and authoritative business statuses; verify targeted Windows/PostgreSQL/Chromium
+scenarios and read/write error recovery; independently review/fix, document and
+commit locally. DoD includes real persistent stage/line/recommendation restoration,
+same-order concurrent/idempotent recovery, actual SO search/newest pagination,
+unambiguous empty/error Inventory states, truthful completion and Sales-to-Planning
+handoff with zero inventory issue/reservation/allocation before their existing gates.
+
+Registration progress is distinct from commercial and Production state. Pending
+method delegation uses the existing Sales referral semantics, without implicit
+MAKE approval; MAKE with no material recommendations is a separately authorized
+choice. Mixed per-line fulfillment and dimensional STOCK are not assumed supported.
+The existing explicit partial-shipment decision is retained in advanced delivery
+conditions because Shipping consumes it; no default policy is invented.
+
+Read-only diagnosis before changes: the `SO-00000006` customer scope contains
+one COIL already `ISSUED_TO_PRODUCTION` and no AVAILABLE units in any category.
+Thus empty availability there is legitimate, not evidence of a retrieval defect.
+Its protected business-field fingerprint is retained in
+`artifacts/tests/sales-remediation/owner-readonly-before.json` for final comparison.
+No Owner business data is used as an editable test fixture.
+
+Implementation: Sales initializes an `SO-` draft before line entry and persists
+versioned partial lines, per-line recommendations and the current stage. The
+three-stage workspace restores the same order, offers scoped automatic Inventory
+discovery and records final MAKE approval or a separate technical referral. The
+Sales list uses server-side newest-first ordering, business-number search and
+authorized Production status projections. Read failures and uncertain writes use
+separate feedback and recovery paths.
+
+Targeted verification: 46 relevant unit tests passed before the last UI fixes;
+the affected UI/recovery tests then passed 15/15. Isolated PostgreSQL tests passed
+7/7 in `artifacts/tests/factory-demo/integrated-verification/run-4xuLbk`; the
+initial failed run is retained. Focused Chromium passed with 14 screenshots and
+zero JavaScript exceptions in `run-ZXa6Vr`, covering persisted stage resumption,
+multiple lines, materials, empty/error states, lost-response recovery and Planning
+handoff. No full regression or MES rehearsal was performed.
+
+Limitations: mixed fulfillment methods across one order and direct dimensional
+STOCK matching remain unsupported. Partial shipment remains an explicit choice
+under delivery conditions. A technical referral requires a later Sales approval
+before MAKE production is authorized. Historical orders without authoritative
+piece results do not receive an inferred remaining quantity.
+
+### Closure verification and Git reconciliation — 2026-12-03
+
+Existing P5c commit `7b1293a` is preserved without amendment or duplication.
+The remaining Sales registration changes form one coherent increment, including
+its required Inventory/Production read ports, migrations 0028/0029, shared UI
+support and updated demo verification. Independent backend/API/security/database
+and frontend/test reviews found no required defects; UI skill integrity passed
+all 75 files.
+
+Retained combined gate `run-Eaen0z` passed 443 registered unit tests, 483 real
+PostgreSQL tests and all five Chromium runners, including persistent Sales
+registration and integrated production closure. Reconciliation matched all 367
+recorded source hashes with no changed, missing or additional source files.
+Fresh pinned Windows build and six supplemental unit tests passed; these three
+supplemental unit files are not registered in the root unit runner and were
+executed explicitly. Fresh isolated PostgreSQL `run-J8a2Jf` passed all seven
+`sales-registration-targeted` tests, with stable sources and successful cleanup.
+The preceding sandbox startup failure `run-xlSkAN` is retained; no tests ran in
+that attempt. No fresh full regression or Chromium rerun is claimed.
+
+Only the reviewed Sales increment is selected for local commit. The unrelated
+human-owned `.cursor/hooks.json` change remains untouched and excluded. Standing
+discipline remains **Implement -> Test -> Review -> Commit -> Continue**: complete
+and verify a coherent increment, review its exact staged diff, commit locally
+before starting the next module, and preserve incomplete or unrelated work.
+Remote synchronization and formal Owner acceptance remain separate; this
+reconciliation authorizes neither a push nor new module implementation.
+
 ## Targeted Planning correction — 2026-11-27
 
 Authority: the Owner's targeted Planning workbench/incoming review directive in
@@ -152,11 +238,36 @@ completion from produced piece quantity and managerial closure from shipment.
 
 Keep Persian RTL and the existing local font/design tokens. Isolate Latin codes
 and exact quantities. Customer names, business references, material codes and
-the next action outrank technical UUIDs. Keep technical references expandable
-and observation times secondary/localized. Preserve keyboard focus, labeled
+the next action outrank technical UUIDs. Preserve keyboard focus, labeled
 controls, touch targets and desktop/tablet reflow. Inventory failure means
 availability is unverified, not zero stock. Successful retrieval clears stale
 read errors; uncertain writes retain their original identity for recovery.
+
+The Owner's 2026-11-28 permanent shared requirements supersede earlier operational
+technical-disclosure/timestamp guidance. Apply these through existing shared
+components when practical, and to future changes across the ERP; this Sales slice
+does not redesign unrelated accepted Planning/MES interfaces:
+
+- Operational content shows customer name/code and the persistent business order
+  number. Internal UUIDs, technical customer/line/assessment identifiers, copy
+  controls and technical disclosures stay out of operational interfaces; backend
+  identifiers, evidence and auditability remain intact.
+- Remove observation/refresh timestamps and retrieval noise from content. A
+  technically necessary observation indicator belongs in an unobtrusive secondary
+  location. Business dates use the Persian calendar and Tehran timezone through
+  the shared `operator/business-time.ts`, with no Tehran suffix or UTC disclosure.
+- Use compact titled containers and structured key-value fields. Remove repeated
+  instructions, technical retrieval messages and unnecessary banners. Distinguish
+  empty results, unmatched filters, unavailable stock and failed retrieval.
+- Registration is linear: only current-stage controls, one primary next action
+  and sequential Back; no customer reassignment after initialization or unrelated
+  stage shortcuts. Necessary local line/recommendation actions remain available.
+- Progress and semantic color/text statuses derive from persisted authoritative
+  state. Distinguish registration, Planning, ready/active/blocked production,
+  completed execution, final closure and rejection; color never replaces labels.
+- Maintain native Persian RTL, exact quantities/isolated codes, consistent shared
+  tokens, keyboard/error focus and compact desktop/mobile reflow without clipping,
+  horizontal overflow, excessive whitespace or unnecessary scrolling.
 
 The local skill package verified 75 files. A targeted progressive-disclosure
 search returned unrelated heading guidance; the narrower retry returned no

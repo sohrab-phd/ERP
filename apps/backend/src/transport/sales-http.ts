@@ -18,6 +18,10 @@ export interface SalesHttpPorts {
   ): Promise<unknown>;
 }
 const commands = [
+  'InitializeSalesRegistration',
+  'SaveSalesRegistration',
+  'FinalizeSalesRegistration',
+  'DiscardSalesRegistration',
   'CreateSalesCustomer',
   'DraftSalesOrder',
   'ApproveMakeDemand',
@@ -35,7 +39,7 @@ export async function salesCommandJson(request: IncomingMessage) {
   if (
     typeof input.command !== 'string' ||
     !commands.includes(input.command) ||
-    (!['DraftSalesOrder', 'ApproveMakeDemand'].includes(input.command) &&
+    (!['DraftSalesOrder', 'ApproveMakeDemand', 'SaveSalesRegistration'].includes(input.command) &&
       Number(request.headers['content-length']) > 4096)
   )
     throw new IdentityError('invalid');

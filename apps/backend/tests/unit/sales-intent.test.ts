@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   openSalesIntent,
   sealSalesIntent,
+  salesCommandFits,
   type SalesIntent,
 } from '../../src/operator/sales-intent.js';
 import { openIntent, sealIntent } from '../../src/operator/intent.js';
@@ -38,6 +39,38 @@ void test('Sales encrypted recovery preserves exact target, key and serialized b
   damaged.ciphertext =
     (damaged.ciphertext.startsWith('A') ? 'B' : 'A') + damaged.ciphertext.slice(1);
   await assert.rejects(openSalesIntent(JSON.stringify(damaged), secret));
+});
+void test('Persistent registration recovery preserves every command, original customer and large partial-save envelope', async () => {
+  for (const command of [
+    'InitializeSalesRegistration',
+    'SaveSalesRegistration',
+    'FinalizeSalesRegistration',
+    'DiscardSalesRegistration',
+  ]) {
+    const value = intent();
+    const envelope = JSON.parse(value.body) as { command: string; payload: object };
+    envelope.command = command;
+    envelope.payload =
+      command === 'InitializeSalesRegistration'
+        ? { customerId: value.customerId }
+        : command === 'SaveSalesRegistration'
+          ? {
+              expectedRevision: 1,
+              stage: 'SPECIFICATIONS',
+              lines: [{ description: 'ف'.repeat(3000) }],
+            }
+          : { expectedRevision: 1 };
+    value.body = JSON.stringify(envelope);
+    assert.equal(salesCommandFits(value.body), true);
+    assert.deepEqual(await openSalesIntent(await sealSalesIntent(value, secret), secret), value);
+    if (command === 'InitializeSalesRegistration')
+      await assert.rejects(sealSalesIntent({ ...value, customerId: randomUUID() }, secret));
+  }
+  const value = intent();
+  const envelope = JSON.parse(value.body) as { command: string; payload: object };
+  envelope.command = 'FinalizeSalesRegistration';
+  envelope.payload = { unexpected: 'ف'.repeat(3000) };
+  assert.equal(salesCommandFits(JSON.stringify(envelope)), false);
 });
 void test('Sales and accepted PROC/WH recovery namespaces cannot decrypt each other', async () => {
   const original = intent();

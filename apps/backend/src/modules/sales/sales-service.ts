@@ -39,6 +39,8 @@ import {
   type InventorySalesPort,
   type StockSelection,
   type StockView,
+  type SalesRegistration,
+  type SourceMaterialDetail,
   type ReservationDemandView,
   type ReservationReadDemand,
   type ReservationCompetitor,
@@ -47,6 +49,10 @@ import {
 } from './contracts.js';
 
 const commands = [
+  'InitializeSalesRegistration',
+  'SaveSalesRegistration',
+  'FinalizeSalesRegistration',
+  'DiscardSalesRegistration',
   'CreateSalesCustomer',
   'DraftSalesOrder',
   'ApproveMakeDemand',
@@ -373,6 +379,22 @@ export class SalesService {
         message: 'Sales resource unavailable',
       });
     const shape: Record<string, CommandContract['payloadShape']> = {
+      InitializeSalesRegistration: { customerId: scalar },
+      SaveSalesRegistration: {
+        expectedRevision: scalar,
+        stage: scalar,
+        lines: orderItems,
+        supplyMethod: scalar,
+        recommendations: {
+          type: 'array',
+          element: {
+            type: 'object',
+            fields: { itemId: scalar, unitIds: { type: 'array', element: scalar } },
+          },
+        },
+      },
+      FinalizeSalesRegistration: { expectedRevision: scalar, assessmentId: scalar },
+      DiscardSalesRegistration: { expectedRevision: scalar },
       CreateSalesCustomer: { customerCode: scalar, displayName: scalar },
       DraftSalesOrder: {
         customerId: scalar,
@@ -412,7 +434,9 @@ export class SalesService {
       // A foreign customer's document UUID is hidden by owner lookups. Its global
       // identity collision remains a durable, non-disclosing actor rejection.
       constraintRejections: {
-        ...(command === 'DraftSalesOrder' || command === 'ApproveMakeDemand'
+        ...(command === 'DraftSalesOrder' ||
+        command === 'ApproveMakeDemand' ||
+        command === 'InitializeSalesRegistration'
           ? { sales_order_pkey: hiddenCollision }
           : {}),
         ...(command === 'DraftFulfillmentAssessment' || command === 'ApproveMakeDemand'
@@ -436,6 +460,8 @@ export class SalesService {
     if (!order) reject('GUARD_ACTOR', 'Sales resource unavailable');
     await this.authorize(context, order.customerId);
     if (order.planningRejection) reject('GUARD_STATE', 'Planning rejected this order');
+    if (order.registration && order.registration.stage !== 'FINALIZED')
+      reject('GUARD_STATE', 'Complete the saved Sales registration first');
     return order;
   }
   private async requireAssessment(
@@ -475,6 +501,14 @@ export class SalesService {
     if (admitted.command === 'ResolveSalesOrderReview') return this.resolveReview(context);
     await this.authorize(context, context.actor.customerScope ?? '');
     switch (admitted.command) {
+      case 'InitializeSalesRegistration':
+        return this.initializeRegistration(context);
+      case 'SaveSalesRegistration':
+        return this.saveRegistration(context);
+      case 'FinalizeSalesRegistration':
+        return this.finalizeRegistration(context);
+      case 'DiscardSalesRegistration':
+        return this.discardRegistration(context);
       case 'CreateSalesCustomer':
         return this.createCustomer(context);
       case 'DraftSalesOrder':
@@ -680,6 +714,400 @@ export class SalesService {
         decidedAt: resolved.resolution.decidedAt,
       },
     };
+  }
+  private registrationResult(order: SalesOrder, event: string): CommandDecision {
+    return {
+      outcome: 'accepted',
+      factIdentity: order.id,
+      targetState: order.state,
+      event,
+      data: {
+        orderId: order.id,
+        customerId: order.customerId,
+        state: order.state,
+        ...(order.orderNumber ? { orderNumber: order.orderNumber } : {}),
+        ...(order.registration
+          ? { revision: order.registration.revision, stage: order.registration.stage }
+          : {}),
+      },
+    };
+  }
+  private async initializeRegistration(context: SalesContext): Promise<CommandDecision> {
+    names(context.request.payload, ['customerId']);
+    const customerId = context.request.payload.customerId;
+    if (!validUuid(customerId)) reject('GUARD_INVARIANT', 'Invalid Sales registration customer');
+    await this.authorize(context, customerId);
+    const id = context.request.target.id;
+    await this.store.lockOrder(context, id);
+    await this.authorize(context, customerId);
+    if (await this.store.order(context, id))
+      reject('GUARD_IDEMPOTENT_DUP', 'Sales registration already exists');
+    const customer = await this.store.customer(context, customerId);
+    if (!customer) reject('GUARD_ACTOR', 'Sales customer unavailable');
+    const registration: SalesRegistration = {
+      revision: 1,
+      stage: 'SPECIFICATIONS',
+      lines: [],
+      recommendations: [],
+      supplyMethod: 'MAKE',
+    };
+    await this.store.createOrder(context, {
+      id,
+      customerId,
+      customerName: customer.displayName,
+      items: [],
+      commercialTerms: 'NOT_SUPPLIED',
+      binding: binding({ customerId, items: [] }),
+      state: 'DRAFT',
+      registration,
+    });
+    const created = await this.store.order(context, id);
+    if (!created?.registration || !created.orderNumber) throw new TechnicalError('incompatible');
+    return this.registrationResult(created, 'SalesRegistrationInitialized');
+  }
+  private async registrationOrder(
+    context: SalesContext,
+  ): Promise<SalesOrder & { registration: SalesRegistration }> {
+    const id = context.request.target.id;
+    await this.store.lockOrder(context, id);
+    const order = await this.store.order(context, id);
+    if (!order) reject('GUARD_ACTOR', 'Sales registration unavailable');
+    await this.authorize(context, order.customerId);
+    const expected = context.request.payload.expectedRevision;
+    if (!Number.isSafeInteger(expected) || Number(expected) < 1 || Number(expected) > 999999998)
+      reject('GUARD_INVARIANT', 'Invalid Sales registration revision');
+    if (
+      order.state !== 'DRAFT' ||
+      !order.registration ||
+      ['FINALIZED', 'DISCARDED'].includes(order.registration.stage) ||
+      order.planningRejection
+    )
+      reject('GUARD_STATE', 'Open Sales registration required');
+    if (order.registration.revision !== expected)
+      reject('GUARD_CONFLICT', 'Sales registration changed; reload current progress');
+    return order as SalesOrder & { registration: SalesRegistration };
+  }
+  private registrationLines(value: unknown): readonly JsonObject[] {
+    if (!Array.isArray(value) || value.length > 8)
+      reject('GUARD_INVARIANT', 'Invalid registration lines');
+    const ids = new Set<string>();
+    return (value as readonly JsonValue[]).map((raw) => {
+      if (!isJsonObject(raw)) reject('GUARD_INVARIANT', 'Invalid registration line');
+      names(raw, [...itemNames, 'demandedKg', ...pieceFields]);
+      if (!validUuid(raw.id) || ids.has(raw.id))
+        reject('GUARD_INVARIANT', 'Invalid registration line identity');
+      ids.add(raw.id);
+      if (raw.type !== undefined && !salesTypes.includes(raw.type as SalesType))
+        reject('GUARD_INVARIANT', 'Invalid registration category');
+      if (raw.allowPartialShipment !== undefined && typeof raw.allowPartialShipment !== 'boolean')
+        reject('GUARD_INVARIANT', 'Invalid partial shipment preference');
+      for (const key of [
+        'description',
+        'requestedPieces',
+        'demandedKg',
+        'grade',
+        'deliveryInstructions',
+      ] as const) {
+        const text = raw[key];
+        if (text === undefined) continue;
+        if (
+          typeof text !== 'string' ||
+          !validUnicode(text) ||
+          /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(text) ||
+          (key === 'description'
+            ? [...text].length > 2000
+            : key === 'deliveryInstructions'
+              ? [...text].length > 1000
+              : key === 'grade'
+                ? Buffer.byteLength(text) > 128 ||
+                  /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(text)
+                : text.length > 20 || !/^[0-9]*$/u.test(text))
+        )
+          reject('GUARD_INVARIANT', 'Invalid partial registration field');
+      }
+      if (raw.dimensionsMm !== undefined) {
+        if (!isJsonObject(raw.dimensionsMm))
+          reject('GUARD_INVARIANT', 'Invalid partial dimensions');
+        names(raw.dimensionsMm, dimensions);
+        for (const dimension of Object.values(raw.dimensionsMm))
+          if (
+            typeof dimension !== 'string' ||
+            dimension.length > 32 ||
+            !/^[0-9.]*$/u.test(dimension)
+          )
+            reject('GUARD_INVARIANT', 'Invalid partial dimension');
+      }
+      return raw;
+    });
+  }
+  private registrationRecommendations(
+    value: unknown,
+    lines: readonly JsonObject[],
+  ): SalesRegistration['recommendations'] {
+    if (!Array.isArray(value) || value.length > 8)
+      reject('GUARD_INVARIANT', 'Invalid material recommendations');
+    const ids = new Set(lines.map((line) => line.id));
+    const seen = new Set<string>();
+    let count = 0;
+    return (value as readonly JsonValue[]).map((raw) => {
+      if (!isJsonObject(raw)) reject('GUARD_INVARIANT', 'Invalid material recommendation');
+      names(raw, ['itemId', 'unitIds']);
+      if (
+        !validUuid(raw.itemId) ||
+        !ids.has(raw.itemId) ||
+        seen.has(raw.itemId) ||
+        !Array.isArray(raw.unitIds)
+      )
+        reject('GUARD_INVARIANT', 'Invalid recommendation line');
+      seen.add(raw.itemId);
+      const units = raw.unitIds;
+      if (
+        units.some((id) => !validUuid(id)) ||
+        new Set(units).size !== units.length ||
+        (count += units.length) > 16
+      )
+        reject('GUARD_INVARIANT', 'Invalid recommended material identities');
+      return { itemId: raw.itemId, unitIds: units as string[] };
+    });
+  }
+  /** Read-only browser projection: admission was already scoped by Identity and Sales. */
+  async registrationMaterialsRead(
+    context: SalesContext,
+    refs: SalesRegistration['recommendations'],
+  ) {
+    if (
+      context.actor.actorRole !== 'ACT-SALES' ||
+      context.actor.temporary === true ||
+      !validUuid(context.actor.customerScope) ||
+      context.request.command !== 'orders/detail' ||
+      !(await this.policy.canReadRegistrationMaterials?.(context))
+    )
+      reject('GUARD_ACTOR', 'Current scoped Sales read admission required');
+    const order = await this.store.order(context, context.request.target.id);
+    if (!order) reject('GUARD_ACTOR', 'Sales order unavailable');
+    const assessment = order.confirmedAssessmentId
+      ? await this.store.assessment(context, order.confirmedAssessmentId)
+      : await this.store.planningAssessment?.(context, order.id);
+    const allowed = new Set(
+      order.registration?.recommendations.flatMap((row) =>
+        row.unitIds.map((unitId) => row.itemId + '/' + unitId),
+      ) ?? [],
+    );
+    if (
+      assessment?.state === 'RECORDED' &&
+      assessment.mode === 'MAKE' &&
+      assessment.orderId === order.id &&
+      assessment.orderBinding === order.binding
+    )
+      for (const nomination of assessment.makeCandidates ?? [])
+        allowed.add(nomination.itemId + '/' + nomination.unitId);
+    if (refs.some((row) => row.unitIds.some((unitId) => !allowed.has(row.itemId + '/' + unitId))))
+      reject('GUARD_ACTOR', 'Material is not nominated on this Sales order');
+    return this.registrationMaterialProjection(context, refs, true);
+  }
+  async registrationMaterials(context: SalesContext, refs: SalesRegistration['recommendations']) {
+    await this.authorize(context, context.actor.customerScope ?? '');
+    return this.registrationMaterialProjection(context, refs);
+  }
+  private async registrationMaterialProjection(
+    context: SalesContext,
+    refs: SalesRegistration['recommendations'],
+    includeHistorical = false,
+  ): Promise<
+    readonly (Partial<SourceMaterialDetail> & {
+      itemId: string;
+      unitId: string;
+      eligible: boolean;
+      kind?: string;
+      state?: string;
+      availableKg?: string;
+    })[]
+  > {
+    const candidates = refs.flatMap((row) =>
+      row.unitIds.map((unitId) => ({ itemId: row.itemId, unitId, kind: 'OTHER' as const })),
+    );
+    const live = candidates.length
+      ? await this.currentMakeSources(context, candidates)
+      : new Map<string, StockView>();
+    const unavailable = [
+      ...new Set(candidates.filter((row) => !live.has(row.unitId)).map((row) => row.unitId)),
+    ];
+    const historical = new Map<
+      string,
+      { kind: string; material: Omit<SourceMaterialDetail, 'onHandKg' | 'reservedKg'> }
+    >();
+    if (includeHistorical && unavailable.length && this.inventory.readMakeSourceDetails) {
+      this.makeReadAdmissions.add(context);
+      try {
+        for (const source of await this.inventory.readMakeSourceDetails(context, unavailable))
+          historical.set(source.unitId, source);
+      } finally {
+        this.makeReadAdmissions.delete(context);
+      }
+    }
+    return candidates.map((row) => {
+      const unit = live.get(row.unitId);
+      const previous = historical.get(row.unitId);
+      return {
+        itemId: row.itemId,
+        unitId: row.unitId,
+        eligible: !!unit,
+        ...(unit
+          ? { kind: unit.kind, state: unit.state, availableKg: unit.availableKg, ...unit.material }
+          : previous
+            ? { kind: previous.kind, ...previous.material }
+            : {}),
+      };
+    });
+  }
+  private async saveRegistration(context: SalesContext): Promise<CommandDecision> {
+    names(context.request.payload, [
+      'expectedRevision',
+      'stage',
+      'lines',
+      'recommendations',
+      'supplyMethod',
+    ]);
+    const order = await this.registrationOrder(context),
+      payload = context.request.payload;
+    const stage = payload.stage as SalesRegistration['stage'],
+      method = payload.supplyMethod as SalesRegistration['supplyMethod'];
+    if (
+      !['SPECIFICATIONS', 'SUPPLY', 'REVIEW'].includes(stage) ||
+      !['MAKE', 'DELEGATE', 'STOCK'].includes(method)
+    )
+      reject('GUARD_INVARIANT', 'Invalid registration stage or supply decision');
+    const indexes = ['SPECIFICATIONS', 'SUPPLY', 'REVIEW'];
+    if (Math.abs(indexes.indexOf(stage) - indexes.indexOf(order.registration.stage)) > 1)
+      reject('GUARD_STATE', 'Use the next or previous registration stage');
+    const lines = this.registrationLines(payload.lines),
+      recommendations = this.registrationRecommendations(payload.recommendations, lines);
+    if (stage !== 'SPECIFICATIONS') {
+      const input = parseSalesOrderInput({
+        customerId: order.customerId,
+        items: lines,
+      });
+      if (method === 'STOCK' && input.items.some((item) => item.requestedPieces !== undefined))
+        reject('GUARD_STATE', 'Direct dimensional stock matching is not supported');
+    }
+    if (recommendations.some((r) => r.unitIds.length)) {
+      const materials = await this.registrationMaterials(context, recommendations);
+      if (materials.some((row) => !row.eligible))
+        reject('GUARD_CONFLICT', 'Recommended material is no longer available');
+    }
+    const registration: SalesRegistration = {
+      revision: order.registration.revision + 1,
+      stage,
+      lines,
+      recommendations,
+      supplyMethod: method,
+    };
+    if (!this.store.saveRegistration) throw new TechnicalError('incompatible');
+    const saved = await this.store.saveRegistration(
+      context,
+      order.id,
+      order.registration.revision,
+      registration,
+    );
+    if (!saved) reject('GUARD_CONFLICT', 'Sales registration changed');
+    return this.registrationResult(saved, 'SalesRegistrationSaved');
+  }
+  private async discardRegistration(context: SalesContext): Promise<CommandDecision> {
+    names(context.request.payload, ['expectedRevision']);
+    const order = await this.registrationOrder(context);
+    if (order.registration.lines.length)
+      reject('GUARD_STATE', 'Only an empty registration may be discarded');
+    if (!this.store.saveRegistration) throw new TechnicalError('incompatible');
+    const saved = await this.store.saveRegistration(
+      context,
+      order.id,
+      order.registration.revision,
+      { ...order.registration, revision: order.registration.revision + 1, stage: 'DISCARDED' },
+    );
+    if (!saved) reject('GUARD_CONFLICT', 'Sales registration changed');
+    return this.registrationResult(saved, 'SalesRegistrationDiscarded');
+  }
+  private async finalizeRegistration(context: SalesContext): Promise<CommandDecision> {
+    names(context.request.payload, ['expectedRevision', 'assessmentId']);
+    const order = await this.registrationOrder(context);
+    if (order.registration.stage !== 'REVIEW')
+      reject('GUARD_STATE', 'Registration review required');
+    const assessmentId = context.request.payload.assessmentId;
+    if (!validUuid(assessmentId)) reject('GUARD_INVARIANT', 'Invalid registration assessment');
+    const input = parseSalesOrderInput({
+      customerId: order.customerId,
+      items: order.registration.lines,
+    });
+    if (
+      order.registration.supplyMethod === 'STOCK' &&
+      input.items.some((item) => item.requestedPieces !== undefined)
+    )
+      reject('GUARD_STATE', 'Direct dimensional stock matching is not supported');
+    const canonical = binding({ ...input, commercialTerms: 'NOT_SUPPLIED' });
+    const bound =
+      Buffer.byteLength(canonical) <= 8192
+        ? canonical
+        : 'sales-order-v1-sha256:' + createHash('sha256').update(canonical, 'utf8').digest('hex');
+    if (!this.store.saveRegistration) throw new TechnicalError('incompatible');
+    const saved = await this.store.saveRegistration(
+      context,
+      order.id,
+      order.registration.revision,
+      { ...order.registration, revision: order.registration.revision + 1, stage: 'FINALIZED' },
+      { items: input.items, binding: bound },
+    );
+    if (!saved) reject('GUARD_CONFLICT', 'Sales registration changed');
+    const step = (
+      command: string,
+      target: CommandRequest['target'],
+      payload: JsonObject,
+    ): SalesContext => ({ ...context, request: { ...context.request, command, target, payload } });
+    const target = { kind: 'fulfillment-assessment', id: assessmentId };
+    await this.submit(step('SubmitSalesOrder', context.request.target, {}));
+    await this.draftAssessment(step('DraftFulfillmentAssessment', target, { orderId: order.id }));
+    if (order.registration.supplyMethod === 'STOCK') {
+      await this.recordStock(
+        step('RecordFulfillmentStock', target, {
+          selections: order.registration.recommendations.map((r) => ({
+            itemId: r.itemId,
+            unitIds: [...r.unitIds],
+          })),
+        }),
+      );
+    } else {
+      const materials = await this.registrationMaterials(
+        context,
+        order.registration.recommendations,
+      );
+      if (materials.some((row) => !row.eligible))
+        reject('GUARD_CONFLICT', 'Recommended material is no longer available');
+      const candidates = materials.map((row) => ({
+        itemId: row.itemId,
+        unitId: row.unitId,
+        kind: row.kind!,
+      }));
+      await this.recordMake(
+        step('RecordFulfillmentMake', target, candidates.length ? { candidates } : {}),
+      );
+    }
+    if (order.registration.supplyMethod === 'DELEGATE') {
+      const decision = await this.orderDecision(
+        step('ReferSalesOrder', context.request.target, {
+          category: 'TECHNICAL',
+          reason: 'بررسی و انتخاب روش تأمین به مدیر تولید واگذار شده است',
+        }),
+        false,
+      );
+      return decision.outcome === 'accepted'
+        ? { ...decision, event: 'SalesRegistrationReferred' }
+        : decision;
+    }
+    const decision = await this.confirm(
+      step('ConfirmSalesOrder', context.request.target, { assessmentId }),
+    );
+    return decision.outcome === 'accepted'
+      ? { ...decision, event: 'SalesRegistrationFinalized' }
+      : decision;
   }
   private async createCustomer(context: SalesContext): Promise<CommandDecision> {
     const payload = context.request.payload;

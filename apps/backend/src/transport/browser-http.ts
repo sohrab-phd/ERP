@@ -10,6 +10,7 @@ const assets = new Map([
   ['/operator/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/operator/intent.js', ['intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/display.js', ['display.js', 'text/javascript; charset=utf-8']],
+  ['/operator/business-time.js', ['business-time.js', 'text/javascript; charset=utf-8']],
   ['/operator/receiving.js', ['receiving.js', 'text/javascript; charset=utf-8']],
   ['/operator/jalali-picker.js', ['jalali-picker.js', 'text/javascript; charset=utf-8']],
   ['/operator/jalali-profile.js', ['jalali-profile.js', 'text/javascript; charset=utf-8']],

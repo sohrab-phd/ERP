@@ -38,7 +38,7 @@ const usernames = {
   GUILLOTINE_1M: 'sales.mes-guillotine',
   PUNCH: 'sales.mes-punch',
 };
-const line = (name) => '#sales-lines [id$="-' + name + '"]';
+const line = (name) => '.sales-registration-form [id$="-' + name + '"]';
 let phase = 'fixture',
   browser,
   materialOption,
@@ -114,6 +114,11 @@ try {
       browser = await startP5aBrowser(h.origin, output, { attachOwnerBrowser: false });
       const { cdp } = browser,
         raw = p5aActions(cdp);
+      // Observe real Sales requests so persistent registration saves settle before
+      // moving to another stage/account. No response or business fact is replaced.
+      const salesReads = `(()=>{const original=fetch.bind(window);window.__integratedSales={inflight:0};window.fetch=async(path,init)=>{if(!String(path).startsWith('/ui-api/sales/v1/'))return original(path,init);const q=window.__integratedSales;q.inflight++;let done=false;const finish=()=>{if(!done){done=true;q.inflight--;}};try{const reply=await original(path,init),json=reply.json.bind(reply);reply.json=async()=>{try{return await json();}finally{finish();}};return reply;}catch(error){finish();throw error;}};})();`;
+      await cdp.call('Page.addScriptToEvaluateOnNewDocument', { source: salesReads });
+      await cdp.evaluate(salesReads);
       report.chromium = browser.version;
       cdp.on('Runtime.exceptionThrown', (error) =>
         report.errors.push(
@@ -136,9 +141,14 @@ try {
         report.interactions.push({ phase, type, selector });
         await raw.click(selector);
         await raw.idle();
+        await p5aUntil(
+          () => cdp.evaluate('window.__integratedSales.inflight===0'),
+          'Sales registration read/write did not settle',
+          20000,
+        );
       };
-      const value = async (selector, text, event = 'input') => {
-        report.interactions.push({ phase, type: 'form-entry', selector });
+      const value = async (selector, text, event = 'input', type = 'form-entry') => {
+        report.interactions.push({ phase, type, selector });
         await raw.wait(selector);
         await raw.value(selector, text, event);
       };
@@ -377,16 +387,25 @@ try {
           ...dimensions,
           pieces: '10',
           grade: 'ST37',
-          description: 'ورق ۲ میلی‌متر، برش و سوراخ‌کاری طبق نقشهٔ تمرینی؛ وزن واقعی ثبت شود.',
-          delivery: 'تمرین نمایشی؛ ارسال خارج از محدوده است.',
-          partial: 'false',
+          description:
+            'ورق ۲ میلی‌متر، برش و سوراخ‌کاری طبق نقشهٔ تمرینی؛ وزن واقعی ثبت شود. تمرین نمایشی؛ ارسال خارج از محدوده است.',
         }))
           await value(line(name), v);
+        // Current registration combines technical/delivery notes in one visible
+        // field; shipment policy remains an explicit choice under delivery terms.
+        await cdp.evaluate(
+          `document.querySelector(${JSON.stringify(line('partial'))}).closest('details').open=true`,
+        );
+        await value(line('partial'), 'false', 'change');
         await screenshot(scenario.name + '-01-sales-entry', '#sales-panel');
-        await screenshot(scenario.name + '-02-dimensional-specifications', '#sales-lines');
+        await screenshot(
+          scenario.name + '-02-dimensional-specifications',
+          '.sales-registration-form',
+        );
         await click('#sales-to-materials', 'business-decision');
         phase = scenario.name + '-sales-recommendation';
-        await value('#sales-material-kind', 'SHEET', 'change');
+        await raw.wait('#sales-material-item');
+        await value('#sales-supply-method', 'MAKE', 'change', 'business-decision');
         for (const source of sources) {
           await value('#sales-material-code', source.code);
           await click('#sales-material-find');
@@ -399,26 +418,30 @@ try {
             await click(`[data-make-unit="${source.id}"]`, 'business-decision');
         }
         await screenshot(scenario.name + '-04-material-recommendation', '#sales-panel');
-        await click('#sales-to-supply', 'business-decision');
-        await click('#sales-select-make', 'business-decision');
+        await click('#sales-to-review', 'business-decision');
         await click('#sales-approve-order', 'business-decision');
         await p5aUntil(
           () =>
             cdp.evaluate(
-              "document.querySelector('#sales-panel .sales-flow-status strong')?.textContent==='سفارش تأیید شده'",
+              "Boolean(document.querySelector('#sales-return-orders')?.getClientRects().length)&&document.querySelector('#sales-panel h2')?.textContent==='سفارش با موفقیت ثبت شد'",
             ),
           'Sales approval not shown',
         );
-        const approved = actions.findLast((row) => row.command === 'ApproveMakeDemand');
+        const approved = actions.findLast((row) => row.command === 'FinalizeSalesRegistration');
         assert.ok(approved);
         const sale = (
           await db.runtime.query(
-            'SELECT order_id AS id,items,customer_name AS customer FROM sales.sales_order WHERE order_id=$1',
+            'SELECT order_id AS id,items,customer_name AS customer,state,registration FROM sales.sales_order WHERE order_id=$1',
             [approved.target.id],
           )
         ).rows[0];
         assert.deepEqual(sale.items[0].dimensionsMm, dimensions);
         assert.equal(sale.items[0].requestedPieces, '10');
+        assert.equal(sale.items[0].allowPartialShipment, false);
+        assert.match(sale.items[0].description, /ارسال خارج از محدوده است/u);
+        assert.equal(sale.state, 'CONFIRMED');
+        assert.equal(sale.registration.stage, 'FINALIZED');
+        assert.equal(sale.registration.supplyMethod, 'MAKE');
         assert.deepEqual(
           await inventoryFingerprint(db),
           inventoryBefore,
@@ -448,6 +471,16 @@ try {
           '#p5a-material-basis-note',
           'ورق خام ۲ میلی‌متر با وزن اندازه‌گیری‌شده ۱۱۰ کیلوگرم؛ برش مستطیل و پانچ طبق نقشه؛ ارقام سناریو اندازه‌گیری مصنوعی آزمون هستند و محاسبه خودکار وزن نیستند.',
         );
+        phase =
+          scenario.name + (scenario.parallel ? '-independent-material-selection' : '-allocation');
+        await action(scenario.parallel ? 'review-inventory' : 'review-proposals');
+        for (const source of sources) {
+          await action('review-select-material', source.id, 'business-decision');
+          await value(
+            '#p5a-review-allocation-kg-' + sale.items[0].id + '-' + source.id,
+            scenario.parallel ? '55' : '110',
+          );
+        }
         await action('draft', sale.items[0].id, 'business-decision');
         let planned;
         await p5aUntil(async () => {
@@ -459,6 +492,27 @@ try {
           ).rows[0];
           return !!planned;
         }, 'Planning draft missing');
+        const initialAllocations = (
+          await db.runtime.query(
+            'SELECT state,record FROM production.allocation WHERE order_id=$1 ORDER BY allocation_id',
+            [planned.id],
+          )
+        ).rows;
+        assert.equal(initialAllocations.length, sources.length);
+        for (const source of sources) {
+          const allocation = initialAllocations.find((row) => row.record.unitId === source.id);
+          assert.ok(
+            allocation,
+            'The explicitly reviewed source must be assigned atomically with the draft',
+          );
+          assert.equal(allocation.state, 'ASSIGNED');
+          assert.equal(allocation.record.kg, scenario.parallel ? '55' : '110');
+          assert.equal(
+            (await mesInventory(db, source.id)).state,
+            'AVAILABLE',
+            'Planning assignment must not issue stock before release',
+          );
+        }
         result.productionOrderId = planned.id;
         phase = scenario.name + '-route-composition';
         if (scenario.parallel) {
@@ -493,20 +547,9 @@ try {
           )
         ).rows[0].record;
         phase = scenario.name + '-allocation';
-        for (const source of sources) {
-          if (scenario.parallel) phase = scenario.name + '-independent-material-selection';
-          await action('stage-material');
-          if (await raw.visible(`[data-action="p5a-use-proposal"][data-id="${source.id}"]`))
-            await action('use-proposal', source.id, 'business-decision');
-          else {
-            if (await raw.visible('[data-action=p5a-open-inventory]'))
-              await action('open-inventory');
-            await action('select-material', source.id, 'business-decision');
-          }
-          phase = scenario.name + '-allocation';
-          await value('#p5a-allocation-kg', scenario.parallel ? '55' : '110');
-          await action('plan-allocation', undefined, 'business-decision');
-        }
+        // The current incoming-review workflow already assigned these exact
+        // materials with DraftProductionOrder; review them without double allocation.
+        await action('stage-material');
         await screenshot(scenario.name + '-10-material-allocation', '#production-panel');
         await action('stage-route');
         const draftDescription =

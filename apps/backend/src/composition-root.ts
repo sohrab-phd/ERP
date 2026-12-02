@@ -32,6 +32,7 @@ import type { ShippingBrowserPrincipal } from './modules/identity/index.js';
 import { IdentityError } from './modules/identity/index.js';
 import {
   ProductionBrowserReads,
+  ProductionSalesProgressReads,
   ProductionReadError,
   parseProductionRead,
   type ProductionReadContext,
@@ -269,9 +270,15 @@ export function compose(config: Readonly<Config>) {
   const salesResource = async (ctx: SalesContext) => {
     if (!(await salesCurrent(ctx))) return false;
     if (
-      ['SubmitSalesOrder', 'ConfirmSalesOrder', 'DeclineSalesOrder', 'ReferSalesOrder'].includes(
-        ctx.request.command,
-      )
+      [
+        'SubmitSalesOrder',
+        'ConfirmSalesOrder',
+        'DeclineSalesOrder',
+        'ReferSalesOrder',
+        'SaveSalesRegistration',
+        'FinalizeSalesRegistration',
+        'DiscardSalesRegistration',
+      ].includes(ctx.request.command)
     )
       return (
         ctx.request.target.kind === 'sales-order' &&
@@ -425,6 +432,14 @@ export function compose(config: Readonly<Config>) {
       readMakeSourceDetails: (ctx, ids) => inventorySalesDiscovery.checkMakeSourceDetails(ctx, ids),
     },
     {
+      canReadRegistrationMaterials: (ctx) =>
+        Promise.resolve(
+          salesReadAdmissions.get(ctx.transaction) === ctx.actor &&
+            ctx.request.command === 'orders/detail' &&
+            ctx.actor.actorRole === 'ACT-SALES' &&
+            ctx.actor.temporary !== true &&
+            validUuid(ctx.actor.customerScope),
+        ),
       canRejectPlanningOrder: async (ctx, id) => !(await production.hasSalesOrder(ctx, id)),
       canResolveReview: (ctx) =>
         ['ResolveSalesOrderReview', 'RejectPlanningOrder'].includes(ctx.request.command) &&
@@ -681,7 +696,11 @@ export function compose(config: Readonly<Config>) {
         !validUuid(actor.customerScope)
       )
         return false;
-      if (request.command === 'DraftSalesOrder' || request.command === 'ApproveMakeDemand')
+      if (
+        ['DraftSalesOrder', 'ApproveMakeDemand', 'InitializeSalesRegistration'].includes(
+          request.command,
+        )
+      )
         return (
           request.target.kind === 'sales-order' &&
           request.payload.customerId === actor.customerScope
@@ -1337,16 +1356,25 @@ export function compose(config: Readonly<Config>) {
       },
       config.browser?.receivingLocation,
     );
+  const salesProgress = new ProductionSalesProgressReads(
+    new PostgresProductionReadStore(),
+    (ctx) =>
+      salesReadAdmissions.get(ctx.transaction) === ctx.actor &&
+      ctx.actor.actorRole === 'ACT-SALES' &&
+      validUuid(ctx.actor.customerScope),
+  );
   const salesBrowserReads: SalesBrowserReads = new SalesBrowserReads(
     salesStore,
     {
       discover: (ctx, input) => inventorySalesDiscovery.discover(ctx, input),
       discoverMaterials: (ctx, input) => inventorySalesDiscovery.discoverMaterials(ctx, input),
+      recommendationMaterials: (ctx, refs) => sales.registrationMaterialsRead(ctx, refs),
     },
     (ctx) =>
       salesReadAdmissions.get(ctx.transaction) === ctx.actor &&
       ctx.actor.actorRole === 'ACT-SALES' &&
       validUuid(ctx.actor.customerScope),
+    { orders: (ctx, ids) => salesProgress.query(ctx, ids) },
   );
   const salesCursors = new SalesReadCursors(
     config.browser?.secret ?? randomUUID(),

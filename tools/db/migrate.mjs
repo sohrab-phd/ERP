@@ -33,6 +33,8 @@ const inventory = [
   '0025_production_work_instructions.sql',
   '0026_operator_station_grants.sql',
   '0027_sales_business_references.sql',
+  '0028_sales_registration.sql',
+  '0029_sales_material_names.sql',
 ];
 export async function loadMigrations(
   directory = fileURLToPath(new URL('../../database/migrations/', import.meta.url)),

@@ -164,7 +164,7 @@ void test('P4b real browser contracts, exact customer discovery, lifecycle, priv
         },
       );
       await t.test(
-        'all exact filters work and UUID pages have independent observation with bound cursors',
+        'all exact filters work and newest-first pages have independent observation with bound cursors',
         async () => {
           for (let i = 0; i < 11; i++) await execute(salesCommand(h.people.customerId));
           const first = await read(await call('orders/query', { limit: 10 }));
@@ -179,7 +179,14 @@ void test('P4b real browser contracts, exact customer discovery, lifecycle, priv
             String(r.orderId),
           );
           assert.equal(new Set(ids).size, 12);
-          assert.deepEqual(ids, [...ids].sort());
+          const expected = await db.owner.query<{ orderId: string }>(
+            'SELECT order_id AS "orderId" FROM sales.sales_order WHERE installation_id=$1 AND authority_scope=$1 AND customer_id=$2 ORDER BY created_at DESC,order_id DESC',
+            [installation, h.people.customerId],
+          );
+          assert.deepEqual(
+            ids,
+            expected.rows.map((row) => row.orderId),
+          );
           const exact = await read(
             await call('orders/query', {
               filters: { orderId: own.target.id, state: 'DRAFT', itemType: 'COIL' },

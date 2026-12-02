@@ -7,3 +7,4 @@ export {
 } from './production-service.js';
 export * from './browser-reads.js';
 export * from './execution-reads.js';
+export * from './sales-progress.js';

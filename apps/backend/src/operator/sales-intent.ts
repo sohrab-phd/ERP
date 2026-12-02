@@ -16,6 +16,10 @@ export interface SalesIntent {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const keyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const commands = new Map([
+  ['InitializeSalesRegistration', 'sales-order'],
+  ['SaveSalesRegistration', 'sales-order'],
+  ['FinalizeSalesRegistration', 'sales-order'],
+  ['DiscardSalesRegistration', 'sales-order'],
   ['ApproveMakeDemand', 'sales-order'],
   ['CreateSalesCustomer', 'sales-customer'],
   ['DraftSalesOrder', 'sales-order'],
@@ -47,7 +51,9 @@ export function salesCommandFits(serialized: string): boolean {
       !!parsed &&
       typeof parsed === 'object' &&
       'command' in parsed &&
-      (parsed.command === 'DraftSalesOrder' || parsed.command === 'ApproveMakeDemand')
+      (parsed.command === 'DraftSalesOrder' ||
+        parsed.command === 'ApproveMakeDemand' ||
+        parsed.command === 'SaveSalesRegistration')
     );
   } catch {
     return false;
@@ -99,7 +105,9 @@ function valid(value: unknown): asserts value is SalesIntent {
     typeof body.preconditions !== 'object' ||
     Array.isArray(body.preconditions) ||
     Object.keys(body.preconditions).length !== 0 ||
-    ((body.command === 'DraftSalesOrder' || body.command === 'ApproveMakeDemand') &&
+    ((body.command === 'DraftSalesOrder' ||
+      body.command === 'ApproveMakeDemand' ||
+      body.command === 'InitializeSalesRegistration') &&
       body.payload.customerId !== record.customerId)
   )
     throw new Error('Invalid recovery');

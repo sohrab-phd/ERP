@@ -20,6 +20,7 @@ const browsers = {
   planning: ['production-planning-chromium.mjs', 'PRODUCTION_PLANNING_BROWSER_OUTPUT'],
   integrated: ['integrated-workflow-chromium.mjs', 'INTEGRATED_WORKFLOW_BROWSER_OUTPUT'],
   incoming: ['planning-incoming-chromium.mjs', 'PLANNING_INCOMING_BROWSER_OUTPUT'],
+  'sales-registration': ['sales-registration-chromium.mjs', 'SALES_REGISTRATION_BROWSER_OUTPUT'],
 };
 const args = process.argv.slice(2);
 assert(
@@ -28,7 +29,9 @@ assert(
       arg === '--browser-only' ||
       arg === '--full' ||
       /^--integration=[a-z][a-z0-9-]*$/u.test(arg) ||
-      /^--browser=(genealogy|mes|sales|planning|integrated|incoming)$/u.test(arg),
+      /^--browser=(genealogy|mes|sales|planning|integrated|incoming|sales-registration)$/u.test(
+        arg,
+      ),
   ),
 );
 const requested = args.filter((arg) => arg.startsWith('--browser=')).map((arg) => arg.slice(10));

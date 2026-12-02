@@ -16,6 +16,21 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
+  async salesOrders(ctx: ProductionReadContext, ids: readonly string[]) {
+    return (
+      await transactionClient(ctx.transaction).query<{
+        id: string;
+        salesOrderId: string;
+        itemId: string;
+        state: string;
+      }>(
+        `SELECT order_id AS id,sales_order_id AS "salesOrderId",item_id AS "itemId",state
+      FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2
+      AND customer_id=$3 AND sales_order_id=ANY($4::uuid[])`,
+        [...scope(ctx), ids],
+      )
+    ).rows;
+  }
   async blockedOrders(ctx: ProductionReadContext, ids: readonly string[]) {
     return (
       await transactionClient(ctx.transaction).query<{ id: string }>(

@@ -71,6 +71,7 @@ function fixture(
     links?: InventoryReadLinks[];
     allowed?: boolean;
     actor?: ExecutionContext;
+    search?: string;
   } = {},
 ) {
   const rows = options.rows ?? [source()];
@@ -90,6 +91,12 @@ function fixture(
   const context = { actor: options.actor ?? actor, transaction: createTransactionContext() };
   let calls = 0;
   const store: InventorySalesDiscoveryStore = {
+    materialCandidates(ctx, selection) {
+      assert.equal(ctx, context);
+      if (options.search !== undefined) assert.equal(selection.search, options.search);
+      calls++;
+      return Promise.resolve(rows);
+    },
     salesCandidates(ctx, selection) {
       assert.equal(ctx, context);
       assert.equal(selection.take, 26);
@@ -115,6 +122,25 @@ function fixture(
 }
 const failure = (status: number) => (error: unknown) =>
   error instanceof InventoryReadError && error.status === status;
+
+void test('Sales material search retains authorized names and exact available kg while rejecting invalid search text', async () => {
+  const f = fixture({ rows: [source({ salesMaterialName: 'کلاف ورق گرم' })], search: 'کلاف' });
+  const rows = await f.service.discoverMaterials(f.context, {
+    kind: 'COIL',
+    limit: 25,
+    search: 'کلاف',
+  });
+  assert.equal(rows[0]?.materialName, 'کلاف ورق گرم');
+  assert.equal(rows[0]?.availableKg, '100');
+  for (const search of ['', ' padded ', 'bad\ntext', 'x'.repeat(129)]) {
+    const invalid = fixture();
+    await assert.rejects(
+      invalid.service.discoverMaterials(invalid.context, { kind: 'COIL', limit: 25, search }),
+      failure(400),
+    );
+    assert.equal(invalid.calls(), 0);
+  }
+});
 
 void test('P4b Sales stock admits only the exact Sales customer read context', async () => {
   for (const denied of [
@@ -287,4 +313,43 @@ void test('P4b Ledger fanout and page size bounds reject complete results rather
     failure(503),
   );
   assert.equal(page.calls(), 1);
+});
+
+void test('Sales historical nominated-source details require private read admission and reject foreign evidence', async () => {
+  const context = { actor, transaction: createTransactionContext() };
+  let admitted = false,
+    calls = 0,
+    foreign = false;
+  const store: InventorySalesDiscoveryStore = {
+    salesCandidates: () => Promise.resolve([]),
+    ledger: () => Promise.resolve([]),
+    links: () => Promise.resolve([]),
+    makeSourceDetails: (ctx, ids) => {
+      assert.equal(ctx, context);
+      assert.deepEqual(ids, [unit]);
+      calls++;
+      return Promise.resolve([
+        source({
+          state: 'ISSUED_TO_PRODUCTION',
+          customerScope: foreign ? randomUUID() : customer,
+          legacyInternalCode: 'NOMINATED-HISTORICAL-CODE',
+        }),
+      ]);
+    },
+  };
+  const service = new InventorySalesDiscoveryService(store, {
+    canRead: () => Promise.resolve(false),
+    canReadMake: (ctx) => ctx === context && admitted,
+  });
+  await assert.rejects(service.checkMakeSourceDetails(context, [unit]), failure(403));
+  assert.equal(calls, 0);
+  admitted = true;
+  const details = await service.checkMakeSourceDetails(context, [unit]);
+  assert.equal(details[0]?.material.internalCode, 'NOMINATED-HISTORICAL-CODE');
+  assert.equal(Object.hasOwn(details[0].material, 'onHandKg'), false);
+  assert.equal(Object.hasOwn(details[0].material, 'reservedKg'), false);
+  foreign = true;
+  await assert.rejects(service.checkMakeSourceDetails(context, [unit]), failure(503));
+  admitted = false;
+  await assert.rejects(service.checkMakeSourceDetails(context, [unit]), failure(403));
 });

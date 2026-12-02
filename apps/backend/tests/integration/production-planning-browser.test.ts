@@ -100,6 +100,7 @@ void test('Sales can identify authorized physical coils by code and exact receiv
         internalCode,
         productCode: 'محصول مستقل ۱۲',
         kind: 'COIL',
+        materialName: 'COIL',
         state: 'AVAILABLE',
         availableKg: '2000',
         onHandKg: '2000',

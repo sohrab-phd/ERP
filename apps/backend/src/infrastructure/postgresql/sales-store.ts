@@ -22,7 +22,7 @@ const scope = (ctx: SalesContext) => [
   ctx.actor.authorityScopeId,
   ctx.actor.customerScope,
 ];
-const orderColumns = `order_id AS id,order_number AS "orderNumber",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',to_char(planning_rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
+const orderColumns = `order_id AS id,order_number AS "orderNumber",registration,created_at AS "createdAt",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',to_char(planning_rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
 const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt",make_candidates AS "makeCandidates"`;
 const reviewColumns = `r.review_id AS "reviewId",r.order_id AS "orderId",r.category,r.reason,r.referred_at AS "referredAt",r.decision,r.decision_reason AS "decisionReason",r.decided_at AS "decidedAt"`;
 type ReviewRow = Omit<SalesReview, 'referredAt' | 'resolution'> & {
@@ -321,19 +321,37 @@ export class PostgresSalesStore implements SalesStore {
   async orders(ctx: SalesContext, input: SalesReadInput, afterId?: string) {
     const rows = await transactionClient(ctx.transaction).query<{
       orderId: string;
+      orderNumber: string;
       customerId: string;
       customerName: string;
+      customerCode?: string;
       state: string;
+      review?: SalesReview;
       itemCount: number;
+      items: readonly SalesItem[];
+      createdAt: string;
+      registration?: NonNullable<SalesOrder['registration']>;
+      planningRejection?: SalesOrder['planningRejection'];
       confirmedAt?: string;
       confirmedAssessmentId?: string;
+      fulfillmentMode?: string;
     }>(
-      `SELECT order_id AS "orderId",order_number AS "orderNumber",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',planning_rejected_at) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",state,jsonb_array_length(items) AS "itemCount",
-       confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId" FROM sales.sales_order
-       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3
-       AND ($4::uuid IS NULL OR order_id>$4::uuid) AND ($5::uuid IS NULL OR order_id=$5::uuid)
-       AND ($6::text IS NULL OR state=$6) AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(items) i WHERE i->>'type'=$7))
-       ORDER BY order_id LIMIT $8`,
+      `SELECT o.order_id AS "orderId",o.order_number AS "orderNumber",o.customer_id AS "customerId",o.customer_name AS "customerName",c.customer_code AS "customerCode",o.state,
+       CASE WHEN o.registration IS NOT NULL AND o.registration->>'stage'<>'FINALIZED' THEN jsonb_array_length(o.registration->'lines') ELSE jsonb_array_length(o.items) END AS "itemCount",
+       o.items,o.registration,
+       CASE WHEN r.review_id IS NOT NULL THEN jsonb_build_object('reviewId',r.review_id,'orderId',r.order_id,'category',r.category,'reason',r.reason,'referredAt',r.referred_at) || CASE WHEN r.decision IS NOT NULL THEN jsonb_build_object('resolution',jsonb_build_object('decision',r.decision,'reason',r.decision_reason,'decidedAt',r.decided_at)) ELSE '{}'::jsonb END END AS review,
+       o.created_at AS "createdAt",o.confirmed_at AS "confirmedAt",o.confirmed_assessment_id AS "confirmedAssessmentId",a.fulfillment_mode AS "fulfillmentMode",
+       CASE WHEN o.planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',o.planning_rejection_reason,'rejectedAt',o.planning_rejected_at) END AS "planningRejection"
+       FROM sales.sales_order o JOIN sales.customer c ON (c.installation_id,c.authority_scope,c.customer_id)=(o.installation_id,o.authority_scope,o.customer_id)
+       LEFT JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.customer_id,a.assessment_id)=(o.installation_id,o.authority_scope,o.customer_id,o.confirmed_assessment_id)
+       LEFT JOIN LATERAL(SELECT r.* FROM sales.order_review r WHERE (r.installation_id,r.authority_scope,r.customer_id,r.order_id)=(o.installation_id,o.authority_scope,o.customer_id,o.order_id) ORDER BY r.referred_at DESC,r.review_id DESC LIMIT 1) r ON true
+       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.customer_id=$3
+       AND coalesce(o.registration->>'stage','')<>'DISCARDED'
+       AND ($4::uuid IS NULL OR (o.created_at,o.order_id)<(SELECT prior.created_at,prior.order_id FROM sales.sales_order prior WHERE prior.installation_id=$1 AND prior.authority_scope=$2 AND prior.customer_id=$3 AND prior.order_id=$4))
+       AND ($5::uuid IS NULL OR o.order_id=$5) AND ($6::text IS NULL OR o.state=$6)
+       AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN o.registration IS NOT NULL AND o.registration->>'stage'<>'FINALIZED' THEN o.registration->'lines' ELSE o.items END) i WHERE i->>'type'=$7))
+       AND ($9::text IS NULL OR strpos(lower(o.order_number),lower($9))>0)
+       ORDER BY o.created_at DESC,o.order_id DESC LIMIT $8`,
       [
         ...scope(ctx),
         afterId ?? null,
@@ -341,6 +359,7 @@ export class PostgresSalesStore implements SalesStore {
         input.filters.state ?? null,
         input.filters.itemType ?? null,
         input.limit + 1,
+        input.filters.orderNumber ?? null,
       ],
     );
     return rows.rows.map((row) => record<typeof row>(row)!);
@@ -523,7 +542,7 @@ export class PostgresSalesStore implements SalesStore {
   }
   async createOrder(ctx: SalesContext, r: SalesOrder) {
     await transactionClient(ctx.transaction).query<Record<string, unknown>>(
-      `INSERT INTO sales.sales_order(installation_id,authority_scope,customer_id,order_id,customer_name,items,commercial_terms,binding,state,issuer,subject) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'DRAFT',$9,$10)`,
+      `INSERT INTO sales.sales_order(installation_id,authority_scope,customer_id,order_id,customer_name,items,commercial_terms,binding,state,issuer,subject,registration) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'DRAFT',$9,$10,$11::jsonb)`,
       [
         ...scope(ctx),
         r.id,
@@ -533,8 +552,31 @@ export class PostgresSalesStore implements SalesStore {
         r.binding,
         ctx.actor.principal.issuer,
         ctx.actor.principal.subject,
+        r.registration ? JSON.stringify(r.registration) : null,
       ],
     );
+  }
+  async saveRegistration(
+    ctx: SalesContext,
+    id: string,
+    expectedRevision: number,
+    registration: NonNullable<SalesOrder['registration']>,
+    finalized?: { items: readonly SalesItem[]; binding: string },
+  ) {
+    const result = await transactionClient(ctx.transaction).query<SalesOrder>(
+      `UPDATE sales.sales_order SET registration=$6::jsonb,items=coalesce($7::jsonb,items),binding=coalesce($8::text,binding)
+       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND state='DRAFT'
+       AND registration->>'revision'=$5::text AND registration->>'stage' NOT IN('FINALIZED','DISCARDED') RETURNING ${orderColumns}`,
+      [
+        ...scope(ctx),
+        id,
+        String(expectedRevision),
+        JSON.stringify(registration),
+        finalized ? JSON.stringify(finalized.items) : null,
+        finalized?.binding ?? null,
+      ],
+    );
+    return record<SalesOrder>(result.rows[0]);
   }
   async submitOrder(ctx: SalesContext, id: string) {
     return (

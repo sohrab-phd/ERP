@@ -252,6 +252,10 @@ void test('Sales registers bounded non-monetary commands for fulfillment and dec
   assert.deepEqual(
     f.service.contracts().map((value) => value.command),
     [
+      'InitializeSalesRegistration',
+      'SaveSalesRegistration',
+      'FinalizeSalesRegistration',
+      'DiscardSalesRegistration',
       'CreateSalesCustomer',
       'DraftSalesOrder',
       'ApproveMakeDemand',
@@ -759,4 +763,61 @@ void test('MAKE contract cannot insert client-supplied plan/material/manager aut
     ),
     undefined,
   );
+});
+
+void test('Sales recommendation reads use scoped read admission and preserve unavailable nominated codes without write authorization', async () => {
+  const f = fixture();
+  await f.execute('DraftSalesOrder', f.draftPayload());
+  const original = f.orders.get(f.orderId)!;
+  const refs = [{ itemId: f.item.id, unitIds: [f.unitId] }];
+  f.orders.set(f.orderId, {
+    ...original,
+    registration: {
+      revision: 2,
+      stage: 'SPECIFICATIONS',
+      lines: [{ id: f.item.id }],
+      recommendations: refs,
+      supplyMethod: 'MAKE',
+    },
+  });
+  f.policy.canReadRegistrationMaterials = () => Promise.resolve(true);
+  f.policy.canAccess = () => {
+    throw new Error('Write authorization must not be invoked by a browser read');
+  };
+  let reads = 0;
+  f.inventory.readMakeCandidates = (context) => {
+    assert.equal(f.service.makeCandidateReadAllowed(context), true);
+    reads++;
+    return Promise.resolve([]);
+  };
+  f.inventory.readMakeSourceDetails = (context) => {
+    assert.equal(f.service.makeCandidateReadAllowed(context), true);
+    reads++;
+    return Promise.resolve([
+      {
+        unitId: f.unitId,
+        kind: 'SHEET',
+        material: { internalCode: 'HISTORICAL-NOMINATED-SOURCE', locationId: randomUUID() },
+      },
+    ]);
+  };
+  const context = {
+    actor: f.actor,
+    transaction: f.transaction,
+    request: { ...f.request('orders/detail'), target: { kind: 'query', id: f.orderId } },
+  };
+  const result = await f.service.registrationMaterialsRead(context, refs);
+  assert.equal(result[0]?.eligible, false);
+  assert.equal(result[0]?.internalCode, 'HISTORICAL-NOMINATED-SOURCE');
+  assert.equal(result[0]?.availableKg, undefined);
+  assert.equal(reads, 2);
+  assert.equal(f.service.makeCandidateReadAllowed(context), false);
+  await assert.rejects(
+    f.service.registrationMaterialsRead(context, [{ itemId: f.item.id, unitIds: [randomUUID()] }]),
+    guard('GUARD_ACTOR'),
+  );
+  assert.equal(reads, 2);
+  f.policy.canReadRegistrationMaterials = () => Promise.resolve(false);
+  await assert.rejects(f.service.registrationMaterialsRead(context, refs), guard('GUARD_ACTOR'));
+  await assert.rejects(f.service.registrationMaterials(context, refs), /Write authorization/);
 });

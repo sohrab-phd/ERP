@@ -591,10 +591,16 @@ function updateControls() {
         : 'نتیجه این فرمان نامشخص است. فقط همین فرمان با همان کلید بازیابی می‌شود؛ تا تعیین نتیجه، فرمان جدید در هیچ بخش مجاز نیست.';
   const approvalPending =
     salesPending &&
-    (JSON.parse(salesPending.body) as { command: string }).command === 'ApproveMakeDemand';
+    [
+      'ApproveMakeDemand',
+      'InitializeSalesRegistration',
+      'SaveSalesRegistration',
+      'FinalizeSalesRegistration',
+      'DiscardSalesRegistration',
+    ].includes((JSON.parse(salesPending.body) as { command: string }).command);
   if (approvalPending && salesRecoveryAllowed() && salesTerminal?.intent !== salesPending)
     el('recovery-note').textContent =
-      'نتیجهٔ تأیید سفارش هنوز مشخص نیست. تأیید را با همین درخواست پیگیری کنید.';
+      'نتیجهٔ ثبت تغییرات سفارش هنوز مشخص نیست. همان درخواست را پیگیری کنید.';
   if (approvalPending) el<HTMLButtonElement>('discard').disabled = true;
   if (productionRecoveryAllowed())
     el('recovery-note').textContent =
@@ -1141,9 +1147,16 @@ function navigate(panel: string, userNavigation = false) {
       command: startSalesCommand,
       pendingApproval: (customerId) =>
         salesPending?.customerId === customerId &&
-        (JSON.parse(salesPending.body) as { command: string }).command === 'ApproveMakeDemand'
+        [
+          'ApproveMakeDemand',
+          'InitializeSalesRegistration',
+          'SaveSalesRegistration',
+          'FinalizeSalesRegistration',
+          'DiscardSalesRegistration',
+        ].includes((JSON.parse(salesPending.body) as { command: string }).command)
           ? salesPending.body
           : undefined,
+      readError: salesReadError,
       reservation: (customer, orderId) => {
         navigate('reservation-panel');
         ensureReservation().showForOrder(customer, orderId);
@@ -1934,6 +1947,14 @@ async function startCommand(path: string, body: string) {
   }
   await dispatchPending();
 }
+function salesReadError(error: unknown): string {
+  if (!(error instanceof ApiError) || error.status >= 500)
+    return 'دریافت اطلاعات کامل نشد. ارتباط را بررسی و دریافت اطلاعات را دوباره انجام دهید.';
+  if (error.status === 400)
+    return 'فیلتر جست‌وجو معتبر نیست. شماره سفارش یا مشخصات جست‌وجو را بررسی کنید.';
+  if (error.status === 404) return 'اطلاعات موردنظر در دسترس نیست؛ فهرست را تازه‌سازی کنید.';
+  return errorText(error);
+}
 function salesError(error: unknown): string {
   if (!(error instanceof ApiError)) return errorText(error);
   const family = error.outcome?.result?.family;
@@ -1994,8 +2015,7 @@ async function dispatchSalesPending(): Promise<'accepted' | 'rejected' | 'uncert
       throw new Stale();
     if (result.status !== 'completed' || result.result?.outcome !== 'accepted')
       throw new ApiError(503);
-    if (finishSalesIntent(intent, 'accepted'))
-      message('عملیات فروش قطعی شد. جزئیات را از سرور بازیابی کنید.', 'success');
+    if (finishSalesIntent(intent, 'accepted')) message('');
     return 'accepted';
   } catch (error) {
     if (generation !== epoch || salesPending !== intent || error instanceof Stale)

@@ -32,6 +32,7 @@ export interface InventorySalesStockSelection {
   take: number;
 }
 export interface InventorySalesMaterialFilters {
+  search?: string;
   internalCode?: string;
   widthM?: string;
   thicknessMm?: string;
@@ -39,6 +40,7 @@ export interface InventorySalesMaterialFilters {
   grade?: string;
 }
 export interface InventorySalesMaterial extends InventorySalesMaterialFilters {
+  materialName?: string;
   productCode?: string;
   color?: string;
   locationId: string;
@@ -149,7 +151,7 @@ export class InventorySalesDiscoveryService {
   }
   async checkMakeSourceDetails(context: InventorySalesStockContext, unitIds: readonly string[]) {
     if (
-      context.actor.actorRole !== 'ACT-PLAN' ||
+      !['ACT-PLAN', 'ACT-SALES'].includes(context.actor.actorRole) ||
       context.actor.temporary === true ||
       !validUuid(context.actor.customerScope) ||
       !this.policy.canReadMake?.(context)
@@ -259,7 +261,14 @@ export class InventorySalesDiscoveryService {
       !kinds.includes(filters.kind) ||
       ![10, 25, 50].includes(limit) ||
       (filters.unitId !== undefined && !validUuid(filters.unitId)) ||
-      (filters.afterId !== undefined && !validUuid(filters.afterId))
+      (filters.afterId !== undefined && !validUuid(filters.afterId)) ||
+      (filters.search !== undefined &&
+        (typeof filters.search !== 'string' ||
+          !validUnicode(filters.search) ||
+          filters.search !== filters.search.trim() ||
+          !filters.search ||
+          [...filters.search].length > 128 ||
+          /[\p{Cc}\p{Cs}]/u.test(filters.search)))
     )
       return fail(400, 'invalid');
     if (!this.store.materialCandidates) return fail(503, 'unavailable');
@@ -326,6 +335,7 @@ export class InventorySalesDiscoveryService {
   ) {
     if (!validUuid(locationId)) return fail(503, 'unavailable');
     const internalCode = materialLabel(code);
+    const materialName = materialLabel(source.salesMaterialName);
     const productCode = materialLabel(product);
     const grade = materialLabel(source.salesGrade);
     const color = materialLabel(source.salesColor);
@@ -335,6 +345,7 @@ export class InventorySalesDiscoveryService {
         : undefined;
     return {
       ...(internalCode ? { internalCode } : {}),
+      ...(materialName ? { materialName } : {}),
       ...(productCode ? { productCode } : {}),
       ...(source.salesWidthM ? { widthM: source.salesWidthM } : {}),
       ...(source.salesThicknessMm ? { thicknessMm: source.salesThicknessMm } : {}),

@@ -1,4 +1,9 @@
-import type { CommandRequest, ExecutionContext, TransactionContext } from '@navard/shared-kernel';
+import type {
+  CommandRequest,
+  ExecutionContext,
+  TransactionContext,
+  JsonObject,
+} from '@navard/shared-kernel';
 
 export const salesTypes = ['COIL', 'SHEET', 'ANGLE', 'BEAM', 'OTHER'] as const;
 export const reviewCategories = ['TECHNICAL', 'MATERIAL', 'CAPACITY'] as const;
@@ -50,9 +55,18 @@ export interface PieceSalesItem extends SalesItemBase {
   deliveryInstructions?: string;
 }
 export type SalesItem = LegacySalesItem | PieceSalesItem;
+export interface SalesRegistration {
+  revision: number;
+  stage: 'SPECIFICATIONS' | 'SUPPLY' | 'REVIEW' | 'FINALIZED' | 'DISCARDED';
+  lines: readonly JsonObject[];
+  recommendations: readonly { itemId: string; unitIds: readonly string[] }[];
+  supplyMethod: 'MAKE' | 'DELEGATE' | 'STOCK';
+}
 export interface SalesOrder {
   id: string;
   orderNumber?: string;
+  registration?: SalesRegistration;
+  createdAt?: string;
   planningRejection?: { reason: string; rejectedAt: string };
   customerId: string;
   customerName: string;
@@ -77,6 +91,7 @@ export interface StockView {
   material?: SourceMaterialDetail;
 }
 export interface SourceMaterialDetail {
+  materialName?: string;
   internalCode?: string;
   productCode?: string;
   widthM?: string;
@@ -183,6 +198,13 @@ export interface SalesStore {
   customer(context: SalesContext, id: string): Promise<Customer | undefined>;
   order(context: SalesContext, id: string): Promise<SalesOrder | undefined>;
   createOrder(context: SalesContext, order: SalesOrder): Promise<void>;
+  saveRegistration?(
+    context: SalesContext,
+    id: string,
+    expectedRevision: number,
+    registration: SalesRegistration,
+    finalized?: { items: readonly SalesItem[]; binding: string },
+  ): Promise<SalesOrder | undefined>;
   submitOrder(context: SalesContext, id: string): Promise<boolean>;
   rejectPlanningOrder?(
     context: SalesContext,
@@ -278,6 +300,7 @@ export interface ProductionDemandView {
     ))[];
 }
 export interface SalesPolicy {
+  canReadRegistrationMaterials?(context: SalesContext): Promise<boolean>;
   canRejectPlanningOrder?(context: SalesContext, orderId: string): Promise<boolean>;
   canResolveReview?(context: SalesContext): Promise<boolean>;
   grantCreatedCustomer?(context: SalesContext, customerId: string): Promise<boolean>;
