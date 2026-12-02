@@ -2,10 +2,153 @@
 id: IMPL-GENEALOGY-001
 title: Genealogy Projection and Trace implementation status
 status: accepted
-last_reviewed: 2026-10-10
+last_reviewed: 2026-12-02
 ---
 
 # Genealogy Projection and Trace
+
+## P5c post-demo resumption — 2026-12-02
+
+Authority: the Owner's explicit post-demo roadmap resumption in this chat,
+recorded in [current scope](../00-governance/CURRENT_PHASE.md#post-demo-roadmap-resumption--2026-12-02).
+The accepted backend below remains intact. **P5c browser workflow is in progress;
+not Owner-accepted, deployed or pilot-ready.**
+
+### Repository and milestone status audit
+
+Starting branch `codex/demo-p5b-integrated-ui`, HEAD `c02e21d` (2026-11-27,
+Planning incoming review/business order references), preceded by `04b8b94`
+(integrated MES/independent branches), `698f8be`/`b84c174` (Windows demo packaging)
+and `175ae8c` (MES integration). Existing uncommitted Sales registration, read/UI,
+migrations 0028/0029, tests/tools and an unrelated Owner hook edit are preserved.
+They are not silently included in P5c delivery or treated as a clean baseline.
+
+| Milestone | Implemented and tested | Owner software acceptance | Deployment / pending |
+| --- | --- | --- | --- |
+| P1 Purchasing | Delivered; retained verification | Yes | Factory deployment not evidenced |
+| P2 Receiving | Delivered; retained verification | Yes, APR-047 | Factory deployment not evidenced |
+| P4a Inventory | Delivered; retained verification and corrected regression file | Yes, APR-049 | Migration-wide writer-overhead deployment gate OPEN |
+| P4b Sales | Accepted baseline; later registration remediation has targeted proof | Baseline yes, APR-052; later changes do not inherit acceptance | Latest remediation uncommitted; deployment not evidenced |
+| P4c Reservation | Delivered; retained verification | Yes, APR-054 | NOT DEPLOYED |
+| P4d Dispatch | Delivered; retained verification | Yes, APR-056 | NOT DEPLOYED |
+| P5a Planning | Delivered baseline; later demo/incoming-review corrections have targeted proof | Baseline yes, [formal Owner acceptance](P5A_PRODUCTION_PLANNING_DELIVERY.md#formal-owner-software-acceptance--2026-11-17); later changes remain separately qualified | NOT DEPLOYED |
+| P5b MES | Implemented; demo, unit, PostgreSQL and Chromium evidence, qualified below | Formal acceptance not recorded; demo completion confirmed by Owner | Demo package is not factory deployment |
+| P5c Traceability | Accepted backend projection; secured browser read increment started | Full browser milestone pending | Navigation UI and final verification pending |
+| Remaining role interfaces | Remaining administration/purchasing/invoice and other approved UI gaps | Pending by bounded slice | Follow P5c; existing backend functionality is not missing merely because its UI is pending |
+| P3 controlled pilot | Not completed or ready | Pilot authorization pending | Software gates, deployment/environment/security, restore/fallback, UAT and training prerequisites remain |
+
+P5b evidence reconciliation: the latest completed full verification is
+`artifacts/tests/factory-demo/integrated-verification/run-LiTdXg`, with **418/418
+unit and 478/480 PostgreSQL**, exit 1. Its nested delayed-issue P4a scenario omitted
+`BeginStationInstruction`; the second failure is its parent. The source now
+includes the required Begin and complete corrected P4a run `run-uDBRCz` passed
+**32/32** without dropping assertions. The documented qualification is **448
+unaffected cases plus 32 corrected cases**, not a single clean 480/480 invocation.
+Focused historical genealogy `run-Ew8Iio` and security `run-fiCDeI` each passed
+6/6. Those aggregate receipts record `sourceStable:false` because concurrent edits
+occurred; their test results must not be presented as a stable final snapshot.
+The interrupted `run-jNRd7U` started earlier and has no final suite result.
+
+Later Sales remediation has 7/7 targeted PostgreSQL in `run-4xuLbk` and a successful
+stable browser retry in `run-ZXa6Vr`; the first browser failure remains retained.
+No complete regression qualifies the current combined dirty baseline. No
+demonstrated unresolved PostgreSQL behavior failure remains after the documented
+fixture correction. A stable final required suite is still owed before milestone
+acceptance. This and outstanding P5b formal acceptance/pilot prerequisites do not
+block bounded authorized P5c implementation. Sources:
+[P5b delivery evidence](P5B_MES_DEVELOPMENT.md), accepted milestone records linked
+from the [backlog](IMPLEMENTATION_BACKLOG.md), and local receipts above.
+
+### Immediate P5c implementation steps
+
+Goal: existing individually authorized Warehouse, Sales and Security users can
+follow recorded material origin/impact and order associations without changing
+stock, production or commercial state. Reuse INV-009/INV-019, published source
+ports, exact kg and the existing read-only snapshot; never infer ancestry from
+shared order/consignment membership or treat package membership as dispatch.
+
+1. Connect the existing trace projection to the secured browser boundary with
+   exact current role/customer admission and compatibility tests (first increment).
+2. Add native Persian RTL entry/navigation from authorized operational context,
+   forward/backward paths, origin/results and separate association/event details.
+   Keep exact kg meanings, isolated identifiers, useful business labels and
+   explicit loading/absence/query-limit/error/retry states. Do not infer new
+   ACT-PLAN/OP/SHIP rights or an organizational Warehouse customer wildcard.
+3. Verify current MES-produced lineage, isolation/revocation, source immutability,
+   standalone Sheets, split/merge/residual/scrap, package versus dispatch and
+   critical actual Chromium journeys. Run a stable full mandatory suite at the
+   final milestone gate; retain failed attempts and fix real failures.
+4. Close independent engineering/API, security, database and QA/UX findings;
+   document actual limits and commit the bounded reviewed work locally. Formal
+   Owner acceptance, push and pilot/deployment remain distinct.
+
+No migration/index, new role, graph library, persistent projection, editable
+genealogy, supplier/certificate fabrication, rework workflow, QC or portal order
+entry is introduced. Existing source producers determine available evidence.
+DoD for the first increment is secure closed-route delegation to the existing
+projection, real current-MES forward/backward reads, exact scope/role/revocation
+negatives, no source changes, relevant legacy regressions and independent review.
+It does not constitute the complete P5c milestone DoD.
+
+### First increment: secured browser trace reads
+
+GET `/ui-api/genealogy/forward|backward/<kind>/<UUID>` uses the existing cookie,
+same-origin, CSRF, no-store/CSP boundary. It requires exactly one `x-erp-role`
+(`ACT-WH`, `ACT-SALES` or `ACT-SEC`) and one `x-customer-id` UUID. The selected role
+must have that current exact customer grant; no role fallback or organizational
+wildcard is added. Browser-only `receiving_unit` exposes the already-supported
+WH accepted receiving origin alongside the ten existing root kinds. The existing
+bearer contract and its ten root kinds remain unchanged: they do not authenticate
+from cookies and reject Origin.
+
+Both adapters invoke the same composition query and source owners. Browser
+authority is freshly checked after successful, missing and failed reads. Bounds
+remain depth 32, nodes 256, edges 1024, rows 256, calls 1024 and 256 KiB; overload
+is rejected, not silently truncated. Each adapter holds at most four admitted
+reads (eight across the two adapter instances) until underlying work settles,
+including after the ten-second HTTP deadline. Database timeouts are unchanged.
+No new screen is claimed by this increment.
+
+First-increment verification on pinned Windows Node 24.21.0/npm 11.19.0 and
+PostgreSQL 18.6:
+
+- Stable isolated run `artifacts/tests/factory-demo/integrated-verification/run-gpqriV`
+  **PASS**, `sourceStable:true`: new browser 2/2, existing genealogy 6/6, security
+  6/6 and shared browser HTTP 8/8 (**22/22**, zero skips/cancellations). Build and
+  isolated reset/migrations pass. Current measured MES 110 kg output traces in
+  both directions, exact customer/role/revocation denials and unchanged durable
+  business-source digests are exercised through the composed cookie host.
+  This proof binds the stable combined working tree, including preserved Sales
+  changes; a separate export of only the staged P5c commit was not tested.
+- Registered unit suite **433/433**; supplemental preexisting Sales tests 6/6.
+  After test-only hygiene repairs, affected unit checks pass 15/15. These sets
+  overlap and are not added together. Independent pinned transport rerun **10/10**.
+- Root preflight, formatting, lint, boundaries, emitted build/typecheck and
+  working/staged `git diff --check` pass. Local documentation targets: 179 resolved.
+  Logs are in `artifacts/tests/p5c-resumption`; no hosted CI is claimed.
+- Independent engineering/API, security and test review: no required findings
+  remain for this boundary. Database production code/schema and UI are unchanged;
+  their full milestone reviews and actual Chromium proof remain ahead with UI
+  delivery. No complete post-demo PostgreSQL regression was rerun or claimed.
+
+Earlier attempts are retained: `run-UQVDwz` could not start PostgreSQL inside the
+sandbox (Windows restricted-token error 87); native isolated execution succeeded
+after escalation. `run-3BQ7un`/`run-pP21D2` exposed an incorrect fixture assumption
+that order release/start already supplied trace source facts; current station
+start records execution events, not legacy ENTRY facts. The final test proves
+404 before measured confirmation and 200 after real Consumption/Output facts.
+`run-N66x7K` then exposed the test's invalid direct grant-column update; it was
+replaced with the real Identity `setGrant` revocation API. No product semantics
+or assertions were weakened to obtain passing evidence.
+
+Root discovery also found three preexisting Sales test hygiene issues: a private
+parser import (replaced with its already-published module export), two redundant
+non-null assertions, and formatting. Repairs preserve all assertions and remain
+with the existing uncommitted Sales work, separate from the P5c incremental
+commit. That existing work and the unrelated hook edit are preserved. **Full P5c
+remains in progress; next is authorized RTL operational entry/navigation.**
+
+The accepted backend results in later sections remain historical evidence.
 
 Baseline: Owner-confirmed accepted/pushed SLICE-MAKE `e5997f506c753bc73426128a88558d9c633e7f88`. [APR-026](../00-governance/approved-baselines/APR-026-genealogy-trace-scope.md) records actual authorization; [plan/DoD](GENEALOGY_TRACE_PLAN.md) and [DATA-GEN-001](../04-database-architecture/GENEALOGY_PROJECTION.md) bind scope. The local delivery commit is reported after acceptance; no self-referential commit hash or new Owner business policy is invented.
 

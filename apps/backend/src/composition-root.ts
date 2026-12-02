@@ -109,7 +109,10 @@ import { PostgresProductionStore } from './infrastructure/postgresql/production-
 import { PostgresInventoryProductionStore } from './infrastructure/postgresql/inventory-production-store.js';
 import { createProductionHandler } from './transport/production-http.js';
 import { GenealogyProjection, type GenealogyReference } from './modules/genealogy/index.js';
-import { createGenealogyHandler } from './transport/genealogy-http.js';
+import {
+  createGenealogyHandler,
+  createGenealogyBrowserHandler,
+} from './transport/genealogy-http.js';
 import { PurchaseService, type PurchaseContext } from './modules/procurement/index.js';
 import { PostgresPurchaseStore } from './infrastructure/postgresql/purchase-store.js';
 import { createPurchaseHandler } from './transport/purchase-http.js';
@@ -2246,6 +2249,7 @@ export function compose(config: Readonly<Config>) {
               }),
               production: productionBrowser,
               execution: executionBrowser,
+              genealogy: createGenealogyBrowserHandler({ identity, query: genealogyQuery }),
               reservations: createReservationBrowserHandler({
                 identity,
                 command,

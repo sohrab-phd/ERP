@@ -3,15 +3,31 @@ id: GOV-CURRENT-001
 title: Current Phase Authorization
 phase: 12-implementation-planning
 status: in_review
-version: 0.85.3
+version: 0.85.4
 owners: [chief-solution-architect]
 depends_on: [APR-057, APR-056, APR-055, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-044, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, GOV-CHARTER-001, GOV-GATES-001, APR-014, APR-028, APR-029, APR-030, APR-031, APR-032, APR-033, APR-034, APR-035, APR-036, SRC-004, SRC-005, SRC-006, CHK-0013, ASM-015, ASM-016, ASM-017, ASM-018, ASM-019, ASM-020, ASM-021, ASM-022, ASM-023, ASM-024, ASM-025, GOV-SLICE-HOMES-001, ADR-0006, ADR-0007]
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-02
 approval: null
 supersedes: null
 ---
 
 # Current Phase Authorization
+
+## Post-demo roadmap resumption — 2026-12-02
+
+The actual Owner confirms the client demonstration is complete and explicitly
+directs resumption of the ERP–MES roadmap: **P5c Genealogy/Traceability**, then
+remaining role-specific interfaces, then controlled P3 pilot preparation.
+Normal implementation, tests, independent review and incremental local commits
+continue under the standing development authorization. Earlier demo-only/P5c
+prohibitions below are historical and superseded by this direction; no new
+APR/unlock ceremony or protected-control edit is required.
+
+Preserve accepted milestones and existing demo/Sales remediation work. This
+direction does not itself record formal P5b software acceptance, authorize a
+remote push or factory deployment/pilot, close P4a's deployment gate, or invent
+business rules. The [maintained genealogy delivery record](../12-implementation-planning/GENEALOGY_TRACE_IMPLEMENTATION_STATUS.md#p5c-post-demo-resumption--2026-12-02)
+owns the concise status audit, P5b evidence reconciliation and immediate P5c work.
 
 ## Windows factory demonstration finishing — 2026-11-23
 

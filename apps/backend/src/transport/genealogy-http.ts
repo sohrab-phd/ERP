@@ -3,6 +3,7 @@ import { BusinessRejection, validUuid, type ExecutionContext } from '@navard/sha
 import { IdentityError, type IdentityService } from '../modules/identity/index.js';
 import { sessionToken } from './identity-http.js';
 import { respond } from './http-errors.js';
+import { browserRequest, uniqueHeader } from './browser-session.js';
 
 export interface GenealogyHttpPorts {
   identity: IdentityService;
@@ -19,7 +20,8 @@ export interface GenealogyHttpPorts {
         | 'OPERATION'
         | 'ORDER'
         | 'BATCH'
-        | 'SALES_ORDER';
+        | 'SALES_ORDER'
+        | 'RECEIVING_UNIT';
       id: string;
     },
     context: ExecutionContext,
@@ -33,20 +35,42 @@ interface Reply {
 
 /** Exact customer grants only; the query owner rechecks current authority around its snapshot. */
 export function createGenealogyHandler(ports: GenealogyHttpPorts, readTimeoutMs = 10_000) {
+  return createHandler(ports, readTimeoutMs, false);
+}
+
+/** Same source projection and exact customer grants, behind cookie/CSRF admission. */
+export function createGenealogyBrowserHandler(ports: GenealogyHttpPorts, readTimeoutMs = 10_000) {
+  return createHandler(ports, readTimeoutMs, true);
+}
+
+function createHandler(ports: GenealogyHttpPorts, readTimeoutMs: number, browserOnly: boolean) {
   let active = 0;
   const read = async (request: IncomingMessage): Promise<Reply> => {
-    if (request.headers.origin !== undefined) throw new IdentityError('forbidden');
+    if (
+      browserRequest(request) !== browserOnly ||
+      (!browserOnly && request.headers.origin !== undefined)
+    )
+      throw new IdentityError('forbidden');
     const match =
-      /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order)\/([0-9a-f-]+)$/u.exec(
+      /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order|receiving_unit)\/([0-9a-f-]+)$/u.exec(
         request.url ?? '',
       );
-    if (!match || !validUuid(match[3])) return { status: 404, body: { error: 'not-found' } };
+    if (!match || !validUuid(match[3]) || (!browserOnly && match[2] === 'receiving_unit'))
+      return { status: 404, body: { error: 'not-found' } };
     if (request.method !== 'GET') return { status: 405, body: { error: 'method-not-allowed' } };
     const customer = request.headers['x-customer-id'];
     const count = request.rawHeaders.filter(
       (_, i) => i % 2 === 0 && request.rawHeaders[i]?.toLowerCase() === 'x-customer-id',
     ).length;
-    if (count !== 1 || !validUuid(customer) || request.headers['x-erp-role'] !== undefined)
+    const role = request.headers['x-erp-role'];
+    if (
+      count !== 1 ||
+      !validUuid(customer) ||
+      (browserOnly
+        ? !uniqueHeader(request, 'x-erp-role') ||
+          (role !== 'ACT-WH' && role !== 'ACT-SALES' && role !== 'ACT-SEC')
+        : role !== undefined)
+    )
       throw new IdentityError('forbidden');
     if (
       request.headers['transfer-encoding'] !== undefined ||
@@ -55,23 +79,32 @@ export function createGenealogyHandler(ports: GenealogyHttpPorts, readTimeoutMs 
       throw new IdentityError('invalid');
     const token = sessionToken(request);
     let context: ExecutionContext | undefined;
-    for (const role of ['ACT-WH', 'ACT-SALES', 'ACT-SEC'] as const) {
+    const roles = browserOnly
+      ? [role as 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC']
+      : (['ACT-WH', 'ACT-SALES', 'ACT-SEC'] as const);
+    for (const selectedRole of roles) {
       try {
-        context = await ports.identity.context(token, role, customer);
+        context = await ports.identity.context(token, selectedRole, customer);
         break;
       } catch (error) {
         if (!(error instanceof IdentityError) || error.kind !== 'forbidden') throw error;
       }
     }
     if (!context) throw new IdentityError('forbidden');
-    const data = await ports.query(
-      match[1] === 'forward' ? 'TraceForward' : 'TraceBackward',
-      {
-        kind: match[2]!.toUpperCase() as Parameters<GenealogyHttpPorts['query']>[1]['kind'],
-        id: match[3],
-      },
-      context,
-    );
+    let data: unknown;
+    try {
+      data = await ports.query(
+        match[1] === 'forward' ? 'TraceForward' : 'TraceBackward',
+        {
+          kind: match[2]!.toUpperCase() as Parameters<GenealogyHttpPorts['query']>[1]['kind'],
+          id: match[3],
+        },
+        context,
+      );
+    } finally {
+      // Recheck failed/absent reads as well, so revocation cannot disclose a stale private error.
+      if (browserOnly) await ports.identity.context(token, roles[0], customer);
+    }
     return {
       status: data === undefined ? 404 : 200,
       body: data === undefined ? { error: 'not-found' } : { data },

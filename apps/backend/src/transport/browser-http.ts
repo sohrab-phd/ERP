@@ -59,6 +59,7 @@ export function createBrowserHandler(
     shipping?: Handler;
     production?: Handler;
     execution?: Handler;
+    genealogy?: Handler;
   },
 ) {
   return async (request: IncomingMessage, response: ServerResponse): Promise<boolean> => {
@@ -84,6 +85,11 @@ export function createBrowserHandler(
       }
       const route = path.slice('/ui-api'.length);
       const identity = ['/identity/login', '/identity/logout', '/identity/session'].includes(route);
+      const genealogy =
+        handlers.genealogy !== undefined &&
+        /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order|receiving_unit)\/[0-9a-f-]{36}$/u.test(
+          route,
+        );
       const inbound =
         [
           '/purchasing/operational-orders',
@@ -168,7 +174,8 @@ export function createBrowserHandler(
         !reservations &&
         !shipping &&
         !production &&
-        !execution
+        !execution &&
+        !genealogy
       ) {
         respond(response, 404, { error: 'not-found' });
         request.resume();
@@ -182,23 +189,25 @@ export function createBrowserHandler(
       );
       request.url = route;
       await (
-        identity
-          ? handlers.identity
-          : inbound
-            ? handlers.inbound
-            : inventory
-              ? handlers.inventory!
-              : sales
-                ? handlers.sales!
-                : reservations
-                  ? handlers.reservations!
-                  : shipping
-                    ? handlers.shipping!
-                    : execution
-                      ? handlers.execution!
-                      : production
-                        ? handlers.production!
-                        : handlers.receiving
+        genealogy
+          ? handlers.genealogy!
+          : identity
+            ? handlers.identity
+            : inbound
+              ? handlers.inbound
+              : inventory
+                ? handlers.inventory!
+                : sales
+                  ? handlers.sales!
+                  : reservations
+                    ? handlers.reservations!
+                    : shipping
+                      ? handlers.shipping!
+                      : execution
+                        ? handlers.execution!
+                        : production
+                          ? handlers.production!
+                          : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');
