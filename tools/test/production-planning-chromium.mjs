@@ -283,6 +283,50 @@ try {
         materialActions[path].push(label);
         await work();
       }
+      async function reviewInitialMaterial(itemId, unitId, kg, nominated = false) {
+        // The current incoming-review workflow deliberately records the initial allocation
+        // atomically with the draft. Select a real compatible material before creating it.
+        await a.action(nominated ? 'review-proposals' : 'review-inventory');
+        await a.idle();
+        await a.action('review-select-material', unitId);
+        await a.value('#p5a-review-allocation-kg-' + itemId + '-' + unitId, kg);
+      }
+      const releasedInitialAllocations = new Map();
+      async function allocationRows(orderId) {
+        const rows = (
+          await db.runtime.query(
+            'SELECT allocation_id AS id,state,record FROM production.allocation WHERE order_id=$1',
+            [orderId],
+          )
+        ).rows;
+        const initial = releasedInitialAllocations.get(orderId);
+        if (!initial) return rows;
+        const retained = rows.find((row) => row.id === initial.id);
+        assert.ok(retained, 'The released initial allocation history disappeared');
+        assert.equal(retained.state, 'RELEASED');
+        assert.equal(retained.record.unitId, initial.record.unitId);
+        assert.equal(retained.record.kg, initial.record.kg);
+        const current = rows.filter((row) => row.id !== initial.id);
+        assert.equal(rows.length, current.length + 1, 'Unexpected allocation history');
+        return current;
+      }
+      async function releaseInitialMaterial(orderId, unitId, kg) {
+        const rows = await allocationRows(orderId);
+        assert.equal(rows.length, 1, 'Draft must create exactly one initial allocation');
+        const [initial] = rows;
+        assert.equal(initial.state, 'ASSIGNED');
+        assert.equal(initial.record.unitId, unitId);
+        assert.equal(initial.record.kg, kg);
+        if (!(await a.visible(action('release-allocation', initial.id))))
+          await a.action('stage-material');
+        await a.commit('release-allocation', initial.id);
+        await p5aUntil(
+          async () => (await allocationRows(orderId))[0]?.state === 'RELEASED',
+          'The initial unissued allocation was not explicitly released',
+        );
+        releasedInitialAllocations.set(orderId, initial);
+        assert.equal((await allocationRows(orderId)).length, 0);
+      }
       async function ledgerCount(orderId) {
         return (
           await db.runtime.query(
@@ -314,6 +358,7 @@ try {
         '#p5a-route-station',
         '#production-material-unit-id',
       );
+      await reviewInitialMaterial(legacy.itemId, source.id, '110');
       await a.action('draft', legacy.itemId);
       const drafted = await waitForOrder(legacy.orderId, 'DRAFT');
 
@@ -347,6 +392,8 @@ try {
       );
       assert.equal(planned.record.routeVersion, 1);
       await authorRoute(planned);
+      await a.action('stage-material');
+      await releaseInitialMaterial(planned.id, source.id, '110');
       await stage(2);
 
       report.stage = 'refresh restores the saved route and planning context';
@@ -430,13 +477,7 @@ try {
         const button = document.querySelector(${JSON.stringify(register)});
         button.click(); button.click();
       })()`);
-      const findAllocation = async () =>
-        (
-          await db.runtime.query(
-            'SELECT allocation_id AS id,state,record FROM production.allocation WHERE order_id=$1',
-            [planned.id],
-          )
-        ).rows;
+      const findAllocation = async () => allocationRows(planned.id);
       await p5aUntil(
         async () => (await findAllocation()).some(({ state }) => state === 'ASSIGNED'),
         'Allocation and attachment did not commit together',
@@ -551,9 +592,12 @@ try {
       assert.equal(await a.visible('#p5a-route-station'), false);
       await phase('[data-ready="true"]', action('materials'), '#production-material-unit-id');
 
-      report.stage = 'released list, exact match, and read failure recovery';
+      report.stage =
+        'released orders in execution workbench, exact match, and read failure recovery';
       await a.action('workbench');
-      await a.action('tab-released');
+      // Released orders now share the operational workbench with in-progress orders.
+      // The exact result below must still be the original RELEASED order and saved route.
+      await a.action('tab-execution');
       await a.wait(action('select-order', planned.id));
       await shot('05-released-list-1366', 1366, 768);
       const exactInput = '#production-production-order-id';
@@ -622,7 +666,14 @@ try {
       );
       await a.action('select-order', planned.id);
       await a.wait('[data-ready="true"]');
-      await a.demand(legacy.orderId);
+      // Once issued, this order is no longer an actionable incoming demand.
+      // Reopen its existing released production order through the current workbench.
+      await a.action('workbench');
+      await a.action('tab-execution');
+      await a.idle();
+      await a.value(exactInput, planned.id);
+      await a.click(exactSearch);
+      await a.wait(action('select-order', planned.id));
       await a.action('select-order', planned.id);
       await a.wait('[data-ready="true"]');
       assert.equal((await waitForOrder(legacy.orderId, 'RELEASED')).id, planned.id);
@@ -647,6 +698,12 @@ try {
       await phase(basisKg, '#p5a-route-station', '#p5a-allocation-kg');
       assert.equal(await cdp.evaluate(`document.querySelector('${basisKg}').value`), '');
       await shot('06-dimensional-demand-1366', 1366, 768, '#production-panel .sales-piece-demand');
+      await reviewInitialMaterial(
+        dimensional.item.id,
+        dimensionalSource.id,
+        technicalBasis.plannedInputKg,
+        true,
+      );
       await a.action('draft', dimensional.item.id);
       await p5aUntil(
         () =>
@@ -680,24 +737,20 @@ try {
         'Planning changed the original dimensional Sales demand',
       );
       assert.deepEqual(await stockState(db, dimensionalSource.id), dimensionalInitialStock);
-      async function singleRoute(order) {
+      async function singleRoute(order, initialUnitId) {
         await stage(1);
         await a.value('#p5a-route-station', 'PUNCH', 'change');
         await a.action('add-route');
         await a.action('save-route');
         const planned = await waitForOrder(order.orderId, 'PLANNED');
         await authorRoute(planned, order.item.requestedPieces);
+        await a.action('stage-material');
+        await releaseInitialMaterial(planned.id, initialUnitId, technicalBasis.plannedInputKg);
         await stage(2);
         return planned;
       }
       async function allocationFor(orderId, state) {
-        const query = async () =>
-          (
-            await db.runtime.query(
-              'SELECT allocation_id AS id,state,record FROM production.allocation WHERE order_id=$1',
-              [orderId],
-            )
-          ).rows;
+        const query = () => allocationRows(orderId);
         await p5aUntil(
           async () => (await query()).some((entry) => entry.state === state),
           'Expected ' + state + ' allocation',
@@ -708,7 +761,7 @@ try {
       }
 
       report.stage = 'A: direct allocation from eligible Sales nomination';
-      const nominatedOrder = await singleRoute(dimensional);
+      const nominatedOrder = await singleRoute(dimensional, dimensionalSource.id);
       await phase('#p5a-proposed-materials', '#p5a-route-station');
       assert.match(
         await cdp.evaluate("document.getElementById('p5a-proposed-materials').innerText"),
@@ -773,8 +826,13 @@ try {
       assert.equal(staleDemand.makeCandidates[0].eligible, false);
       await a.value(basisKg, technicalBasis.plannedInputKg);
       await a.value(basisNote, technicalBasis.basis);
+      await reviewInitialMaterial(
+        replacementDemand.item.id,
+        substitute.id,
+        technicalBasis.plannedInputKg,
+      );
       await a.action('draft', replacementDemand.item.id);
-      const replacementOrder = await singleRoute(replacementDemand);
+      const replacementOrder = await singleRoute(replacementDemand, substitute.id);
       await a.wait('#p5a-proposed-materials');
       assert.match(
         await cdp.evaluate("document.getElementById('p5a-proposed-materials').innerText"),
@@ -898,6 +956,8 @@ try {
         physicallyIssuedKg: '500',
         consumptionFacts: 0,
         allocationRows: 1,
+        releasedInitialAllocationRows: 1,
+        totalAllocationRows: 2,
         sameKeyRecovery: true,
         dimensionsMm: dimensional.item.dimensionsMm,
         requestedPieces: dimensional.item.requestedPieces,

@@ -30,6 +30,7 @@ import {
 import { textValue } from './display.js';
 import { createReceiving } from './receiving.js';
 import { createInventory } from './inventory.js';
+import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js';
 import { createSales } from './sales.js';
 import { createReservation } from './reservation.js';
 import {
@@ -46,7 +47,7 @@ import {
   type SalesIntent,
 } from './sales-intent.js';
 
-type Role = 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES' | 'ACT-SHIP' | 'ACT-PLAN' | 'ACT-OP';
+type Role = 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES' | 'ACT-SHIP' | 'ACT-PLAN' | 'ACT-OP' | 'ACT-SEC';
 type Kind = 'MATERIAL_TYPE' | 'QUALITY_GRADE' | 'COLOR';
 interface Self {
   accountId: string;
@@ -63,6 +64,7 @@ interface Self {
     hasCustomerPlanning?: boolean;
     hasCustomerExecution?: boolean;
     executionStations?: readonly string[];
+    traceScopes?: readonly { actorRole: TraceRole; customerId: string }[];
     recoveryKey?: string;
     receivingLocation?: { id: string; label: string };
   };
@@ -135,6 +137,10 @@ let orderRead = 0,
 const arrivals = new Set<string>();
 let receivingEditor: ReturnType<typeof createReceiving> | undefined;
 let inventoryView: ReturnType<typeof createInventory> | undefined;
+let genealogyView: ReturnType<typeof createGenealogy> | undefined;
+let genealogySeed: TraceSeed | undefined;
+let genealogyReturn = 'inventory-panel';
+let genealogyCustomerLabel: { customerId: string; label: string } | undefined;
 let salesView: ReturnType<typeof createSales> | undefined;
 let salesCustomer: string | undefined;
 let salesPending: SalesIntent | undefined;
@@ -201,6 +207,11 @@ function clearBusiness() {
   salesCustomer = undefined;
   inventoryView?.clear();
   inventoryView = undefined;
+  genealogyView?.clear();
+  genealogyView = undefined;
+  genealogySeed = undefined;
+  genealogyCustomerLabel = undefined;
+  genealogyReturn = 'inventory-panel';
   orderRead++;
   receivingRead++;
   el('order-result').replaceChildren();
@@ -304,6 +315,13 @@ async function api<T>(
   const shipping = path.startsWith('/shipping/v1/');
   const production = path.startsWith('/production/v1/');
   const execution = path.startsWith('/production-execution/v1/');
+  const genealogy = path.startsWith('/genealogy/');
+  const traceCurrent = () =>
+    !genealogy ||
+    (role === selectedRole &&
+      selectedCustomer !== undefined &&
+      traceScopes().some((scope) => scope.customerId === selectedCustomer));
+  if (!traceCurrent()) throw new Stale();
   const customer = execution
     ? executionCustomer
     : production
@@ -327,6 +345,7 @@ async function api<T>(
     throw new Stale();
   const isStale = () =>
     signal?.aborted ||
+    !traceCurrent() ||
     generation !== epoch ||
     ((sales || shipping || production || execution) &&
       (role !== requestRole ||
@@ -470,7 +489,34 @@ function permissions() {
   if (self?.browser.hasCustomerShipping) result.add('ACT-SHIP');
   if (self?.browser.hasCustomerPlanning) result.add('ACT-PLAN');
   if (self?.browser.hasCustomerExecution) result.add('ACT-OP');
+  for (const scope of self?.browser.traceScopes ?? []) result.add(scope.actorRole);
   return result;
+}
+function traceScopes() {
+  return (self?.browser.traceScopes ?? [])
+    .filter((scope) => scope.actorRole === role)
+    .map((scope) => ({
+      customerId: scope.customerId,
+      ...(scope.customerId === genealogyCustomerLabel?.customerId
+        ? { label: genealogyCustomerLabel.label }
+        : {}),
+    }));
+}
+function operationalIntake() {
+  return (
+    (role === 'ACT-PROC' || role === 'ACT-WH') &&
+    self?.grants.some((grant) => grant.actorRole === role) === true
+  );
+}
+function openTrace(seed: TraceSeed & { customerLabel?: string }, from: string) {
+  if (!traceScopes().length) return;
+  genealogySeed = seed;
+  genealogyReturn = from;
+  genealogyCustomerLabel =
+    seed.customerId && seed.customerLabel
+      ? { customerId: seed.customerId, label: seed.customerLabel }
+      : undefined;
+  navigate('genealogy-panel', true);
 }
 function updateControls() {
   const blocked = writeBlocked();
@@ -494,8 +540,9 @@ function updateControls() {
       !executionDiscardAllowed());
   el<HTMLButtonElement>('role').disabled = busy || prepared !== undefined;
   show('show-register', permissions().has('ACT-PROC') && role === 'ACT-PROC');
-  show('show-receive', permissions().has('ACT-WH') && role === 'ACT-WH');
-  show('show-inventory', permissions().has('ACT-WH') && role === 'ACT-WH');
+  show('show-receive', operationalIntake() && role === 'ACT-WH');
+  show('show-inventory', operationalIntake() && role === 'ACT-WH');
+  show('show-genealogy', traceScopes().length > 0);
   show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-shipping', permissions().has('ACT-SHIP') && role === 'ACT-SHIP');
@@ -504,15 +551,9 @@ function updateControls() {
   productionView?.update();
   show('show-production', permissions().has('ACT-PLAN') && role === 'ACT-PLAN');
   shippingView?.update();
-  show(
-    'show-lookup',
-    role !== 'ACT-SALES' && role !== 'ACT-SHIP' && role !== 'ACT-PLAN' && role !== 'ACT-OP',
-  );
-  show(
-    'show-catalogues',
-    role !== 'ACT-SALES' && role !== 'ACT-SHIP' && role !== 'ACT-PLAN' && role !== 'ACT-OP',
-  );
-  show('arrival-lookup-form', permissions().has('ACT-WH') && role === 'ACT-WH');
+  show('show-lookup', operationalIntake());
+  show('show-catalogues', operationalIntake());
+  show('arrival-lookup-form', operationalIntake() && role === 'ACT-WH');
   receivingEditor?.setBlocked(blocked || role !== 'ACT-WH');
   salesView?.updateControls();
   reservationView?.updateControls();
@@ -907,6 +948,7 @@ async function session() {
       self.browser.hasCustomerExecution !== value.browser.hasCustomerExecution ||
       JSON.stringify(self.browser.executionStations) !==
         JSON.stringify(value.browser.executionStations) ||
+      JSON.stringify(self.browser.traceScopes) !== JSON.stringify(value.browser.traceScopes) ||
       self.browser.installationId !== value.browser.installationId ||
       self.browser.authorityScopeId !== value.browser.authorityScopeId ||
       JSON.stringify(self.grants) !== JSON.stringify(value.grants));
@@ -939,7 +981,9 @@ async function session() {
                 ? 'خرید'
                 : r === 'ACT-WH'
                   ? 'انبار'
-                  : 'فروش',
+                  : r === 'ACT-SEC'
+                    ? 'ردیابی و ممیزی'
+                    : 'فروش',
       );
       o.value = r;
       return o;
@@ -948,7 +992,7 @@ async function session() {
   if (!roles.includes(role)) role = roles[0] ?? 'ACT-PROC';
   el<HTMLSelectElement>('role').value = role;
   el('identity').textContent =
-    `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
+    `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : r === 'ACT-SEC' ? 'ردیابی و ممیزی' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
   show('login-panel', false);
   show('logout', true);
   show('workspace', false);
@@ -968,6 +1012,8 @@ async function session() {
   if (role === 'ACT-SHIP') navigate('shipping-panel');
   if (role === 'ACT-PLAN') navigate('production-panel');
   if (role === 'ACT-OP') navigate('execution-panel');
+  if (role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake()))
+    navigate('genealogy-panel');
 }
 function ensureReservation() {
   reservationView ??= createReservation({
@@ -1001,6 +1047,7 @@ function navigate(panel: string, userNavigation = false) {
   if (panel !== 'production-panel') productionView?.hide();
   if (panel !== 'execution-panel') executionView?.hide();
   inventoryView?.hide();
+  if (panel !== 'genealogy-panel') genealogyView?.hide();
   salesView?.hide();
   reservationView?.hide();
   if (userNavigation) {
@@ -1025,6 +1072,7 @@ function navigate(panel: string, userNavigation = false) {
     'receiving-panel',
     'arrival-panel',
     'inventory-panel',
+    'genealogy-panel',
     'sales-panel',
     'reservation-panel',
     'shipping-panel',
@@ -1033,6 +1081,26 @@ function navigate(panel: string, userNavigation = false) {
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
+  if ((panel === 'lookup-panel' || panel === 'catalogue-panel') && !operationalIntake())
+    show(panel, false);
+  if (panel === 'genealogy-panel') {
+    if (!self || !traceScopes().length) {
+      show(panel, false);
+      return;
+    }
+    genealogyView ??= createGenealogy({
+      root: el('genealogy-panel'),
+      canUse: () => !!self && traceScopes().length > 0 && !checkLocalExpiry(),
+      scopes: traceScopes,
+      api: <T>(path: string, customerId: string, signal: AbortSignal) =>
+        api<T>(path, undefined, role, signal, customerId),
+      ...(role === 'ACT-SALES' || operationalIntake()
+        ? { onReturn: () => navigate(role === 'ACT-SALES' ? 'sales-panel' : genealogyReturn, true) }
+        : {}),
+    });
+    genealogyView.show(genealogySeed);
+    genealogySeed = undefined;
+  }
   if (panel === 'reservation-panel') {
     if (salesCustomer !== reservationView?.getCustomer()) {
       reservationView?.clear();
@@ -1080,6 +1148,11 @@ function navigate(panel: string, userNavigation = false) {
         navigate('reservation-panel');
         ensureReservation().showForOrder(customer, orderId);
       },
+      ...(traceScopes().length
+        ? {
+            trace: (seed: TraceSeed & { customerLabel?: string }) => openTrace(seed, 'sales-panel'),
+          }
+        : {}),
     });
     salesView.show();
   }
@@ -1182,22 +1255,24 @@ function navigate(panel: string, userNavigation = false) {
     executionView.show();
   }
   if (panel === 'inventory-panel') {
-    if (role !== 'ACT-WH' || !permissions().has('ACT-WH') || !self) {
+    if (role !== 'ACT-WH' || !operationalIntake() || !self) {
       show(panel, false);
       return;
     }
     inventoryView ??= createInventory({
       root: el('inventory-panel'),
       ...(self.browser.receivingLocation ? { location: self.browser.receivingLocation } : {}),
-      canUse: () =>
-        !!self && role === 'ACT-WH' && permissions().has('ACT-WH') && !checkLocalExpiry(),
+      canUse: () => !!self && role === 'ACT-WH' && operationalIntake() && !checkLocalExpiry(),
       api: <T>(path: string, body: object, signal: AbortSignal) =>
         api<T>(path, body, 'ACT-WH', signal),
+      ...(traceScopes().length
+        ? { trace: (seed: TraceSeed) => openTrace(seed, 'inventory-panel') }
+        : {}),
     });
     inventoryView.show();
   }
   if (panel === 'receiving-panel') {
-    if (role !== 'ACT-WH' || !permissions().has('ACT-WH')) {
+    if (role !== 'ACT-WH' || !operationalIntake()) {
       show(panel, false);
       return;
     }
@@ -2642,8 +2717,7 @@ on('login-form', 'submit', async () => {
     epoch++;
     message('');
     await session();
-    if (role === 'ACT-PROC' || role === 'ACT-WH')
-      await Promise.all(kinds.map((k) => loadCatalogue(k)));
+    if (operationalIntake()) await Promise.all(kinds.map((k) => loadCatalogue(k)));
   } finally {
     el<HTMLInputElement>('password').value = '';
     button.disabled = false;
@@ -2696,6 +2770,7 @@ for (const [id, panel] of [
   ['show-catalogues', 'catalogue-panel'],
   ['show-receive', 'receiving-panel'],
   ['show-inventory', 'inventory-panel'],
+  ['show-genealogy', 'genealogy-panel'],
   ['show-sales', 'sales-panel'],
   ['show-reservation', 'reservation-panel'],
   ['show-shipping', 'shipping-panel'],
@@ -2723,18 +2798,20 @@ el('role').addEventListener('change', () => {
   receivingEditor?.clear();
   receivingEditor = undefined;
   navigate(
-    role === 'ACT-OP'
-      ? 'execution-panel'
-      : role === 'ACT-PLAN'
-        ? 'production-panel'
-        : role === 'ACT-SHIP'
-          ? 'shipping-panel'
-          : role === 'ACT-SALES'
-            ? 'sales-panel'
-            : 'lookup-panel',
+    role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake())
+      ? 'genealogy-panel'
+      : role === 'ACT-OP'
+        ? 'execution-panel'
+        : role === 'ACT-PLAN'
+          ? 'production-panel'
+          : role === 'ACT-SHIP'
+            ? 'shipping-panel'
+            : role === 'ACT-SALES'
+              ? 'sales-panel'
+              : 'lookup-panel',
   );
   updateControls();
-  if (role !== 'ACT-SALES' && role !== 'ACT-SHIP' && role !== 'ACT-PLAN' && role !== 'ACT-OP')
+  if (operationalIntake())
     action(async () => {
       await Promise.all(kinds.map((k) => loadCatalogue(k)));
     })();

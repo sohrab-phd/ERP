@@ -40,6 +40,7 @@ interface Dependencies {
   api<T>(path: string, body: object, signal: AbortSignal): Promise<T>;
   canUse(): boolean;
   location?: { id: string; label: string };
+  trace?(seed: { kind: 'UNIT'; id: string; label?: string }): void;
 }
 export const inventoryStates: Readonly<Record<State, string>> = {
   AVAILABLE: 'آزاد',
@@ -620,6 +621,19 @@ export function createInventory(deps: Dependencies) {
         result!.replaceChildren();
         fresh(data.freshness);
         result!.append(make('h3', 'موجودی جاری و وضعیت واحد'));
+        if (deps.trace)
+          result!.append(
+            button(
+              'ردیابی منشأ و نتیجهٔ این ماده',
+              () =>
+                deps.trace?.({
+                  kind: 'UNIT',
+                  id: unit.unitId,
+                  label: unit.internalCode ?? unit.productNumber ?? unit.kind,
+                }),
+              'inventory-trace-unit',
+            ),
+          );
         const list = make('dl');
         detailField(list, 'شناسه واحد', unit.unitId, true);
         detailField(list, 'کد داخلی', unit.internalCode);

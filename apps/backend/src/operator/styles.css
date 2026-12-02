@@ -18,6 +18,133 @@
   font-size: 16px;
   line-height: 1.8;
 }
+#genealogy-panel {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.genealogy-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--workspace-border);
+  border-radius: 0.5rem;
+  background: var(--workspace-surface);
+}
+.genealogy-form label {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.genealogy-form input,
+.genealogy-form select {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.genealogy-form .hint,
+.genealogy-actions {
+  grid-column: 1 / -1;
+}
+.genealogy-actions,
+.genealogy-reference-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block: 0.75rem;
+}
+#genealogy-panel button {
+  min-block-size: 44px;
+  white-space: normal;
+}
+.genealogy-material,
+.genealogy-context,
+.genealogy-events {
+  margin-block: 1.25rem;
+}
+.genealogy-context {
+  border-inline-start: 4px solid var(--workspace-border);
+  padding-inline-start: 1rem;
+}
+.genealogy-edges {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.genealogy-edges th,
+.genealogy-edges td {
+  padding: 0.75rem;
+  text-align: start;
+  vertical-align: top;
+  border: 1px solid var(--workspace-border);
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+  white-space: normal;
+}
+.genealogy-edges th {
+  background: var(--workspace-surface);
+}
+.genealogy-nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+.genealogy-node {
+  border: 1px solid var(--workspace-border);
+  border-radius: 0.5rem;
+  background: var(--workspace-surface);
+  padding: 1rem;
+  min-inline-size: 0;
+}
+.genealogy-node h4,
+.genealogy-node p {
+  margin-block: 0 0.5rem;
+}
+.genealogy-events li,
+.genealogy-reference {
+  margin-block: 0.75rem;
+  padding-block-end: 0.75rem;
+  border-block-end: 1px solid var(--workspace-border);
+}
+@media (max-width: 700px) {
+  .genealogy-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .genealogy-edges thead {
+    position: absolute;
+    clip-path: inset(50%);
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+  .genealogy-edges,
+  .genealogy-edges tbody,
+  .genealogy-edges tr {
+    display: block;
+  }
+  .genealogy-edges tr {
+    margin-block: 0.75rem;
+    border: 1px solid var(--workspace-border);
+  }
+  .genealogy-edges caption {
+    display: block;
+    inline-size: 100%;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: normal;
+    padding-block: 0.5rem;
+  }
+  .genealogy-edges td {
+    display: grid;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    gap: 0.5rem;
+    border: 0;
+    padding: 0.5rem;
+  }
+  .genealogy-edges td::before {
+    content: attr(data-label);
+    font-weight: 700;
+  }
+}
 #sales-panel,
 #reservation-panel {
   min-inline-size: 0;

@@ -134,6 +134,13 @@ export interface SalesDependencies {
   pendingApproval(customerId: string): string | undefined;
   customerChanged(customerId?: string): boolean | void;
   reservation?(customer: { customerId: string; displayName: string }, orderId: string): void;
+  trace?(seed: {
+    kind: 'SALES_ORDER';
+    id: string;
+    label: string;
+    customerId: string;
+    customerLabel: string;
+  }): void;
 }
 export interface SalesDraftLine {
   id: string;
@@ -988,6 +995,24 @@ export function createSales(deps: SalesDependencies) {
     );
   }
   function showItems(items: readonly Item[], target = body, caption = 'اقلام سفارش') {
+    if (
+      target === body &&
+      order &&
+      customer &&
+      deps.trace &&
+      !deps.root.querySelector('#sales-trace-order')
+    ) {
+      const source = {
+        kind: 'SALES_ORDER' as const,
+        id: order.id,
+        label: order.orderNumber ?? 'سفارش',
+        customerId: customer.customerId,
+        customerLabel: customer.displayName,
+      };
+      body.append(
+        button('ردیابی مواد و محصول سفارش', () => deps.trace?.(source), 'sales-trace-order'),
+      );
+    }
     const rows = table(
       ['قلم', 'نوع کالا', 'مشخصات و تحویل', 'مقدار درخواستی', 'ارسال جزئی'],
       caption,

@@ -52,6 +52,7 @@ try {
       report.stage = 'approved instruction, 110 kg plan and whole issue';
       const fixture = await h.released();
       const authorDemand = await h.makeOrder([], { mode: 'MAKE', type: 'SHEET', kg: '110' });
+      const authorSource = await h.legacy('110', 'MES-PLANNING-AUTHOR-110');
       const [punch, guillotine, angle] = fixture.operations;
       const initialStock = await mesInventory(db, fixture.source.unitId);
       assert.deepEqual(initialStock, {
@@ -367,6 +368,13 @@ try {
       report.stage = 'Planning authors and releases an actual station instruction';
       await a.click('#show-production');
       await a.demand(authorDemand.orderId);
+      await a.action('review-inventory');
+      await a.idle();
+      await a.action('review-select-material', authorSource.unitId);
+      await a.value(
+        '#p5a-review-allocation-kg-' + authorDemand.itemId + '-' + authorSource.unitId,
+        '110',
+      );
       await a.action('draft', authorDemand.itemId);
       await a.wait('#p5a-route-station');
       await a.value('#p5a-route-station', 'PUNCH', 'change');
@@ -405,7 +413,10 @@ try {
         'Manager instruction was not recorded',
       );
       await shot('06-planning-instruction-1366', 1366, 768, '#production-panel');
-      await a.action('stage-release');
+      await a.idle();
+      // With the incoming-review allocation already assigned, saving the final
+      // instruction opens release review directly; older empty-allocation drafts did not.
+      if (!(await a.visible('[data-action="p5a-release-order"]'))) await a.action('stage-release');
       await a.action('release-order');
       await a.action('confirm');
       await p5aUntil(

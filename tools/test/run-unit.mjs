@@ -55,6 +55,7 @@ const files = [
   'apps/backend/dist/tests/unit/genealogy.test.js',
   'apps/backend/dist/tests/unit/genealogy-http.test.js',
   'apps/backend/dist/tests/unit/genealogy-browser-http.test.js',
+  'apps/backend/dist/tests/unit/genealogy-ui.test.js',
   'tools/test/migration-guard.test.mjs',
 ];
 for (const f of files) if (!existsSync(f)) throw new Error('Missing compiled test: ' + f);

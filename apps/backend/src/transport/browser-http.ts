@@ -15,6 +15,7 @@ const assets = new Map([
   ['/operator/jalali-profile.js', ['jalali-profile.js', 'text/javascript; charset=utf-8']],
   ['/operator/jalali-picker.css', ['jalali-picker.css', 'text/css; charset=utf-8']],
   ['/operator/inventory.js', ['inventory.js', 'text/javascript; charset=utf-8']],
+  ['/operator/genealogy.js', ['genealogy.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales.js', ['sales.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales-intent.js', ['sales-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/reservation.js', ['reservation.js', 'text/javascript; charset=utf-8']],

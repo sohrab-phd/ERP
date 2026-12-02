@@ -2,17 +2,118 @@
 id: IMPL-GENEALOGY-001
 title: Genealogy Projection and Trace implementation status
 status: accepted
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-03
 ---
 
 # Genealogy Projection and Trace
+
+## P5c frontend delivery — 2026-12-02
+
+**P5c FUNCTIONALLY COMPLETE AND VERIFIED; formal Owner acceptance pending.** This
+continues `f2477c9` under the Owner's explicit frontend completion instruction.
+It does not record formal Owner acceptance, deployment or pilot authorization.
+
+The native Persian RTL shell now exposes read-only traceability for existing
+exact customer grants of ACT-WH, ACT-SALES and ACT-SEC. Inventory Unit details
+and Sales order details provide contextual entry buttons. The dedicated workspace
+supports all eleven accepted source kinds, forward/backward navigation from
+material nodes and contextual references, bounded Back history, refresh and return
+to the operational workspace. Known internal codes, source types and the invoking
+Sales order/customer labels are reused; unavailable business labels are not
+fabricated and exact identifiers remain isolated in RTL.
+
+Material edges, source-node details, contextual document associations and recorded
+events are separate sections. Consumption events identify their source Units and
+link to their fact/operation/order context. Exact kg strings retain each edge's
+quantity meaning: multi-parent result totals are never summed or relabeled as
+measured parent contributions. Original intake, WIP/final output, residuals and
+terminal scrap remain distinct. Package membership is not actual dispatch, and
+DISPATCHED is not delivery confirmation. Standalone Sheet ancestry is preserved.
+
+The existing browser Identity session response now includes `browser.traceScopes`
+containing only that individual's current exact WH/SALES/SEC customer grants in
+the configured authority, bounded at 256 entries. It discloses no new customer
+record or organizational wildcard. Trace-only WH and SEC accounts gain no intake,
+catalogue or administration interface. Every trace still uses the existing secured
+GET endpoint and its server-side current-role/customer checks. The browser does
+not confer authority from this discovery metadata.
+
+Requests are aborted and private results removed on scope/input changes,
+workspace departure, session/role change and access loss; generation and live-scope
+checks reject late responses. No trace data is persisted in browser storage.
+Missing/foreign roots share the same absence message. Network errors offer a
+read-only retry, and query-limit rejection never displays a partial graph. Native
+labels, keyboard controls, status feedback, touch-sized actions and responsive
+table/card layout retain the existing design system and local font. No dependency,
+framework, schema/index, business command or source-owner write is introduced.
+
+Focused proof: 443/443 registered unit tests, including eight new component tests
+and two shell-boundary tests; three real PostgreSQL trace/session tests; actual
+Chromium 158 journeys covering all root kinds, current MES lineage, operational
+entry links, isolation/revocation, late reads, keyboard/AX and desktop/mobile/reflow.
+`run-BGA3Rm` commands passed but aggregate source stability is false solely because
+the browser harness gained final accessibility assertions during that run. It is
+retained as focused evidence, not the final stable gate. Independent review closed
+the consumption-association and RTL identifier findings and found no remaining
+required static/API/security/frontend/test issues.
+
+The first stable complete run, `run-1IVUx6`, retained 443/443 unit and 479/483
+PostgreSQL results. Three stale expectations (plus their parent failure) were
+corrected against the current contracts: exact own trace-scope metadata, the
+Owner-directed newest-first Sales ordering and captured material name. No product
+semantics or privacy assertions were weakened. Its traceability and Sales
+registration Chromium journeys passed; older Planning/MES/integrated scripts
+needed the current persistent Sales registration and incoming material-review
+prerequisites. Their stock, recovery, mass, route and closure assertions remain.
+
+Actual result-screenshot review found a mobile caption collapsing into a narrow
+letter column. The caption/card styling is corrected and the browser harness now
+checks readable caption geometry alongside AX table/header semantics. Stable
+focused `run-dLom49` passed 16 Sales and six Planning PostgreSQL checks and actual
+traceability Chromium, with corrected desktop/mobile material-result screenshots.
+Integrated, MES and Planning focused browser journeys subsequently passed in
+`run-cRGJO8`, `run-bb8lMN` and stable `run-z7elyz`, respectively; retain aggregate
+failure/source-change qualifications of earlier mixed runs.
+
+Final complete stable gate `run-Eaen0z` **PASS**, completed 2026-12-02:
+**443/443 unit and 483/483 real PostgreSQL integration tests**, zero failures,
+cancellations or skips. Root preflight, formatting, lint, dependency boundaries,
+typecheck/build and diff checks pass. All five actual Chromium runners pass:
+traceability, persistent Sales registration, Planning, MES and integrated
+sequential/parallel Sales-to-production closure. The receipt records
+`sourceStable:true`, `changedSources:[]` and successful isolated PostgreSQL cleanup.
+Thus a single complete passing PostgreSQL invocation now qualifies this candidate;
+earlier failed and interrupted evidence is retained, not relabeled.
+
+On 2026-12-03, read-only closure verification matched all 367 recorded source
+hashes with zero changed, missing or additional source files. Tests were not
+unnecessarily rerun after the pause. Independent engineering/API, Security,
+Database and QA/frontend/test reviews closed all required findings, including the
+mobile caption and consumption-association fixes. No required finding remains.
+Actual Chromium includes 1366px desktop, 390px mobile and 683px reflow, native
+keyboard focus, AX table/column-header retention and readable caption geometry.
+No hosted CI, factory UAT, deployment or pilot proof is claimed.
+
+This evidence binds the stable **combined working tree**, including preserved
+uncommitted Sales/demo work, not a separately exported P5c-only tree. The local
+P5c commit is isolated: Sales-dependent newest-first/material-name expectations
+and guided Sales integration-script updates remain with that existing work;
+only the P5c bootstrap expectation and committed-Planning workflow harness repairs
+accompany the frontend. No Owner control, migration or unrelated Sales product
+change is included. The final delivery reports the local commit hash.
+
+P5c feature expansion stops here. The next roadmap area is the remaining
+role-specific interfaces, followed by controlled P3 pilot preparation. Formal
+Owner acceptance, remote push and factory operations remain separate decisions.
 
 ## P5c post-demo resumption — 2026-12-02
 
 Authority: the Owner's explicit post-demo roadmap resumption in this chat,
 recorded in [current scope](../00-governance/CURRENT_PHASE.md#post-demo-roadmap-resumption--2026-12-02).
-The accepted backend below remains intact. **P5c browser workflow is in progress;
-not Owner-accepted, deployed or pilot-ready.**
+The accepted backend below remains intact. The following audit records the
+starting state before the completed frontend delivery above; it is retained as
+historical evidence, not the current frontend status. No Owner acceptance,
+deployment or pilot readiness is inferred.
 
 ### Repository and milestone status audit
 
@@ -145,8 +246,9 @@ Root discovery also found three preexisting Sales test hygiene issues: a private
 parser import (replaced with its already-published module export), two redundant
 non-null assertions, and formatting. Repairs preserve all assertions and remain
 with the existing uncommitted Sales work, separate from the P5c incremental
-commit. That existing work and the unrelated hook edit are preserved. **Full P5c
-remains in progress; next is authorized RTL operational entry/navigation.**
+commit. That existing work and the unrelated hook edit are preserved. At this
+first-increment checkpoint the UI remained pending; the frontend delivery above
+records its subsequent completion and verification.
 
 The accepted backend results in later sections remain historical evidence.
 

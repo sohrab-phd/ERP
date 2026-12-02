@@ -3,10 +3,10 @@ id: PLAN-IMPLEMENTATION-BACKLOG-001
 title: Implementation Capability Backlog
 phase: 12-implementation-planning
 status: in_review
-version: 0.29.4
+version: 0.29.5
 owners: [chief-solution-architect]
 depends_on: [APR-057, APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-043, APR-042, APR-041, APR-040, APR-039, APR-038, APR-037, ADR-0001, ADR-0006, ADR-0007, ADR-0011, GOV-QUESTIONS-001, GOV-SLICE-HOMES-001]
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-03
 approval: null
 supersedes: null
 ---
@@ -18,7 +18,12 @@ supersedes: null
 The Owner confirms demo completion and authorizes P5c implementation under the
 standing development directive. The current sequence is **P5c traceability →
 remaining role-specific interfaces → controlled P3 pilot preparation**. See the
-[maintained status and P5c delivery record](GENEALOGY_TRACE_IMPLEMENTATION_STATUS.md#p5c-post-demo-resumption--2026-12-02).
+[maintained status and P5c delivery record](GENEALOGY_TRACE_IMPLEMENTATION_STATUS.md#p5c-frontend-delivery--2026-12-02).
+P5c is now functionally complete and verified: 443 unit tests, 483 complete real
+PostgreSQL tests and five actual Chromium runners pass on stable source evidence.
+Formal Owner acceptance is not recorded. Stop feature expansion after the local
+P5c delivery commit; the remaining role-specific interfaces are next, with no
+push, deployment or factory pilot authorized by this completion.
 Prior demo-only/P5c-not-authorized sections below are historical. Accepted
 milestones remain accepted; formal P5b acceptance, deployment and pilot readiness
 are separate from demo completion. No prior milestone is restarted.

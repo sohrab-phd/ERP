@@ -36,6 +36,7 @@ export interface SelfSession {
   hasCustomerPlanning?: boolean;
   hasCustomerExecution?: boolean;
   executionStations?: readonly string[];
+  traceScopes?: readonly { actorRole: 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC'; customerId: string }[];
   installationId?: string;
   authorityScopeId?: string;
 }
@@ -504,12 +505,26 @@ export class IdentityService {
         session.accountId,
         tx,
       );
+      // Only this individual's existing exact trace grants; no organizational fallback.
+      const traceScopes = (await this.store.grants(tx, this.installationId, session.accountId))
+        .filter(
+          (grant) =>
+            grant.authorityScopeId === this.authorityScopeId &&
+            validUuid(grant.customerScope) &&
+            ['ACT-WH', 'ACT-SALES', 'ACT-SEC'].includes(grant.actorRole),
+        )
+        .map((grant) => ({
+          actorRole: grant.actorRole as 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC',
+          customerId: grant.customerScope,
+        }));
+      if (traceScopes.length > 256) throw new IdentityError('busy');
       return {
         accountId: session.accountId,
         personId: session.personId,
         username: session.username,
         expiresAt: session.expiresAt,
         grants: projection.grants,
+        traceScopes,
         hasCustomerSales: projection.hasCustomerSales,
         hasCustomerShipping: projection.hasCustomerShipping === true,
         hasCustomerPlanning: projection.hasCustomerPlanning === true,

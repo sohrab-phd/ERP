@@ -41,14 +41,19 @@ void test('P4b real browser contracts, exact customer discovery, lifecycle, priv
         return body;
       };
       await t.test(
-        'customer-only Sales bootstrap has bounded marker, tuple and encryption key but no customer/grant array',
+        'Sales bootstrap preserves its bounded operational marker and exposes only its exact trace scope',
         () => {
           assert.deepEqual(self.grants, []);
           assert.equal(self.browser.hasCustomerSales, true);
           assert.equal(self.browser.installationId, installation);
           assert.equal(self.browser.authorityScopeId, installation);
           assert.ok(self.browser.recoveryKey);
-          assert.equal(JSON.stringify(self).includes(h.people.customerId), false);
+          const browser = self.browser as typeof self.browser & { traceScopes: unknown };
+          assert.deepEqual(browser.traceScopes, [
+            { actorRole: 'ACT-SALES', customerId: h.people.customerId },
+          ]);
+          assert.equal(JSON.stringify(self).includes(h.people.otherCustomerId), false);
+          assert.equal(Object.hasOwn(self, 'traceScopes'), false);
         },
       );
       const own = salesCommand(h.people.customerId);

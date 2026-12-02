@@ -14,6 +14,7 @@ assert.equal(process.platform, 'win32', 'Verification is Windows-only');
 assert.equal(process.versions.node, '24.21.0', 'Use the pinned local Node runtime');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const browsers = {
+  genealogy: ['genealogy-chromium.mjs', 'GENEALOGY_BROWSER_OUTPUT'],
   mes: ['production-mes-chromium.mjs', 'PRODUCTION_MES_BROWSER_OUTPUT'],
   sales: ['sales-scenario1-chromium.mjs', 'SALES_SCENARIO1_BROWSER_OUTPUT'],
   planning: ['production-planning-chromium.mjs', 'PRODUCTION_PLANNING_BROWSER_OUTPUT'],
@@ -27,7 +28,7 @@ assert(
       arg === '--browser-only' ||
       arg === '--full' ||
       /^--integration=[a-z][a-z0-9-]*$/u.test(arg) ||
-      /^--browser=(mes|sales|planning|integrated|incoming)$/u.test(arg),
+      /^--browser=(genealogy|mes|sales|planning|integrated|incoming)$/u.test(arg),
   ),
 );
 const requested = args.filter((arg) => arg.startsWith('--browser=')).map((arg) => arg.slice(10));

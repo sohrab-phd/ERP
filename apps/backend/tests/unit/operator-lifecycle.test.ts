@@ -2071,6 +2071,50 @@ void test('Execution terminal cleanup retries never resubmit the accepted produc
   assert.equal(h.storage.has(executionIntent.executionPendingSlot), false);
   assert.equal(h.run('writeBlocked()'), false);
 });
+void test('Trace-only WH and SEC shell roles do not expose organizational intake and clear their component on lock', async () => {
+  for (const traceRole of ['ACT-WH', 'ACT-SEC']) {
+    const h = await harness(),
+      customer = randomUUID();
+    h.run(`globalThis.traceShown=0;globalThis.traceCleared=0;
+      globalThis.createGenealogy=()=>({show(){traceShown++},hide(){},clear(){traceCleared++}});
+      self.grants=[];self.browser.hasCustomerSales=false;
+      self.browser.traceScopes=[{actorRole:${JSON.stringify(traceRole)},customerId:${JSON.stringify(customer)}}];
+      role=${JSON.stringify(traceRole)};updateControls();navigate('genealogy-panel');`);
+    assert.equal(h.element('show-genealogy').hidden, false);
+    for (const id of [
+      'show-inventory',
+      'show-receive',
+      'show-register',
+      'show-lookup',
+      'show-catalogues',
+    ])
+      assert.equal(h.element(id).hidden, true, id);
+    assert.equal(h.run('traceShown'), 1);
+    h.run('lock("controlled revocation")');
+    assert.equal(h.run('traceCleared'), 1);
+    assert.equal(h.element('workspace').hidden, true);
+  }
+});
+
+void test('Trace shell refuses mismatched roles and customer scope before sending a browser read', async () => {
+  const h = await harness(),
+    customer = randomUUID();
+  h.run(
+    `role='ACT-SALES';self.browser.traceScopes=[{actorRole:'ACT-SALES',customerId:${JSON.stringify(customer)}}];`,
+  );
+  const before = h.requests.length;
+  for (const [selectedRole, selectedCustomer] of [
+    ['ACT-WH', customer],
+    ['ACT-SALES', randomUUID()],
+  ])
+    await assert.rejects(
+      h.run<Promise<unknown>>(
+        `api('/genealogy/forward/unit/${randomUUID()}',undefined,${JSON.stringify(selectedRole)},undefined,${JSON.stringify(selectedCustomer)})`,
+      ),
+    );
+  assert.equal(h.requests.length, before);
+});
+
 void test('Execution shell rejects manager-only close under OP before persisting or sending', async () => {
   const h = await harness(),
     customer = randomUUID();

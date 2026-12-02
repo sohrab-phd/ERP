@@ -107,11 +107,13 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
       g.customerScope === '' &&
       ['ACT-PROC', 'ACT-WH'].includes(g.actorRole),
   );
+  const { traceScopes, ...safeSession } = session;
   return {
-    ...session,
+    ...safeSession,
     grants,
     browser: {
       csrf: mac(a.config, 'csrf-v1', a.token),
+      traceScopes: traceScopes ?? [],
       installationId: a.config.installationId,
       authorityScopeId: session.authorityScopeId ?? a.config.installationId,
       hasCustomerSales: session.hasCustomerSales === true,

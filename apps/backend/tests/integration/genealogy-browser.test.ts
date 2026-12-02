@@ -5,6 +5,7 @@ import type { GenealogyTrace } from '../../src/modules/genealogy/index.js';
 import { withDatabase, type DatabaseFixture } from '../support/database-fixture.js';
 import { mesBrowserHarness, mesAccounts, mesFacts } from '../support/mes-browser-harness.js';
 import { productionCommand } from '../support/production-harness.js';
+import { installation } from '../support/receipt-harness.js';
 
 async function sourceDigests(db: DatabaseFixture) {
   const result: Record<string, unknown> = {};
@@ -33,6 +34,59 @@ async function sourceDigests(db: DatabaseFixture) {
     ).rows;
   return result;
 }
+async function browserSelf(response: Response) {
+  assert.equal(response.status, 200);
+  return (await response.json()) as { browser: { traceScopes: unknown }; traceScopes?: unknown };
+}
+
+void test('P5c session exposes only own current exact trace scopes without organizational or other-authority expansion', async () =>
+  withDatabase(async (db) => {
+    const h = await mesBrowserHarness(db);
+    try {
+      const sales = h.client('sales.first');
+      const seller = await sales.login();
+      const scope = { actorRole: 'ACT-SALES', customerId: h.people.customerId };
+      assert.deepEqual(
+        (await browserSelf(await sales.call('/identity/session'))).browser.traceScopes,
+        [scope],
+      );
+      const admin = h.fixture.warehouse.tokens.get('ACT-SEC')!;
+      const whSelf = await h.app.identity.session(h.fixture.warehouse.tokens.get('ACT-WH')!);
+      assert.deepEqual(
+        (await browserSelf(await h.wh.call('/identity/session'))).browser.traceScopes,
+        [],
+      );
+      await h.app.identity.setGrant(admin, {
+        accountId: whSelf.accountId,
+        actorRole: 'ACT-WH',
+        customerScope: h.people.customerId,
+        enabled: true,
+      });
+      await db.owner.query(
+        'INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$3,$4,$5)',
+        [installation, seller.accountId, randomUUID(), 'ACT-SEC', h.people.otherCustomerId],
+      );
+      assert.deepEqual(
+        (await browserSelf(await h.wh.call('/identity/session'))).browser.traceScopes,
+        [{ actorRole: 'ACT-WH', customerId: h.people.customerId }],
+      );
+      const safe = await browserSelf(await sales.call('/identity/session'));
+      assert.deepEqual(safe.browser.traceScopes, [scope]);
+      assert.equal(Object.hasOwn(safe, 'traceScopes'), false, 'Metadata has one browser-only home');
+      await h.app.identity.setGrant(admin, {
+        accountId: seller.accountId,
+        actorRole: 'ACT-SALES',
+        customerScope: h.people.customerId,
+        enabled: false,
+      });
+      assert.deepEqual(
+        (await browserSelf(await sales.call('/identity/session'))).browser.traceScopes,
+        [],
+      );
+    } finally {
+      await h.close();
+    }
+  }));
 
 void test('P5c composed browser traces current MES output in both directions without changing source facts', async () =>
   withDatabase(async (db) => {
