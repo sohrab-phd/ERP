@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { compose } from '../../src/composition-root.js';
 import { salesPeople } from './sales-harness.js';
 import { operators, installation } from './receipt-harness.js';
 import type { DatabaseFixture } from './database-fixture.js';
+import { availableBrowserPort } from './browser-port.js';
 
 export async function salesBrowserHarness(db: DatabaseFixture) {
   const people = await salesPeople(db),
@@ -16,12 +16,7 @@ export async function salesBrowserHarness(db: DatabaseFixture) {
   await db.owner.query('UPDATE sales.customer SET authority_scope=$1 WHERE installation_id=$1', [
     installation,
   ]);
-  const reservation = createServer();
-  await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve));
-  const address = reservation.address();
-  assert.ok(address && typeof address !== 'string');
-  const port = address.port;
-  await new Promise<void>((resolve) => reservation.close(() => resolve()));
+  const port = await availableBrowserPort();
   const origin = `http://127.0.0.1:${port}`;
   const app = compose({
     nodeEnv: 'test',

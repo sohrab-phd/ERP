@@ -11,8 +11,8 @@ import {
   application,
   cluster,
   provision,
-  provisionDemoStations,
-  stationAccounts,
+  provisionDemoAccounts,
+  demoUsernames,
   upgradeDemoSchema,
   usernames,
 } from './database.mjs';
@@ -73,7 +73,7 @@ async function readConfig() {
     config.dbPort === config.httpPort ||
     !['admin', 'owner', 'runtime', 'browser', 'control'].every((key) => validSecret(config[key])) ||
     !usernames.every((name) => validSecret(config.users?.[name])) ||
-    !Object.keys(stationAccounts).every(
+    !demoUsernames.every(
       (name) => config.users?.[name] === undefined || validSecret(config.users[name]),
     )
   )
@@ -126,7 +126,7 @@ async function createConfig() {
     runtime: secret(),
     browser: secret(),
     control: secret(),
-    users: Object.fromEntries(usernames.map((name) => [name, secret()])),
+    users: Object.fromEntries(demoUsernames.map((name) => [name, secret()])),
   };
   const pending = join(state, 'install.pending');
   await writeFile(pending, JSON.stringify(config, null, 2) + '\n');
@@ -189,13 +189,14 @@ async function status(config) {
 }
 
 async function initialize(config, db) {
+  await ensureDemoCredentials(config);
   if (!(await exists(join(data, 'PG_VERSION')))) await db.initialize();
   try {
     await db.start();
     await provision(config);
     await writeFile(
       credentialFile,
-      usernames.map((name) => `${name}\t${config.users[name]}`).join('\r\n') + '\r\n',
+      demoUsernames.map((name) => `${name}\t${config.users[name]}`).join('\r\n') + '\r\n',
       { flag: 'w' },
     );
     await writeFile(readyFile, '1\n');
@@ -204,21 +205,22 @@ async function initialize(config, db) {
   }
 }
 
-async function upgradeDevelopment(config) {
-  const missing = Object.keys(stationAccounts).filter((name) => config.users[name] === undefined);
+async function ensureDemoCredentials(config) {
+  const missing = demoUsernames.filter((name) => config.users[name] === undefined);
   if (missing.length) {
     for (const name of missing) config.users[name] = secret();
     const pending = join(state, 'install.pending');
     await writeFile(pending, JSON.stringify(config, null, 2) + '\n');
     await rename(pending, configFile);
   }
+}
+async function upgradeDevelopment(config) {
+  await ensureDemoCredentials(config);
   await upgradeDemoSchema(config);
-  await provisionDemoStations(config);
+  await provisionDemoAccounts(config);
   await writeFile(
     credentialFile,
-    Object.keys(config.users)
-      .map((name) => `${name}\t${config.users[name]}`)
-      .join('\r\n') + '\r\n',
+    demoUsernames.map((name) => `${name}\t${config.users[name]}`).join('\r\n') + '\r\n',
   );
 }
 

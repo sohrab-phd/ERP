@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createServer } from 'node:net';
 import { request as httpRequest } from 'node:http';
 import type { CommandRequest, JsonObject } from '@navard/shared-kernel';
 import { compose } from '../../src/composition-root.js';
@@ -12,6 +11,7 @@ import { optionCommand, orderCommand } from './inbound-harness.js';
 import { completed, installation, receiptCommand, receiptHarness } from './receipt-harness.js';
 import { browserTestPassword } from './browser-harness.js';
 import { request } from './synthetic-command.js';
+import { availableBrowserPort } from './browser-port.js';
 
 export type Row = Record<string, unknown>;
 export const inventoryRoutes = {
@@ -47,12 +47,7 @@ export async function inventoryDiscoveryHarness(
   options: { receivingLocation?: { id: string; label: string } } = {},
 ) {
   const fixture = await productionApp(db);
-  const reservation = createServer();
-  await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve));
-  const address = reservation.address();
-  assert.ok(address && typeof address !== 'string');
-  const port = address.port;
-  await new Promise<void>((resolve) => reservation.close(() => resolve()));
+  const port = await availableBrowserPort();
   const origin = `http://127.0.0.1:${port}`;
   const secret = randomBytes(32).toString('base64url');
   const app = compose({

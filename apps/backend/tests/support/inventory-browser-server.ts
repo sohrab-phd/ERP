@@ -12,6 +12,7 @@ import {
 import { browserReceivingLocation } from './browser-harness.js';
 import { completed, installation } from './receipt-harness.js';
 import { productionCommand } from './production-harness.js';
+import { availableBrowserPort } from './browser-port.js';
 
 // Only the dedicated fixture process owns this clock. Captured cursor clocks
 // see the offset; PostgreSQL/session time and product assets stay real.
@@ -30,9 +31,10 @@ await withDatabase(async (db) => {
     response.end('<!doctype html><title>Foreign origin fixture</title>');
   });
   try {
+    const foreignPort = await availableBrowserPort();
     await new Promise<void>((resolveListen, reject) => {
       foreignServer.once('error', reject);
-      foreignServer.listen(0, '127.0.0.1', resolveListen);
+      foreignServer.listen(foreignPort, '127.0.0.1', resolveListen);
     });
     const foreignAddress = foreignServer.address();
     assert.ok(foreignAddress && typeof foreignAddress === 'object');

@@ -36,6 +36,18 @@ export const stationAccounts = {
   'demo.guillotine': 'GUILLOTINE_1M',
   'demo.angle': 'ANGLE_SHEAR',
 };
+// Dedicated synthetic roles for the accepted role-specific interfaces. Keep
+// demo.sales customer-scoped so the isolation demonstration is unchanged.
+const organizationAccounts = {
+  'demo.access': [['ACT-SEC', '']],
+  'demo.finance': [['ACT-FIN', '']],
+  'demo.invoice': [['ACT-SALES', '']],
+};
+export const demoUsernames = [
+  ...usernames,
+  ...Object.keys(organizationAccounts),
+  ...Object.keys(stationAccounts),
+];
 
 const role = { admin: 'demo_admin', owner: 'demo_owner', runtime: 'demo_runtime' };
 const database = 'navard_demo';
@@ -209,11 +221,23 @@ export async function upgradeDemoSchema(config) {
   });
 }
 
-export async function provisionDemoStations(config) {
+export async function provisionDemoAccounts(config) {
   await withPool(url(config, 'owner'), async (client) => {
     await client.query('BEGIN');
     try {
-      for (const [username, station] of Object.entries(stationAccounts)) {
+      const profiles = [
+        ...Object.entries({ ...accounts, ...organizationAccounts }).map(([username, grants]) => ({
+          username,
+          grants,
+          station: undefined,
+        })),
+        ...Object.entries(stationAccounts).map(([username, station]) => ({
+          username,
+          grants: [['ACT-OP', customer]],
+          station,
+        })),
+      ];
+      for (const { username, grants, station } of profiles) {
         const current = await client.query(
           'SELECT 1 FROM identity.account WHERE installation_id=$1 AND username=$2',
           [config.installation, username],
@@ -230,14 +254,16 @@ export async function provisionDemoStations(config) {
             await hashPassword(config.users[username]),
           ],
         );
-        await client.query(
-          `INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES ($1,$2,$1,'ACT-OP',$3)`,
-          [config.installation, account, customer],
-        );
-        await client.query(
-          'INSERT INTO identity.operator_station_grant(installation_id,authority_scope_id,account_id,station_key) VALUES ($1,$1,$2,$3)',
-          [config.installation, account, station],
-        );
+        for (const [actor, scope, disposition = false] of grants)
+          await client.query(
+            'INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope,production_disposition) VALUES ($1,$2,$1,$3,$4,$5)',
+            [config.installation, account, actor, scope, disposition],
+          );
+        if (station)
+          await client.query(
+            'INSERT INTO identity.operator_station_grant(installation_id,authority_scope_id,account_id,station_key) VALUES ($1,$1,$2,$3)',
+            [config.installation, account, station],
+          );
       }
       await client.query('COMMIT');
     } catch (error) {
@@ -274,29 +300,13 @@ export async function provision(config) {
           [i, id, displayName],
         );
       }
-      for (const [username, grants] of Object.entries(accounts)) {
-        const { rows } = await client.query(
-          'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
-          [i, username],
-        );
-        const account = rows[0]?.account_id ?? randomUUID();
-        if (!rows.length)
-          await client.query(
-            'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) VALUES ($1,$2,$3,$4,$5)',
-            [i, account, randomUUID(), username, await hashPassword(config.users[username])],
-          );
-        for (const [actor, scope, disposition = false] of grants)
-          await client.query(
-            'INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope,production_disposition) VALUES ($1,$2,$1,$3,$4,$5) ON CONFLICT DO NOTHING',
-            [i, account, actor, scope, disposition],
-          );
-      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
     }
   });
+  await provisionDemoAccounts(config);
   const app = application(config);
   try {
     const { token } = await app.identity.login('demo.purchase', config.users['demo.purchase']);

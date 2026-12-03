@@ -3,16 +3,128 @@ id: PLAN-ERP-CURRENT-ASSESSMENT-001
 title: ERP current state and next development recommendation
 phase: 12-implementation-planning
 status: in_review
-version: 1.10.3
+version: 1.11.0
 owners: [delivery-lead, chief-solution-architect]
 depends_on: [APR-057, APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, TOOL-UIUX-001, APR-049, APR-047, APR-046, APR-045, APR-039, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, AUDIT-INBOUND-001]
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-03
 approval: null
 ---
 
 # ارزیابی وضعیت واقعی ERP و پیشنهاد گام بعد
 
-## Current P5a accepted; P5b discovery and detailed planning authorized
+## P3 software readiness verification — 2026-12-03
+
+The Owner's post-demo roadmap resumption and subsequent P3 verification direction
+supersede the historical scope statements below. Administration (`74609c6`),
+Purchasing evidence (`3de9093`) and Invoice evidence (`0362a58`) are implemented
+and locally committed. This records technical delivery, not factory UAT, formal
+Owner acceptance of the combined candidate, or permission to deploy/start P3.
+
+The bounded readiness increment reuses the accepted application and runtime:
+fresh synthetic portable setup now provisions personal station grants and separate
+organization-scoped Administration, Finance-read and Sales-evidence accounts;
+customer Sales remains scoped. Repeat installation preserves existing identities
+and credentials. The unpacked staging mode validates exact payload/runtime hashes
+without generating a ZIP or release sidecar. PostgreSQL18.6 dump/restore binaries
+are included. Existing initialized portable installations are not silently upgraded.
+
+`tools/test/backup-restore.mjs` performs a guarded native custom-format dump and
+transactional restore only in the explicitly acknowledged disposable local test
+database. It compares all application-table counts and fingerprints, original
+command outcomes/audits, source genealogy and Ledger/Balance; checks default
+command-admission fencing, explicit synthetic same-key replay and runtime history
+immutability. It is a test drill, not a factory backup service or cutover command.
+Initial data/replay receipt:
+`artifacts/tests/backup-restore/20261203131948273/report.json`. Its PASS is
+superseded for readiness: subsequent regression identified restored function ACL
+drift after `--no-acl`. The corrected drill preserves native ACLs without
+GRANT-only reconstruction and compares owners, effective permissions, explicit
+NULL/default markers, column grants, routine security/search-path settings and
+default ACLs before authentication. Corrected receipt
+`artifacts/tests/backup-restore/20261203141216933/report.json` — PASS, including
+649 catalog objects and explicit denied PUBLIC helper execution. The original
+receipt and an intermediate empty-ACL comparison failure remain diagnostic evidence.
+The post-restore migration dry-run reports no pending migrations (29 applied).
+
+The reviewed security patch changes only the existing transitive development
+dependency cross-spawn7.0.6 to7.1.0, addressing
+[GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+Post-patch audit receipts report zero high/critical findings and zero runtime
+advisories. Nine moderate development-tool paths remain, associated with
+minimatch advisories; controlled repository globs have no ERP request path.
+They remain nonblocking tooling maintenance, not cleared findings. Direct package
+and runtime pins are unchanged.
+
+### Local evidence and limits
+
+- Final build, pinned-runtime preflight, formatting, lint, import boundaries and
+  all445 unit tests passed. Complete mandatory PostgreSQL regression passed
+  **486/486, zero failures/cancellations/skips**, from the beginning on the
+  corrected candidate. Receipt: `artifacts/tests/p3-readiness/postgresql-full-final.log`.
+  The earlier completed486-test run had484 passed/two failed (none skipped).
+  Diagnostics identified restored function ACL drift and an ephemeral browser
+  fixture port blocked by Fetch before login. Both fixes passed independent
+  review and all17 affected-file tests before the complete passing rerun. Browser
+  fixtures now reserve available private-range ports with bounded address-collision
+  retry. The failed run is retained as
+  `artifacts/tests/p3-readiness/postgresql-full-before-acl-port-fixes.log`.
+- All seven actual Chromium runners passed: integrated Sales/Planning/MES closure,
+  genealogy, Administration, Purchasing evidence, Invoice evidence, Inventory
+  (25 checks) and Shipping (12 checks). Native receipts are indexed in
+  `artifacts/tests/p3-readiness/chromium/final-summary.json`. Older Inventory and
+  Shipping runners contained obsolete form/checkbox selectors; corrections target
+  the current explicit controls and retain command, stock, recovery and privacy
+  assertions. Shipping additionally checks both the actual receiving write
+  fieldset and its native review button remain disabled during unresolved work.
+  Original failed browser receipts are retained separately.
+- The unpublished staged directory passed the full isolated portable rehearsal:
+  install/repair, current roles, actual Chromium receipt through Sales/Planning/
+  personal MES execution/manager closure, accepted-response recovery, restart,
+  immediate database-stop recovery, deterministic reset and uninstall/reinstall.
+  Final receipt: `artifacts/tests/p3-readiness/package/package-proof-0Rh9zR/package-proof.json`.
+  `cleanMachine:false`: this is a fresh profile on the development host, not
+  external clean-Windows qualification. No new distribution ZIP was produced.
+- Independent engineering/security/database/test source reviews passed for the
+  readiness changes; corrected backup receipt QA and final combined technical,
+  security, database and QA evidence acceptance passed with all required findings
+  closed. This is engineering verification, not factory/Owner pilot sign-off. The PostgreSQL
+  source/compiled snapshot comprises1303 hashed files, digest
+  `42b08caca1c5a97a9a04f3e4b1b16b3758a2e161f5ad6892bee3cbe16a486825`,
+  based on `0362a58` plus the reviewed readiness diff. Hashes and the Owner hooks
+  hash were verified unchanged after full regression. The final candidate digest
+  is `5b636164f60be87b89e51a5c9a8fdd09434c5a119a17a30bce43c03682ceb821`.
+  Only `tools/test/p4a-chromium.mjs` and `tools/test/p4d-chromium.mjs` changed
+  afterward for the obsolete browser selectors; all application/compiled/SQL/unit/
+  PostgreSQL inputs stayed byte-identical. Independent comparison and affected
+  browser reruns establish this binding to the passing PostgreSQL inputs. Alignment
+  receipt: `artifacts/tests/p3-readiness/postgresql-final-alignment.json`.
+  Staged source/runtime
+  alignment was independently reviewed; two declaration files differ only in
+  equivalent type-member ordering. Hosted CI was not executed.
+
+The software candidate and these isolated readiness prerequisites are technically
+verified. This does **not** close the factory prerequisites or authorize P3.
+
+### Remaining prerequisites to a controlled factory pilot
+
+| Category | Exact remaining prerequisite |
+| --- | --- |
+| External verification | Clean Windows machine qualification with approved current packaging; same-host isolated profile evidence does not close it. |
+| Deployment performance | P4a's representative migration-wide write-overhead gate remains OPEN; pre-0019 comparison and a representative workload are still required. Synthetic functional tests do not establish factory capacity. |
+| Factory configuration | Actual host/TLS endpoint and certificates, process supervision/restart, restricted database roles/secrets, stable installation identity, browser origin/session secret and receiving location; validate them on the authorized target. Current production config requires loopback behind TLS and HTTPS browser origin. |
+| Factory recovery | Implement and demonstrate the [accepted OQ-016](../00-governance/registers/OPEN_QUESTIONS.md#oq-016--recovery-objectives-and-retention) RPO≤60minutes/RTO≤8hours, daily PostgreSQL backups, offsite protected copy and completion monitoring; confirm responsible personnel, retention days/product, actual host restore rehearsal and reconciliation of any acknowledged work absent from a restored backup. Daily backup alone does not demonstrate the one-hour RPO. Keep command admission fenced until reconciliation is authorized and complete. |
+| Factory personnel/data | Confirm named personnel's actual account/role/customer/station mappings, warehouse locations and approved opening/master data; train users and confirm support, stop/resume and incident responsibilities. Never load synthetic demo accounts/data into the factory. |
+| Owner/factory authorization | Combined software review, factory UAT/sign-off and explicit deployment/pilot authorization. No remote push, factory DB initialization, factory migration or live operation has occurred in this work. |
+
+OQ-012 payment posting/settlement remains blocked on the
+[single canonical list of unresolved commercial/payment decisions](../00-governance/registers/OPEN_QUESTIONS.md#what-the-factory-has-not-specified-about-customer-payment).
+Existing deposit, instrument and commercial-credit requirements and Sales invoice
+responsibility are recognized. Invoice/document evidence is separate from monetary
+posting. No payment posting, instrument clearance, customer credit or automatic
+commercial closure is authorized or implemented by this increment. Any pilot
+requiring those behaviors must wait for approved policy and implementation.
+
+## Historical P5a accepted; P5b discovery and detailed planning authorized
 
 **P5a SOFTWARE ACCEPTED BY OWNER on 2026-11-17; NOT DEPLOYED.** The actual
 Owner issued **OWNER DIRECTIVE — FORMAL P5a SOFTWARE ACCEPTANCE AND NEXT-PHASE

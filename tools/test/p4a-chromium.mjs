@@ -864,7 +864,7 @@ try {
       await value(await field('unitWeightKg-'), '13');
       await click('#' + (await field('accept-confirmed-')));
       await click('#' + (await field('accept-unordered-')));
-      await click('#receiving-panel form:last-of-type button[type=submit]');
+      await click('#receive-review');
       await until(
         () => cdp.evaluate("!!document.getElementById('confirm-receiving')"),
         'P2 review was not reachable',

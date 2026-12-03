@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import type { OutgoingHttpHeaders, OutgoingHttpHeader } from 'node:http';
 import { compose } from '../../src/composition-root.js';
 import type { DatabaseFixture } from './database-fixture.js';
 import { installation, operators } from './receipt-harness.js';
+import { availableBrowserPort } from './browser-port.js';
 export const browserTestPassword = 'synthetic receipt individual password';
 export type BrowserRole = 'ACT-PROC' | 'ACT-WH' | 'ACT-SEC' | 'ACT-CUST';
 export const browserReceivingLocation = {
@@ -17,12 +17,7 @@ export async function browserHarness(db: DatabaseFixture, fixedPort?: number) {
     'UPDATE identity.role_grant SET authority_scope_id=$1 WHERE installation_id=$1',
     [installation],
   );
-  const reservation = createServer();
-  await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve));
-  const address = reservation.address();
-  assert.ok(address && typeof address !== 'string');
-  const port = fixedPort ?? address.port;
-  await new Promise<void>((resolve) => reservation.close(() => resolve()));
+  const port = fixedPort ?? (await availableBrowserPort());
   const origin = `http://127.0.0.1:${port}`;
   const config = {
     nodeEnv: 'test' as const,

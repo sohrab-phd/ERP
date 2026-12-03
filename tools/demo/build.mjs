@@ -12,7 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -21,13 +21,14 @@ if (
   process.platform !== 'win32' ||
   process.arch !== 'x64' ||
   ![4, 5].includes(argv.length) ||
-  (argv[4] && argv[4] !== '--candidate')
+  (argv[4] && !['--candidate', '--stage-only'].includes(argv[4]))
 )
   throw new Error(
-    'Use: node tools/demo/build.mjs NODE_ZIP PG_ZIP NPM_CACHE LICENSED_VC143_REDIST_DIR [--candidate]',
+    'Use: node tools/demo/build.mjs NODE_ZIP PG_ZIP NPM_CACHE LICENSED_VC143_REDIST_DIR [--candidate|--stage-only]',
   );
 const [nodeZip, pgZip, cache, vcDir] = argv.slice(0, 4).map((path) => resolve(path));
-const candidate = argv[4] === '--candidate';
+const stageOnly = argv[4] === '--stage-only';
+const candidate = argv[4] === '--candidate' || stageOnly;
 const nodeVersion = '24.21.0';
 const demoVersion = '0.1.0-demo.1';
 const pins = {
@@ -168,7 +169,10 @@ for (const [file, hash] of Object.entries(pins.visualCpp.files))
 
 const output = join(root, 'artifacts', 'tests', 'factory-demo', 'release');
 await mkdir(output, { recursive: true });
-const scratch = await mkdtemp(join(await realpath(output), 'build-'));
+const outputRoot = await realpath(output);
+if (!outputRoot.toLowerCase().startsWith(root.toLowerCase() + sep))
+  throw new Error('Refusing package staging outside the workspace.');
+const scratch = await mkdtemp(join(outputRoot, 'build-'));
 const source = join(scratch, 'source');
 const packageDir = join(scratch, 'package');
 const runtime = join(scratch, 'runtime');
@@ -212,7 +216,7 @@ try {
   const env = { ...process.env, PATH: nodeDirectory + ';' + process.env.PATH };
   const install = [
     'ci',
-    '--prefer-offline',
+    stageOnly ? '--offline' : '--prefer-offline',
     '--ignore-scripts',
     '--no-audit',
     '--no-fund',
@@ -255,7 +259,7 @@ try {
 
   const pgEntries = (await work(tar, ['-tf', pgZip], { capture: true })).split(/\r?\n/u);
   const pgFiles = pgEntries.filter((path) =>
-    /^pgsql\/(?:bin\/(?:postgres|initdb|pg_ctl)\.exe|bin\/(?!wx|testplug)[^/]+\.dll|lib\/[^/]+\.dll|share\/.+|server_license\.txt|commandlinetools_3rd_party_licenses\.txt)$/u.test(
+    /^pgsql\/(?:bin\/(?:postgres|initdb|pg_ctl|pg_dump|pg_restore)\.exe|bin\/(?!wx|testplug)[^/]+\.dll|lib\/[^/]+\.dll|share\/.+|server_license\.txt|commandlinetools_3rd_party_licenses\.txt)$/u.test(
       path,
     ),
   );
@@ -273,6 +277,13 @@ try {
   const postgres = join(packageDir, 'runtime/postgres/bin/postgres.exe');
   if ((await work(postgres, ['--version'], { capture: true })) !== 'postgres (PostgreSQL) 18.6')
     throw new Error('Bundled PostgreSQL version differs from the freeze.');
+  for (const name of ['pg_dump', 'pg_restore'])
+    if (
+      (await work(join(packageDir, 'runtime/postgres/bin', name + '.exe'), ['--version'], {
+        capture: true,
+      })) !== `${name} (PostgreSQL) 18.6`
+    )
+      throw new Error('Bundled backup tool version differs from the freeze.');
   for (const file of guides) await copy(source, packageDir, guideDirectory + '/' + file, file);
   for (const [name, action] of Object.entries({
     'Install-Demo': 'install',
@@ -308,6 +319,7 @@ try {
         target: 'windows-x64',
         sourceCommit: candidate ? null : commit,
         candidateBase: candidate ? commit : null,
+        stagedOnly: stageOnly,
         runtimes: pins,
         source: sourceHashes,
         payload,
@@ -316,16 +328,24 @@ try {
       2,
     ) + '\n',
   );
-  const zipPaths = join(scratch, 'package-files.txt');
-  await writeFile(zipPaths, (await files(packageDir)).join('\n') + '\n');
-  const zip = join(scratch, archiveName);
-  await zipFiles(packageDir, zipPaths, zip);
-  const hash = await digest(zip);
-  const sidecar = archiveName + '.sha256';
-  await writeFile(join(scratch, sidecar), `${hash}  ${archiveName}\n`);
-  await rename(zip, join(output, archiveName));
-  await rename(join(scratch, sidecar), join(output, sidecar));
-  console.log(`${join(output, archiveName)}\nSHA-256 ${hash}`);
+  if (stageOnly) {
+    const staged = join(outputRoot, `stage-${commit.slice(0, 12)}-${basename(scratch).slice(6)}`);
+    if ((await realpath(dirname(packageDir))) !== scratch || dirname(staged) !== outputRoot)
+      throw new Error('Refusing redirected package staging.');
+    await rename(packageDir, staged);
+    console.log(`STAGED_ONLY ${staged}\nNo ZIP or release sidecar was generated.`);
+  } else {
+    const zipPaths = join(scratch, 'package-files.txt');
+    await writeFile(zipPaths, (await files(packageDir)).join('\n') + '\n');
+    const zip = join(scratch, archiveName);
+    await zipFiles(packageDir, zipPaths, zip);
+    const hash = await digest(zip);
+    const sidecar = archiveName + '.sha256';
+    await writeFile(join(scratch, sidecar), `${hash}  ${archiveName}\n`);
+    await rename(zip, join(output, archiveName));
+    await rename(join(scratch, sidecar), join(output, sidecar));
+    console.log(`${join(output, archiveName)}\nSHA-256 ${hash}`);
+  }
 } finally {
   await removeScratch(scratch);
 }

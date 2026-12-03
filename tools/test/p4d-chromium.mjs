@@ -655,7 +655,7 @@ async function runChromium() {
           await a.text('انتخاب محموله برای افزودن این بسته');
           await a.idle();
           await a.text('افزودن بسته به ' + shipment);
-          await a.waitFor(a.confirmRegion + ' input');
+          await a.waitFor(a.confirmRegion + ' button[type=button]');
           assert.ok(
             await cdp.evaluate(
               `document.querySelector(${JSON.stringify(a.confirmRegion)}).innerText.includes(${JSON.stringify(shipment)})`,
@@ -1024,7 +1024,6 @@ async function runChromium() {
             await a.select(refs.recovery.unitId);
             await a.prepare('DraftPackage');
             await cdp.evaluate("window.__p4dChecks.arm('/shipping/v1/commands')");
-            await a.click(a.confirmRegion + ' input');
             await a.text('تأیید نهایی ساخت بسته', a.confirmRegion);
             await until(
               () => cdp.evaluate('window.__p4dChecks.reached()'),
@@ -1051,10 +1050,15 @@ async function runChromium() {
             await a.value('#role', 'ACT-WH', 'change');
             await a.waitFor('#show-receive');
             await a.click('#show-receive');
+            await a.waitFor('#receiving-panel .receive-fields');
             assert.equal(
               await cdp.evaluate(
-                "document.querySelector('#receiving-panel form:last-of-type fieldset')?.disabled",
+                "document.querySelector('#receiving-panel .receive-fields').disabled",
               ),
+              true,
+            );
+            assert.equal(
+              await cdp.evaluate("document.querySelector('#receive-review').matches(':disabled')"),
               true,
             );
             await a.click('#logout');
