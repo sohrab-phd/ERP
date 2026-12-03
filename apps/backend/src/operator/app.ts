@@ -34,6 +34,7 @@ import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js'
 import { createSales } from './sales.js';
 import { createAdministration, createPasswordChange } from './administration.js';
 import { createPurchaseEvidence } from './purchase-evidence.js';
+import { createInvoiceEvidence } from './invoice-evidence.js';
 import { createReservation } from './reservation.js';
 import {
   openReservationIntent,
@@ -49,7 +50,8 @@ import {
   type SalesIntent,
 } from './sales-intent.js';
 
-type Role = 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES' | 'ACT-SHIP' | 'ACT-PLAN' | 'ACT-OP' | 'ACT-SEC';
+type Role =
+  'ACT-PROC' | 'ACT-WH' | 'ACT-SALES' | 'ACT-SHIP' | 'ACT-PLAN' | 'ACT-OP' | 'ACT-SEC' | 'ACT-FIN';
 type Kind = 'MATERIAL_TYPE' | 'QUALITY_GRADE' | 'COLOR';
 interface Self {
   accountId: string;
@@ -143,6 +145,7 @@ let genealogyView: ReturnType<typeof createGenealogy> | undefined;
 let administrationView: ReturnType<typeof createAdministration> | undefined;
 let passwordView: ReturnType<typeof createPasswordChange> | undefined;
 let purchaseEvidenceView: ReturnType<typeof createPurchaseEvidence> | undefined;
+let invoiceEvidenceView: ReturnType<typeof createInvoiceEvidence> | undefined;
 let genealogySeed: TraceSeed | undefined;
 let genealogyReturn = 'inventory-panel';
 let genealogyCustomerLabel: { customerId: string; label: string } | undefined;
@@ -197,6 +200,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  invoiceEvidenceView?.clear();
+  invoiceEvidenceView = undefined;
   purchaseEvidenceView?.clear();
   purchaseEvidenceView = undefined;
   administrationView?.clear();
@@ -560,8 +565,10 @@ function updateControls() {
   show('show-administration', canAdminister());
   show('show-purchase-evidence', operationalIntake() && role === 'ACT-PROC');
   purchaseEvidenceView?.update();
-  show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
-  show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
+  show('show-invoice-evidence', canInvoiceEvidence());
+  invoiceEvidenceView?.update();
+  show('show-sales', self?.browser.hasCustomerSales === true && role === 'ACT-SALES');
+  show('show-reservation', self?.browser.hasCustomerSales === true && role === 'ACT-SALES');
   show('show-shipping', permissions().has('ACT-SHIP') && role === 'ACT-SHIP');
   executionView?.update();
   show('show-execution', (role === 'ACT-OP' || role === 'ACT-PLAN') && permissions().has(role));
@@ -647,12 +654,19 @@ function updateControls() {
   const command = visible
     ? (JSON.parse(visible.body) as {
         target: { id: string };
-        payload: { orderReference?: string; label?: string; waybills?: { reference: string }[] };
+        payload: {
+          orderReference?: string;
+          label?: string;
+          purchaseDocumentReference?: string;
+          proformaReference?: string;
+          invoiceDocumentReference?: string;
+          waybills?: { reference: string }[];
+        };
       })
     : undefined;
   el('recovery-reference').textContent =
     command && !approvalPending
-      ? `${command.payload.orderReference ?? command.payload.label ?? command.payload.waybills?.[0]?.reference ?? ''} · ${command.target.id}`
+      ? `${command.payload.orderReference ?? command.payload.label ?? command.payload.purchaseDocumentReference ?? command.payload.proformaReference ?? command.payload.invoiceDocumentReference ?? command.payload.waybills?.[0]?.reference ?? ''} · ${command.target.id}`
       : '';
 }
 function storedIntentPresent(): boolean {
@@ -695,6 +709,7 @@ function legacyRecoveryAllowed(): boolean {
     pending.accountId === self.accountId &&
     pending.personId === self.personId &&
     role === pending.role &&
+    (pending.path !== '/finance/invoice-evidence' || canWriteInvoiceEvidence()) &&
     permissions().has(pending.role)
   );
 }
@@ -1006,7 +1021,9 @@ async function session() {
                   ? 'انبار'
                   : r === 'ACT-SEC'
                     ? 'مدیریت دسترسی و ممیزی'
-                    : 'فروش',
+                    : r === 'ACT-FIN'
+                      ? 'مالی'
+                      : 'فروش',
       );
       o.value = r;
       return o;
@@ -1015,7 +1032,7 @@ async function session() {
   if (!roles.includes(role)) role = roles[0] ?? 'ACT-PROC';
   el<HTMLSelectElement>('role').value = role;
   el('identity').textContent =
-    `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : r === 'ACT-SEC' ? 'ردیابی و ممیزی' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
+    `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : r === 'ACT-SEC' ? 'مدیریت دسترسی و ممیزی' : r === 'ACT-FIN' ? 'مالی' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
   show('login-panel', false);
   show('logout', true);
   show('show-password', true);
@@ -1032,7 +1049,9 @@ async function session() {
   }
   if (!el('lines').children.length) addLine();
   updateControls();
-  if (role === 'ACT-SALES') navigate('sales-panel');
+  if (role === 'ACT-SALES')
+    navigate(self?.browser.hasCustomerSales ? 'sales-panel' : 'invoice-evidence-panel');
+  if (role === 'ACT-FIN') navigate('invoice-evidence-panel');
   if (role === 'ACT-SHIP') navigate('shipping-panel');
   if (role === 'ACT-PLAN') navigate('production-panel');
   if (role === 'ACT-OP') navigate('execution-panel');
@@ -1066,11 +1085,28 @@ function canAdminister() {
     !checkLocalExpiry()
   );
 }
+function canWriteInvoiceEvidence() {
+  return (
+    !!self &&
+    role === 'ACT-SALES' &&
+    self.grants.some((g) => g.actorRole === 'ACT-SALES') &&
+    !checkLocalExpiry()
+  );
+}
+function canInvoiceEvidence() {
+  return (
+    !!self &&
+    (role === 'ACT-SALES' || role === 'ACT-FIN') &&
+    self.grants.some((g) => g.actorRole === role) &&
+    !checkLocalExpiry()
+  );
+}
 function navigate(panel: string, userNavigation = false) {
   if (
     userNavigation &&
     ((administrationView && !administrationView.canLeave()) ||
       (purchaseEvidenceView && !purchaseEvidenceView.canLeave()) ||
+      (invoiceEvidenceView && !invoiceEvidenceView.canLeave()) ||
       (salesView && !salesView.canLeave()) ||
       (reservationView && !reservationView.canLeave()) ||
       (shippingView && !shippingView.canLeave()) ||
@@ -1084,6 +1120,7 @@ function navigate(panel: string, userNavigation = false) {
   inventoryView?.hide();
   if (panel !== 'genealogy-panel') genealogyView?.hide();
   if (panel !== 'purchase-evidence-panel') purchaseEvidenceView?.hide();
+  if (panel !== 'invoice-evidence-panel') invoiceEvidenceView?.hide();
   if (panel !== 'administration-panel') {
     administrationView?.clear();
     administrationView = undefined;
@@ -1120,6 +1157,7 @@ function navigate(panel: string, userNavigation = false) {
     'execution-panel',
     'administration-panel',
     'purchase-evidence-panel',
+    'invoice-evidence-panel',
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
@@ -1146,6 +1184,13 @@ function navigate(panel: string, userNavigation = false) {
     }
     ensurePurchaseEvidence().show();
   }
+  if (panel === 'invoice-evidence-panel') {
+    if (!canInvoiceEvidence()) {
+      show(panel, false);
+      return;
+    }
+    ensureInvoiceEvidence().show();
+  }
   if (panel === 'genealogy-panel') {
     if (!self || !traceScopes().length) {
       show(panel, false);
@@ -1171,7 +1216,7 @@ function navigate(panel: string, userNavigation = false) {
       salesCustomer = undefined;
       epoch++;
     }
-    if (role !== 'ACT-SALES' || !permissions().has('ACT-SALES') || !self) {
+    if (role !== 'ACT-SALES' || !self?.browser.hasCustomerSales) {
       show(panel, false);
       return;
     }
@@ -1184,14 +1229,17 @@ function navigate(panel: string, userNavigation = false) {
       salesCustomer = undefined;
       epoch++;
     }
-    if (role !== 'ACT-SALES' || !permissions().has('ACT-SALES') || !self) {
+    if (role !== 'ACT-SALES' || !self?.browser.hasCustomerSales) {
       show(panel, false);
       return;
     }
     salesView ??= createSales({
       root: el('sales-panel'),
       canUse: () =>
-        !!self && role === 'ACT-SALES' && permissions().has('ACT-SALES') && !checkLocalExpiry(),
+        !!self &&
+        role === 'ACT-SALES' &&
+        self.browser.hasCustomerSales === true &&
+        !checkLocalExpiry(),
       writeBlocked,
       api: <T>(path: string, body: object, customerId: string | undefined, signal: AbortSignal) =>
         api<T>(path, body, 'ACT-SALES', signal, customerId),
@@ -1214,6 +1262,15 @@ function navigate(panel: string, userNavigation = false) {
           ? salesPending.body
           : undefined,
       readError: salesReadError,
+      ...(canWriteInvoiceEvidence()
+        ? {
+            invoice: (orderId: string, customerId: string) => {
+              if (!canWriteInvoiceEvidence()) return;
+              navigate('invoice-evidence-panel', true);
+              ensureInvoiceEvidence().prefill(orderId, customerId);
+            },
+          }
+        : {}),
       reservation: (customer, orderId) => {
         navigate('reservation-panel');
         ensureReservation().showForOrder(customer, orderId);
@@ -1911,6 +1968,15 @@ async function dispatchPending() {
         if (error instanceof Stale) throw error;
         throw new DocumentaryReadbackError();
       }
+    } else if (intent.path === '/finance/invoice-evidence') {
+      documentaryAccepted = true;
+      navigate('invoice-evidence-panel');
+      try {
+        await ensureInvoiceEvidence().showRecord(command.target.id);
+      } catch (error) {
+        if (error instanceof Stale) throw error;
+        throw new DocumentaryReadbackError();
+      }
     } else if (intent.path === '/purchasing/receiving/confirm') {
       receivingAccepted = true;
       await readArrival(command.target.id, () => {
@@ -1978,7 +2044,9 @@ async function dispatchPending() {
         message(
           ['/purchasing/purchases', '/purchasing/proformas'].includes(intent.path)
             ? purchaseEvidenceError(error)
-            : errorText(error),
+            : intent.path === '/finance/invoice-evidence'
+              ? invoiceEvidenceError(error)
+              : errorText(error),
           'error',
         );
       sessionStorage.removeItem(pendingSlot);
@@ -2002,8 +2070,11 @@ async function dispatchPending() {
   }
 }
 async function startCommand(path: string, body: string) {
-  if (writeBlocked() || (role !== 'ACT-PROC' && role !== 'ACT-WH') || !self?.browser.recoveryKey)
+  if (writeBlocked() || !self?.browser.recoveryKey) return;
+  if (role !== 'ACT-PROC' && role !== 'ACT-WH' && role !== 'ACT-SALES') return;
+  if (role === 'ACT-SALES' && (path !== '/finance/invoice-evidence' || !canWriteInvoiceEvidence()))
     return;
+  if (path === '/finance/invoice-evidence' && role !== 'ACT-SALES') return;
   const actor = self,
     generation = epoch;
   busy = true;
@@ -2062,6 +2133,36 @@ function purchaseEvidenceError(error: unknown): string {
   if (error.status === 400 || error.status === 422)
     return 'ثبت سند پذیرفته نشد. مرجع سند، شرح مواد، طول متن و تاریخ واقعی میلادی YYYY-MM-DD را بررسی کنید.';
   return errorText(error);
+}
+function invoiceEvidenceError(error: unknown): string {
+  if (!(error instanceof ApiError)) return errorText(error);
+  if (error.status === 409 || error.outcome?.result?.family === 'GUARD_CONFLICT')
+    return 'هویت یا مشخصات این شاهد با ثبت قبلی تعارض دارد. سند قطعی را با همان شناسه بازیابی کنید.';
+  if (error.outcome?.result?.family === 'GUARD_IDEMPOTENT_DUP')
+    return 'این شناسهٔ شاهد قبلاً ثبت شده است. شاهد موجود را بازیابی کنید.';
+  if (error.status === 400 || error.status === 422)
+    return 'ثبت شاهد پذیرفته نشد. مرجع صورتحساب، تاریخ میلادی و تطابق شناسهٔ سفارش و مشتری را بررسی کنید.';
+  return errorText(error);
+}
+function ensureInvoiceEvidence() {
+  invoiceEvidenceView ??= createInvoiceEvidence({
+    root: el('invoice-evidence-panel'),
+    canUse: canInvoiceEvidence,
+    canWrite: canWriteInvoiceEvidence,
+    writeBlocked,
+    api: <T>(path: string, signal: AbortSignal) => api<T>(path, undefined, role, signal),
+    command: async (body) => {
+      let accepted: boolean | undefined;
+      try {
+        accepted = await startCommand('/finance/invoice-evidence', body);
+      } catch (error) {
+        if (!(error instanceof Stale)) message(invoiceEvidenceError(error), 'error');
+        throw error;
+      }
+      if (accepted !== true) throw new Error('Invoice evidence not accepted');
+    },
+  });
+  return invoiceEvidenceView;
 }
 function salesReadError(error: unknown): string {
   if (!(error instanceof ApiError) || error.status >= 500)
@@ -2918,6 +3019,7 @@ for (const [id, panel] of [
   ['show-genealogy', 'genealogy-panel'],
   ['show-administration', 'administration-panel'],
   ['show-purchase-evidence', 'purchase-evidence-panel'],
+  ['show-invoice-evidence', 'invoice-evidence-panel'],
   ['show-sales', 'sales-panel'],
   ['show-reservation', 'reservation-panel'],
   ['show-shipping', 'shipping-panel'],
@@ -2932,6 +3034,7 @@ el('role').addEventListener('change', () => {
   if (
     (administrationView && !administrationView.canLeave()) ||
     (purchaseEvidenceView && !purchaseEvidenceView.canLeave()) ||
+    (invoiceEvidenceView && !invoiceEvidenceView.canLeave()) ||
     (salesView && !salesView.canLeave()) ||
     (reservationView && !reservationView.canLeave()) ||
     (shippingView && !shippingView.canLeave()) ||
@@ -2958,8 +3061,12 @@ el('role').addEventListener('change', () => {
             : role === 'ACT-SHIP'
               ? 'shipping-panel'
               : role === 'ACT-SALES'
-                ? 'sales-panel'
-                : 'lookup-panel',
+                ? self?.browser.hasCustomerSales
+                  ? 'sales-panel'
+                  : 'invoice-evidence-panel'
+                : role === 'ACT-FIN'
+                  ? 'invoice-evidence-panel'
+                  : 'lookup-panel',
   );
   updateControls();
   if (operationalIntake())

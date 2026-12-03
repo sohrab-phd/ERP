@@ -1,7 +1,7 @@
 export interface Intent {
   accountId: string;
   personId: string;
-  role: 'ACT-PROC' | 'ACT-WH';
+  role: 'ACT-PROC' | 'ACT-WH' | 'ACT-SALES';
   path: string;
   body: string;
 }
@@ -49,14 +49,17 @@ export async function openIntent(value: string, secret: string): Promise<Intent>
   if (
     typeof intent.accountId !== 'string' ||
     typeof intent.personId !== 'string' ||
-    !['ACT-PROC', 'ACT-WH'].includes(intent.role) ||
+    !['ACT-PROC', 'ACT-WH', 'ACT-SALES'].includes(intent.role) ||
     ![
       '/purchasing/operational-orders',
       '/purchasing/inbound-catalogues',
       '/purchasing/receiving/confirm',
       '/purchasing/purchases',
       '/purchasing/proformas',
+      '/finance/invoice-evidence',
     ].includes(intent.path) ||
+    (intent.role === 'ACT-SALES' && intent.path !== '/finance/invoice-evidence') ||
+    (intent.path === '/finance/invoice-evidence' && intent.role !== 'ACT-SALES') ||
     (intent.path === '/purchasing/receiving/confirm' && intent.role !== 'ACT-WH') ||
     (['/purchasing/purchases', '/purchasing/proformas'].includes(intent.path) &&
       intent.role !== 'ACT-PROC') ||

@@ -20,6 +20,7 @@
 }
 #administration-panel,
 #purchase-evidence-panel,
+#invoice-evidence-panel,
 #password-dialog {
   overflow-wrap: anywhere;
   min-inline-size: 0;
@@ -33,11 +34,13 @@
 }
 #administration-panel fieldset,
 #purchase-evidence-panel fieldset,
+#invoice-evidence-panel fieldset,
 #password-dialog fieldset {
   min-inline-size: 0;
 }
 #administration-panel form,
 #purchase-evidence-panel form,
+#invoice-evidence-panel form,
 #password-dialog form {
   display: grid;
   gap: 1rem;
@@ -45,6 +48,7 @@
 }
 #administration-panel label,
 #purchase-evidence-panel label,
+#invoice-evidence-panel label,
 #password-dialog label {
   display: flex;
   flex-direction: column;
@@ -52,6 +56,7 @@
 }
 #administration-panel input,
 #purchase-evidence-panel input,
+#invoice-evidence-panel input,
 #purchase-evidence-panel textarea,
 #purchase-evidence-panel select,
 #administration-panel select,

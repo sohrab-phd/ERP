@@ -79,10 +79,14 @@ try {
       );
 
       await cdp.evaluate(
-        `(()=>{const original=fetch.bind(window);window.fetch=async(path,init)=>{const response=await original(path,init);if(String(path)==='/ui-api/purchasing/purchases'){window.fetch=original;await response.text();throw new TypeError('Controlled committed purchase reply loss');}return response;};})()`,
+        `(()=>{const original=fetch.bind(window);window.fetch=async(path,init)=>{const response=await original(path,init);if(String(path)==='/ui-api/purchasing/purchases'){window.fetch=original;const outcome=await response.json();if(response.status!==200||outcome.status!=='completed'||outcome.result?.outcome!=='accepted')throw new Error('Expected accepted purchase before controlled reply loss');window.__purchaseReplyLost=true;throw new TypeError('Controlled committed purchase reply loss');}return response;};})()`,
       );
       await fill('PURCHASE-CHROMIUM-LOST');
       await confirm();
+      await p5aUntil(
+        () => cdp.evaluate('window.__purchaseReplyLost === true'),
+        'Expected lost reply after actual purchase COMMIT',
+      );
       await a.wait('#recovery');
       assert.equal(
         await cdp.evaluate(

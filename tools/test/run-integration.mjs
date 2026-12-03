@@ -28,6 +28,7 @@ const files = [
   'purchase-browser',
   'invoice-evidence',
   'invoice-evidence-http',
+  'invoice-browser',
   'receipt-http',
   'sales',
   'sales-http',

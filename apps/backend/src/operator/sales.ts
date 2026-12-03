@@ -183,6 +183,7 @@ export interface SalesDependencies {
   customerChanged(customerId?: string): boolean | void;
   readError?(error: unknown): string;
   reservation?(customer: { customerId: string; displayName: string }, orderId: string): void;
+  invoice?(orderId: string, customerId: string): void;
   trace?(seed: {
     kind: 'SALES_ORDER';
     id: string;
@@ -1154,6 +1155,18 @@ export function createSales(deps: SalesDependencies) {
       section.append(group);
     }
   }
+  function invoiceAction(parent: HTMLElement, value: Order) {
+    if (!deps.invoice) return;
+    const orderId = value.id,
+      customerId = value.customerId;
+    parent.append(
+      button(
+        'ثبت سند صورتحساب صادرشده',
+        () => deps.invoice?.(orderId, customerId),
+        'sales-invoice-evidence',
+      ),
+    );
+  }
   function showCompletedOrder(value: Order, justRegistered = false) {
     if (!customer) return;
     currentView = 'order';
@@ -1277,6 +1290,7 @@ export function createSales(deps: SalesDependencies) {
         );
       }
     }
+    invoiceAction(body, value);
     body.append(
       button(
         'بازگشت به فهرست سفارش‌ها',
@@ -1389,6 +1403,7 @@ export function createSales(deps: SalesDependencies) {
     }
     const actions = make('div');
     actions.className = 'actions';
+    invoiceAction(actions, order);
     if (deps.reservation && customer && !pieceOrder) {
       const selectedCustomer = { ...customer },
         orderId = order.id;

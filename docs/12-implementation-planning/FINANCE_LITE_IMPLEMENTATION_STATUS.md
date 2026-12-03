@@ -13,6 +13,68 @@ supersedes: null
 
 # Finance-Lite — Invoice Evidence First
 
+## Role-specific invoice evidence UI — 2026-12-03
+
+The Owner directs continued implementation of supported invoice/document evidence,
+separate from payment settlement. Source reconciliation checked the original
+factory questionnaire, Section 9 (and Section 5 invoice/weight responsibilities),
+clarification C-06, the Detailed Architecture and Design Report and this accepted
+Finance-Lite contract. The original DOCX source paths/hashes are retained in the
+[existing source register](ERP_UNFINISHED_WORK_AND_UI_COVERAGE.md#authority-and-conflict-reconciliation).
+Deposit/remainder, cheque/promissory documents and known-customer credit are
+established methods; the estimated/final weight-price/cutting-fee formula and
+Pour-Ebrahim → Ghaffari invoice handoff are established facts. The external system
+is outside ERP integration. Architecture examples/defaults do not resolve the
+[single remaining monetary/payment policy list](../00-governance/registers/OPEN_QUESTIONS.md#what-the-factory-has-not-specified-about-customer-payment).
+
+This increment provides a native Persian RTL interface over the existing
+`RecordIssuedInvoiceEvidence` and keyed read service: organizational ACT-SALES
+records/reads, organizational ACT-FIN reads only. It records an already-issued
+reference, Gregorian issue date, existing order and matching customer. There is
+no invoice issuance, monetary calculation, payment posting/allocation, instrument
+clearance, credit creation, commercial closure or external-system transmission.
+Current scoped Sales discovery remains separate; organizational invoice authority
+does not grant customer/order browsing. An authorized existing Sales order may
+supply its known identifiers to the entry form; manual exact identifiers remain
+available without adding a Sales state prerequisite.
+
+Closed browser routes reuse the existing same-origin/CSRF adapter and backend
+authorization. Immutable confirmation, attributed canonical readback and the P1
+encrypted pending/interlock machinery preserve exact same-key recovery. Finance
+has no write controls, and backend checks reject forged selectors or scoped-only
+grants. Successful entry clears only the entry form. Private views clear on
+logout/authority loss; late reads cannot restore them.
+
+DoD: integrated SALES/FIN navigation, no broadened Sales discovery, matched
+reference validation, exact replay/conflict, scoped/FIN-write denials and unchanged
+Sales/Inventory in real PostgreSQL; actual Chromium read-only/write/recovery,
+prefill, safe-rendering and reflow proof; relevant passing checks and independent
+technical/security review. Final verification and local commit are recorded at
+completion. Actual personnel grants, unresolved policies and pilot operations
+remain separate.
+
+Engineering ACCEPTED:445/445 current unit tests,19/19 focused real-PG invoice/Sales
+browser tests and the expanded organizational-authority scenario PASS, zero skips.
+That scenario proves the org-only Sales roster is empty, known order details are
+forbidden, FIN cannot write, scoped-only/SEC actors cannot read and current grant
+withdrawal denies reads/replay. Six actual Chrome158 invoice checks PASS, including
+FIN read-only375px, exact Sales prefill, committed reply loss/reload/replay,
+accepted-readback400 and late FIN response after logout. Six Purchasing recovery
+regression checks also PASS; both loss hooks require an actual HTTP200 accepted
+outcome before dropping the reply. Existing Sales registration Chromium regression
+PASS with14 retained screenshots. Sales state and Inventory Ledger remain unchanged.
+
+Final build, pinned-runtime preflight, lint, formatting, import boundaries and
+diff checks PASS. Independent Engineering/API, Database, Security and QA/UX review
+closed all required findings; no known high/critical issue remains. Evidence:
+`artifacts/tests/invoice-evidence-{unit,focused,boundary,chromium}.log`,
+`artifacts/tests/invoice-evidence-browser/chromium.json`,
+`artifacts/tests/purchase-evidence-regression.log` and
+`artifacts/tests/invoice-sales-regression.log`. The earlier complete PG regression
+and corrected browser rerun are retained in the Administration delivery record;
+unchanged domain persistence was not redundantly rerun. Hosted CI and factory UAT
+were not run. The local delivery commit is reported in the completion message.
+
 STATUS: ACCEPTED for engineering delivery and formally accepted by the Owner
 on 2026-10-11. [APR-029](../00-governance/approved-baselines/APR-029-weighbridge-scope-review.md)
 records Owner-confirmed push of delivery commit `67e3346dc93584123885cefb228c960f8940a7f6`

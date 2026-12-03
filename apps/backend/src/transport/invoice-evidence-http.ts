@@ -8,6 +8,7 @@ import {
 import { IdentityError, type IdentityService } from '../modules/identity/index.js';
 import { sessionToken, requestJson } from './identity-http.js';
 import { respond } from './http-errors.js';
+import { browserRequest } from './browser-session.js';
 export interface InvoiceEvidenceHttpPorts {
   identity: IdentityService;
   command(input: string, context: ExecutionContext): Promise<ExecutionResult>;
@@ -25,7 +26,10 @@ export function createInvoiceEvidenceHandler(ports: InvoiceEvidenceHttpPorts) {
     }
     active++;
     try {
-      if (request.headers.origin || request.headers['x-customer-id'] !== undefined)
+      if (
+        (request.headers.origin && !browserRequest(request)) ||
+        request.headers['x-customer-id'] !== undefined
+      )
         throw new IdentityError('forbidden');
       const route = request.url ?? '';
       const post = route === '/finance/invoice-evidence';

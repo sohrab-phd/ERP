@@ -3,14 +3,37 @@ id: PLAN-ERP-UNFINISHED-001
 title: Verified unfinished-work register and backend-to-UI coverage
 phase: 12-implementation-planning
 status: in_review
-version: 1.9.3
+version: 1.9.4
 owners: [delivery-lead, chief-solution-architect]
 depends_on: [APR-057, APR-056, APR-055, PLAN-P4D-DELIVERY-001, APR-054, APR-053, IMPL-P4C-001, APR-052, APR-051, APR-050, TOOL-UIUX-001, APR-049, APR-048, APR-047, APR-046, APR-045, APR-043, PLAN-IMPLEMENTATION-BACKLOG-001, IMPL-P2-REMEDIATION-001]
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-03
 approval: null
 ---
 
-# ERP unfinished work and operator UI coverage — current alignment 2026-11-16
+# ERP unfinished work and operator UI coverage — current alignment 2026-12-03
+
+## Role-specific interfaces delivered — 2026-12-03
+
+The Owner's resumed roadmap authorizes normal implementation, verification,
+independent review and incremental local commits. Administration and personal
+password change, completed-purchase/sent-proforma evidence, and issued-invoice
+evidence (organizational SALES write/read, FIN read-only) are now engineering
+accepted. Rows2/10/11 below link their maintained delivery evidence. Existing
+Purchasing/Receiving, Inventory, Sales/Reservation/Shipping, Production/MES and P5c
+traceability remain in place; no completed module was rebuilt.
+
+Monetary/payment posting and settlement remain outside the approved documentary
+contracts. Known factory methods, formula and invoice handoff are preserved;
+unresolved decisions are consolidated in the [existing payment policy list](../00-governance/registers/OPEN_QUESTIONS.md#what-the-factory-has-not-specified-about-customer-payment).
+Candidate supplier approvals/PO lifecycle, corrections and portal disclosure
+branches still need their own settled policies, not inferred defaults.
+
+Next roadmap work is controlled P3 preparation. Actual personnel/grants, factory
+configuration/opening data, deployment TLS/security, backup/restore and recovery
+drills, training/UAT/sign-off, P4a deployment evidence and clean-Windows external
+verification remain operational prerequisites. This delivery does not authorize
+or claim deployment, factory operations, P3 execution or formal P5b Owner
+acceptance. Earlier time-bounded snapshots below retain their historical context.
 
 ## Current P5a accepted; P5b discovery and detailed planning authorized
 
@@ -315,7 +338,7 @@ P3 operational gates still apply before a factory pilot. P4b is Owner accepted u
 | 8 / Production MAKE, allocations, station work and atomic completion; APR-025; acceptance APR-026 | production-service/contracts/lineage, Inventory production.ts and owner stores;0011–0014. POST `/production/commands`; GET `/production/{orders,operations,allocations}/{id}`. Commands enumerated below. | NOT_IMPLEMENTED UI/browser routes. Customer ACT-PLAN planning/allocation/referral; ACT-OP personal execution; CompleteProductionOrder supports OP/PLAN. Completion leftovers require same-account/customer explicit PLAN productionDisposition. | PLAN route/release/material-allocation assignment→personal OP execution/completion→manager referral/readback. Exact customer grants and work discovery; routes use Station enum names plus operation UUIDs, with1–16steps among ten Station names. No personnel-assignment command/field or shared station identity exists. Normal exact mass-balance policy is already resolved. | unit production/inventory-production; integration production/allocation/concurrency/recovery/security/integrity. Unit freshly executed; full Production PG remains historical. P5a then P5b. |
 | 9 / Genealogy projection/trace; APR-026; acceptance APR-027 | genealogy/contracts/projection; genealogy-http.ts; owner ports supply one REPEATABLE READ READ ONLY source snapshot. GET `/genealogy/{forward\|backward}/{root}/{id}` for unit/lot/receipt/package/shipment/fact/operation/order/batch/sales_order. No genealogy truth table/migration. | NOT_IMPLEMENTED UI/browser routes. Exact customer ACT-WH/SALES/SEC; not general organizational/customer-portal authority. P2 receiving IDs are not a trace journey. | Source-backed forward/backward navigation, limits and exact customer isolation alongside material/order journey. I2 RECEIVING_UNIT is internal source support; existing public unit/Lot roots remain intentional. No missing public receiving_unit route defect established. | unit genealogy/genealogy-http; integration genealogy/genealogy-security/transaction; receiving source tests freshly within110. Live projection needs no materialized-cache rebuild UI. P5c. |
 | 10 / Completed-purchase/sent-proforma evidence; APR-027; acceptance APR-028 | purchase-service/purchase-contracts.ts, purchase-http.ts; RecordCompletedPurchase / RecordPurchaseProformaSent; POST `/purchasing/{purchases,proformas}`, matching keyed GET;0015. Immutable existing document/sent-evidence references, not message delivery or stock. | Delivered 2026-12-03: native Persian RTL purchase/sent-proforma forms, immutable confirmation, keyed canonical readback and encrypted same-key P1 recovery; closed /ui-api/purchasing/{purchases,proformas} routes, current organizational ACT-PROC only. | Optional sent evidence links a read purchase. No supplier master/approval, amounts, message sending or stock effect; P1 operational PO/P2 receiving preserved. | [Purchasing UI delivery evidence](SLICE_PURCHASE_IMPLEMENTATION_STATUS.md#purchasing-evidence-ui--2026-12-03):444 unit,3 focused PG,6 Chromium; independent technical/security/QA review. |
-| 11 / Issued-invoice documentary evidence; APR-028; acceptance APR-029 | invoice-evidence-service/contracts.ts, invoice-evidence-http.ts; RecordIssuedInvoiceEvidence/GetIssuedInvoiceEvidence; POST `/finance/invoice-evidence`, keyed GET;0016. Existing order/customer checked through Sales port. | NOT_IMPLEMENTED UI/browser routes. Org ACT-SALES writes/reads, ACT-FIN reads; customer grants/SEC do not gain automatic access. No amount/payment lifecycle exists. | Issued-reference/date/order/customer entry and permitted FIN readback; existing order/customer discovery must remain safe. No PDFs/transmission or final invoice creation implied. | unit invoice-evidence; integration invoice-evidence/invoice-evidence-http. Unit freshly run, PG historical/source-inspected. Later role-specific evidence UI. |
+| 11 / Issued-invoice documentary evidence; APR-028; acceptance APR-029 | invoice-evidence-service/contracts.ts, invoice-evidence-http.ts; RecordIssuedInvoiceEvidence/GetIssuedInvoiceEvidence; POST `/finance/invoice-evidence`, keyed GET;0016. Existing order/customer checked through Sales port. | Delivered 2026-12-03: native Persian RTL issued-document entry/readback, FIN read-only navigation, optional exact-ID prefill from authorized Sales detail, closed /ui-api/finance/invoice-evidence routes and encrypted same-key P1 recovery. | Existing reference/date/order/customer evidence only. Organizational invoice authority does not grant scoped Sales browsing. Monetary calculations, payments, settlement and external accounting remain deferred; source requirements and unresolved policies are reconciled in the maintained record. | [Invoice UI delivery evidence](FINANCE_LITE_IMPLEMENTATION_STATUS.md#role-specific-invoice-evidence-ui--2026-12-03):445 unit,19 focused PG plus expanded scope proof,6 invoice Chromium, Purchasing and existing Sales Chromium regressions; independent technical/security/QA review. |
 | 12 / I1 operational PO and shared catalogues; APR-038; acceptance APR-039 | inbound-service/contracts/values, inbound-http.ts; RegisterOperationalPurchaseOrder, AddInboundCatalogueOption; GetOperationalPurchaseOrder/reference lookup/catalogue exactLabel/pages;0017. Immutable original1–128lines, exact numbers/Jalali and independent add/select. | ACCEPTED P1 at `/`: register-panel, catalogue-panel, lookup-panel. `/ui-api/purchasing/operational-orders` (+lookup/keyed GET), `/ui-api/purchasing/inbound-catalogues` (+query). PROC registers; org PROC/WH read/add catalogues. | No approved gap established. Known reference/UUID lookup is accepted; missing general PO search is not a P1 defect. O-01 remains excluded optional follow-up. | unit inbound-values/browser-intent/display/operator-lifecycle/config; integration inbound variants/browser-http. Relevant unit and browser-http/inbound-http/integrity/recovery freshly executed; P1 accepted review evidence otherwise historical. Preserve. |
 | 13 / I2 purchase-linked receiving/progress; APR-042; acceptance APR-043 | receiving-service/contracts.ts, receiving-store.ts, Inventory inbound-receiving.ts/store; ConfirmPurchaseReceiving/GetReceivingArrival/GetPurchaseOrderReceiving;0018. Shared arrival/documents with distinct physical units, source claims, actual-vs-original and one atomic owner/IPS/outcome/audit bundle. | P2 UI ACCEPTED under APR-047 at f6ef316c711474775b158e8d12fea4a885f2f368; `/` receiving/arrival panels and P1 scoped views; `/ui-api/purchasing/receiving/{confirm,arrivals/query,orders/query}`. Org WH confirms/whole-arrival reads; PROC/WH scoped progress. | Required independent review satisfied; SEC-P2-01-NAV/WF-P2-01 closed; historical257trigger UNKNOWN/nonblocking. Real configuration/UAT remains E, not factory readiness. | Final independent252unit/111PG plus isolated257 and3Chromium races/SQL; older110counts historical. Preserve accepted P2 scope. P4a/P4b remain accepted; P4c is software accepted under APR-054 and not deployed; P4d is software accepted within APR-055 D1/D2, accepted under APR-056, and P3 retains its operational gates. |
 

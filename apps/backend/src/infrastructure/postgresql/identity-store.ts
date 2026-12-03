@@ -205,7 +205,7 @@ export class PostgresIdentityStore implements IdentityStore {
     const client = tx ? transactionClient(tx) : this.pool;
     const grants = (
       await client.query<Grant>(
-        "SELECT actor_role AS \"actorRole\",authority_scope_id AS \"authorityScopeId\",customer_scope AS \"customerScope\" FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND customer_scope='' AND actor_role IN ('ACT-PROC','ACT-WH','ACT-SEC') ORDER BY actor_role LIMIT 3",
+        "SELECT actor_role AS \"actorRole\",authority_scope_id AS \"authorityScopeId\",customer_scope AS \"customerScope\" FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND customer_scope='' AND actor_role IN ('ACT-PROC','ACT-WH','ACT-SEC','ACT-SALES','ACT-FIN') ORDER BY actor_role LIMIT 5",
         [installation, authority, accountId],
       )
     ).rows;

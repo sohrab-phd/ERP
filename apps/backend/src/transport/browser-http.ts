@@ -10,6 +10,7 @@ const assets = new Map([
   ['/operator/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/operator/administration.js', ['administration.js', 'text/javascript; charset=utf-8']],
   ['/operator/purchase-evidence.js', ['purchase-evidence.js', 'text/javascript; charset=utf-8']],
+  ['/operator/invoice-evidence.js', ['invoice-evidence.js', 'text/javascript; charset=utf-8']],
   ['/operator/intent.js', ['intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/display.js', ['display.js', 'text/javascript; charset=utf-8']],
   ['/operator/business-time.js', ['business-time.js', 'text/javascript; charset=utf-8']],
@@ -56,6 +57,7 @@ export function createBrowserHandler(
   handlers: {
     identity: Handler;
     purchaseEvidence?: Handler;
+    invoiceEvidence?: Handler;
     inbound: Handler;
     receiving: Handler;
     inventory?: Handler;
@@ -117,6 +119,10 @@ export function createBrowserHandler(
         handlers.purchaseEvidence !== undefined &&
         (['/purchasing/purchases', '/purchasing/proformas'].includes(route) ||
           /^\/purchasing\/(purchases|proformas)\/[0-9a-f-]{36}$/u.test(route));
+      const invoiceEvidence =
+        handlers.invoiceEvidence !== undefined &&
+        (route === '/finance/invoice-evidence' ||
+          /^\/finance\/invoice-evidence\/[0-9a-f-]{36}$/u.test(route));
       const receiving = [
         '/purchasing/receiving/orders/query',
         '/purchasing/receiving/arrivals/query',
@@ -188,6 +194,7 @@ export function createBrowserHandler(
       if (
         !identity &&
         !purchaseEvidence &&
+        !invoiceEvidence &&
         !inbound &&
         !receiving &&
         !inventory &&
@@ -216,21 +223,23 @@ export function createBrowserHandler(
             ? handlers.identity
             : purchaseEvidence
               ? handlers.purchaseEvidence!
-              : inbound
-                ? handlers.inbound
-                : inventory
-                  ? handlers.inventory!
-                  : sales
-                    ? handlers.sales!
-                    : reservations
-                      ? handlers.reservations!
-                      : shipping
-                        ? handlers.shipping!
-                        : execution
-                          ? handlers.execution!
-                          : production
-                            ? handlers.production!
-                            : handlers.receiving
+              : invoiceEvidence
+                ? handlers.invoiceEvidence!
+                : inbound
+                  ? handlers.inbound
+                  : inventory
+                    ? handlers.inventory!
+                    : sales
+                      ? handlers.sales!
+                      : reservations
+                        ? handlers.reservations!
+                        : shipping
+                          ? handlers.shipping!
+                          : execution
+                            ? handlers.execution!
+                            : production
+                              ? handlers.production!
+                              : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

@@ -1490,25 +1490,29 @@ resolved or needed by immutable reference/date/order/customer evidence. The
 [actual scope decision](../approved-baselines/APR-028-finance-lite-continuation.md)
 supplies only documentary fields and organization ACT-SALES/ACT-FIN access.
 
-- Who records a customer payment. Ms. Koushki follows up receivables.
-  That follow-up is not payment recording and not payment approval.
-  Mr. Ghaffari's invoice record is not a payment record.
-- Whether a payment must be linked to one invoice, whether one payment
-  may cover several invoices or orders, and whether partial invoice
-  payment is a factory procedure. `PARTIALLY_PAID` stays an architecture
-  state.
-- How a cheque or promissory note is recorded or settled. No cheque
-  lifecycle and no promissory-note lifecycle are defined.
-- A credit-approval authority or a credit limit for known-customer
-  credit. None is defined.
-- Whether payment timing affects shipment. No payment method is recorded
-  as mandatory before shipment.
-- An operational meaning for customer balance, and a procedure for
-  payment correction or reversal.
+Owner clarification on 2026-12-03 reconfirms the original questionnaire's
+Section 9 payment methods/formula and clarification C-06 invoice handoff above.
+These are settled requirements, not unspecified payment-posting authority.
+The consolidated unresolved decisions before monetary/payment posting are:
+
+- Currency, monetary precision/rounding and the applicable price/fee ownership,
+  version, tax/discount rules; deposit percentage and settlement deadline.
+- Authorized payment recording and approval roles. Receivables follow-up and
+  Mr. Ghaffari's invoice-document handoff confer neither authority.
+- Payment-to-invoice/order links and allocations, including partial payments,
+  overpayments and excess-credit treatment. Architectural examples and
+  `PARTIALLY_PAID` do not supply a confirmed procedure.
+- Cheque/promissory-note recording details, custody, settlement and dishonour.
+  The original requirement to upload financial documents is established;
+  it does not define settlement or clearance.
+- Corrections/reversals/refunds, credit authority/limits and the operational
+  meaning of customer credit balances.
 
 Payment timing does not close the Sales Order. OQ-007 stays answered.
-OQ-012 stays answered. No tax, currency, bank, or legal-accounting rule
-is added. No new `OQ-*` is opened.
+OQ-012's recorded high-level answer is retained; the payment-policy decisions
+listed here remain OPEN. Normal shipment has no financial gate under APR-024.
+No tax, currency, bank, settlement or legal-accounting rule is added. No new
+`OQ-*` is opened. The unrelated external system remains outside ERP integration.
 
 ## Incoming material and receiving (factory evidence `2026-09-30`)
 
