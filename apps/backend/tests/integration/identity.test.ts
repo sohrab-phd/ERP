@@ -1305,7 +1305,14 @@ void test('targeted account reconciliation is installation-bound and exposes onl
       );
       assert.equal(lookup.status, 200);
       assert.deepEqual(await lookup.json(), {
-        account: { accountId, personId, username: 'fixture.reconcile', enabled: true },
+        account: {
+          accountId,
+          personId,
+          username: 'fixture.reconcile',
+          enabled: true,
+          grants: [],
+          operatorStations: [],
+        },
       });
       for (const username of ['fixture.not-existing', 'fixture.foreign-only']) {
         const missing = await post(base, '/identity/account-query', { username }, admin);

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { ExecutionResult } from '@navard/shared-kernel';
 import { withDatabase } from '../support/database-fixture.js';
 import { browserHarness } from '../support/browser-harness.js';
+import { installation } from '../support/receipt-harness.js';
 import { optionCommand, orderCommand } from '../support/inbound-harness.js';
 import type { InboundOrderProjection } from '../../src/modules/procurement/index.js';
 import { seedBrowserScenarios } from '../support/browser-scenarios.js';
@@ -45,7 +46,7 @@ void test('P1 browser admission, cookies, CSRF, security headers, closed files/r
               .status,
           ),
         );
-      assert.equal((await c.call('/identity/accounts', {})).status, 404);
+      assert.equal((await c.call('/identity/accounts', {})).status, 400);
       assert.equal((await c.call('/purchasing/receiving/confirm', {})).status, 403);
       assert.equal((await c.call('/purchasing/receiving/arrivals/query', {})).status, 403);
       assert.equal((await c.call('/purchasing/inbound-catalogues/query', '{bad')).status, 400);
@@ -227,8 +228,15 @@ void test('P1 Warehouse read/catalogues, Customer/Security denial, current grant
       for (const role of ['ACT-SEC', 'ACT-CUST'] as const) {
         const c = h.client(role);
         const login = await c.login();
-        assert.equal(login.self.browser.recoveryKey, undefined);
-        assert.deepEqual(login.self.grants, []);
+        if (role === 'ACT-CUST') {
+          assert.equal(login.self.browser.recoveryKey, undefined);
+          assert.deepEqual(login.self.grants, []);
+        } else {
+          assert.ok(login.self.browser.recoveryKey);
+          assert.deepEqual(login.self.grants, [
+            { actorRole: 'ACT-SEC', authorityScopeId: installation, customerScope: '' },
+          ]);
+        }
         assert.equal(
           (
             await c.call('/purchasing/operational-orders/' + order.target.id, undefined, {

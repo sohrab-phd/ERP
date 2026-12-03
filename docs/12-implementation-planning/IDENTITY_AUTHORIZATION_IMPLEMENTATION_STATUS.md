@@ -1,5 +1,68 @@
 # Identity and authorization — implementation record
 
+## Role-specific Administration UI — 2026-12-03
+
+The Owner's roadmap-resumption instruction authorizes this increment. Goal:
+personal account and permission management before pilot enrollment, without
+rebuilding accepted Identity services or choosing actual personnel/ACT mappings.
+Users are organizational ACT-SEC administrators; every authenticated person can
+change their own password using their current password. Existing administrator
+serialization, current grants, audit atomicity and last-active-steward protection
+remain authoritative. No schema, dependency, reset, account reactivation or
+automatic role grant is introduced.
+
+Delivered native Persian RTL Administration workspace: exact-username lookup,
+create personal account without defaults, inspect current authority's grants and
+operator stations, explicitly grant/remove a role/customer scope and existing
+managerial disposition flag, grant/remove an existing station, revoke sessions
+and disable an account. Each write has an explicit target/action confirmation.
+The safe existing lookup now also returns current-authority grants and stations;
+it never returns hashes, credentials or session tokens. The browser's own session
+projection admits organizational ACT-SEC for navigation, never scoped SEC as an
+administrator. The existing cookie/Origin/CSRF adapter admits only the existing
+closed Identity routes; bearer behavior and backend authorization are preserved.
+
+Lost security-administration responses are not automatically resubmitted.
+Account creation and grant/station changes reconcile by exact-username readback;
+revocation uncertainty can be resolved by explicitly repeating the same target's
+revocation. A password change clears form secrets and invalidates all old sessions;
+an uncertain reply requires trying the new credential, then the old if rejected.
+HTTP validation/conflict feedback is distinct from uncertain transport outcomes.
+Session loss/logout removes private views and ignores late read responses.
+
+Definition of Done: integrated role admission, safe target readback, existing
+transaction/last-steward protection, real-PG scoped/revoked access and password
+proof, actual Chromium confirmation/uncertainty/stale/focus/375px proof, passing
+unit/static/regression checks, independent technical/security review and local
+commit.
+
+Engineering verification (Windows, pinned Node24.21.0/npm11.19.0/PG18.6):
+443/443 unit tests PASS; build, preflight, lint, import boundaries and formatting
+PASS. The complete PostgreSQL run executed484 scenarios:482 passed and two old
+P1 assertions expected SEC browser capability/routes to remain unavailable.
+Those assertions were corrected while retaining all business-route denials;
+the final current Administration/P1 browser rerun passed9/9 with no skips.
+All484 scenarios are covered by that complete run plus affected rerun; this is
+not a claim that the initial run was wholly green. Final actual Chrome158
+passed five journeys covering create/grants/stations/disable/revoke, exact
+lost-response reconciliation, last-steward409, stale/logout cleanup, focus,
+375px reflow and current-password change/relogin (including actual backend400).
+Independent Engineering/API, Database, Security and QA/UX review closed all
+required findings; no known high/critical issue remains. Git diff checks PASS.
+Evidence: `artifacts/tests/administration-{unit,regression,browser-final,chromium,lint}.log`
+and `artifacts/tests/administration-browser/chromium.json`. Hosted CI was not run.
+Status: engineering ACCEPTED; local commit reported in the delivery message.
+This does not record human pilot/UAT or deployment acceptance.
+
+Discovery confirmed the next existing-backend UI gaps: completed-purchase and
+sent-proforma documentary evidence, then issued-invoice evidence (SALES write/read,
+FIN read). P1 operational PO/catalogues and P2 receiving are already delivered.
+Payment amounts/allocations, financial corrections and supplier approval/PO
+lifecycle still depend on unresolved factory policies; they are not silently
+implemented. Pilot deployment, actual enrollment/ACT assignments, P4a deployment
+evidence, backup/recovery drills, clean-Windows verification and human UAT remain
+separate prerequisites, not outcomes of this software increment.
+
 Recorded 2026-10-07. Current scope is expressly authorized by [APR-019](../00-governance/approved-baselines/APR-019-identity-authorization.md).
 Architecture baseline remains APR-018/e80a04b15ddf93451cc79ccf81722f564912596d;
 accepted envelope commit is 0f722def8fb0296f60f3a444839bfac939c768f7.

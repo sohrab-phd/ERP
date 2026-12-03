@@ -32,6 +32,7 @@ import { createReceiving } from './receiving.js';
 import { createInventory } from './inventory.js';
 import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js';
 import { createSales } from './sales.js';
+import { createAdministration, createPasswordChange } from './administration.js';
 import { createReservation } from './reservation.js';
 import {
   openReservationIntent,
@@ -138,6 +139,8 @@ const arrivals = new Set<string>();
 let receivingEditor: ReturnType<typeof createReceiving> | undefined;
 let inventoryView: ReturnType<typeof createInventory> | undefined;
 let genealogyView: ReturnType<typeof createGenealogy> | undefined;
+let administrationView: ReturnType<typeof createAdministration> | undefined;
+let passwordView: ReturnType<typeof createPasswordChange> | undefined;
 let genealogySeed: TraceSeed | undefined;
 let genealogyReturn = 'inventory-panel';
 let genealogyCustomerLabel: { customerId: string; label: string } | undefined;
@@ -191,6 +194,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  administrationView?.clear();
+  administrationView = undefined;
   executionView?.clear();
   executionView = undefined;
   executionCustomer = undefined;
@@ -225,6 +230,8 @@ function clearBusiness() {
   arrivals.clear();
 }
 function lock(text: string) {
+  passwordView?.clear();
+  show('show-password', false);
   epoch++;
   clearTimeout(expiryTimer);
   idleUntil = idleUntilMonotonic = 0;
@@ -543,6 +550,7 @@ function updateControls() {
   show('show-receive', operationalIntake() && role === 'ACT-WH');
   show('show-inventory', operationalIntake() && role === 'ACT-WH');
   show('show-genealogy', traceScopes().length > 0);
+  show('show-administration', canAdminister());
   show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-shipping', permissions().has('ACT-SHIP') && role === 'ACT-SHIP');
@@ -988,7 +996,7 @@ async function session() {
                 : r === 'ACT-WH'
                   ? 'انبار'
                   : r === 'ACT-SEC'
-                    ? 'ردیابی و ممیزی'
+                    ? 'مدیریت دسترسی و ممیزی'
                     : 'فروش',
       );
       o.value = r;
@@ -1001,6 +1009,7 @@ async function session() {
     `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : r === 'ACT-SEC' ? 'ردیابی و ممیزی' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
   show('login-panel', false);
   show('logout', true);
+  show('show-password', true);
   show('workspace', false);
   if (!roles.length) {
     clearBusiness();
@@ -1018,7 +1027,8 @@ async function session() {
   if (role === 'ACT-SHIP') navigate('shipping-panel');
   if (role === 'ACT-PLAN') navigate('production-panel');
   if (role === 'ACT-OP') navigate('execution-panel');
-  if (role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake()))
+  if (canAdminister()) navigate('administration-panel');
+  else if (role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake()))
     navigate('genealogy-panel');
 }
 function ensureReservation() {
@@ -1039,10 +1049,19 @@ function ensureReservation() {
   });
   return reservationView;
 }
+function canAdminister() {
+  return (
+    !!self &&
+    role === 'ACT-SEC' &&
+    self.grants.some((g) => g.actorRole === 'ACT-SEC') &&
+    !checkLocalExpiry()
+  );
+}
 function navigate(panel: string, userNavigation = false) {
   if (
     userNavigation &&
-    ((salesView && !salesView.canLeave()) ||
+    ((administrationView && !administrationView.canLeave()) ||
+      (salesView && !salesView.canLeave()) ||
       (reservationView && !reservationView.canLeave()) ||
       (shippingView && !shippingView.canLeave()) ||
       (productionView && !productionView.canLeave()) ||
@@ -1054,6 +1073,10 @@ function navigate(panel: string, userNavigation = false) {
   if (panel !== 'execution-panel') executionView?.hide();
   inventoryView?.hide();
   if (panel !== 'genealogy-panel') genealogyView?.hide();
+  if (panel !== 'administration-panel') {
+    administrationView?.clear();
+    administrationView = undefined;
+  }
   salesView?.hide();
   reservationView?.hide();
   if (userNavigation) {
@@ -1084,11 +1107,26 @@ function navigate(panel: string, userNavigation = false) {
     'shipping-panel',
     'production-panel',
     'execution-panel',
+    'administration-panel',
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
   if ((panel === 'lookup-panel' || panel === 'catalogue-panel') && !operationalIntake())
     show(panel, false);
+  if (panel === 'administration-panel') {
+    if (!canAdminister()) {
+      show(panel, false);
+      return;
+    }
+    administrationView ??= createAdministration({
+      root: el(panel),
+      canUse: canAdminister,
+      api: <T>(path: string, body: object, signal: AbortSignal) =>
+        api<T>(path, body, 'ACT-SEC', signal),
+      changed: session,
+    });
+    administrationView.show();
+  }
   if (panel === 'genealogy-panel') {
     if (!self || !traceScopes().length) {
       show(panel, false);
@@ -2784,6 +2822,15 @@ on('logout', 'click', async () => {
     el<HTMLFieldSetElement>('login-fields').disabled = false;
   }
 });
+el('show-password').addEventListener('click', () => {
+  passwordView ??= createPasswordChange({
+    root: el<HTMLDialogElement>('password-dialog'),
+    canUse: () => !!self && !checkLocalExpiry(),
+    api: (path, body, signal) => api(path, body, role, signal),
+    finished: lock,
+  });
+  passwordView.open();
+});
 for (const [id, panel] of [
   ['show-register', 'register-panel'],
   ['show-lookup', 'lookup-panel'],
@@ -2791,6 +2838,7 @@ for (const [id, panel] of [
   ['show-receive', 'receiving-panel'],
   ['show-inventory', 'inventory-panel'],
   ['show-genealogy', 'genealogy-panel'],
+  ['show-administration', 'administration-panel'],
   ['show-sales', 'sales-panel'],
   ['show-reservation', 'reservation-panel'],
   ['show-shipping', 'shipping-panel'],
@@ -2803,6 +2851,7 @@ for (const [id, panel] of [
 }
 el('role').addEventListener('change', () => {
   if (
+    (administrationView && !administrationView.canLeave()) ||
     (salesView && !salesView.canLeave()) ||
     (reservationView && !reservationView.canLeave()) ||
     (shippingView && !shippingView.canLeave()) ||
@@ -2818,17 +2867,19 @@ el('role').addEventListener('change', () => {
   receivingEditor?.clear();
   receivingEditor = undefined;
   navigate(
-    role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake())
-      ? 'genealogy-panel'
-      : role === 'ACT-OP'
-        ? 'execution-panel'
-        : role === 'ACT-PLAN'
-          ? 'production-panel'
-          : role === 'ACT-SHIP'
-            ? 'shipping-panel'
-            : role === 'ACT-SALES'
-              ? 'sales-panel'
-              : 'lookup-panel',
+    canAdminister()
+      ? 'administration-panel'
+      : role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake())
+        ? 'genealogy-panel'
+        : role === 'ACT-OP'
+          ? 'execution-panel'
+          : role === 'ACT-PLAN'
+            ? 'production-panel'
+            : role === 'ACT-SHIP'
+              ? 'shipping-panel'
+              : role === 'ACT-SALES'
+                ? 'sales-panel'
+                : 'lookup-panel',
   );
   updateControls();
   if (operationalIntake())

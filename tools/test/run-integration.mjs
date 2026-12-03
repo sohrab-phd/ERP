@@ -18,6 +18,7 @@ const files = [
   'inbound-integrity',
   'inbound-http',
   'browser-http',
+  'administration-browser',
   'p2-browser-http',
   'inbound-recovery',
   'inbound-additional',

@@ -105,7 +105,7 @@ export function browserSession(request: IncomingMessage, session: SelfSession) {
     (g) =>
       g.authorityScopeId === a.config.installationId &&
       g.customerScope === '' &&
-      ['ACT-PROC', 'ACT-WH'].includes(g.actorRole),
+      ['ACT-PROC', 'ACT-WH', 'ACT-SEC'].includes(g.actorRole),
   );
   const { traceScopes, ...safeSession } = session;
   return {

@@ -291,7 +291,15 @@ export class IdentityService {
     token: string,
     username: string,
   ): Promise<
-    { accountId: string; personId: string; username: string; enabled: boolean } | undefined
+    | {
+        accountId: string;
+        personId: string;
+        username: string;
+        enabled: boolean;
+        grants: readonly Grant[];
+        operatorStations: readonly string[];
+      }
+    | undefined
   > {
     if (!usernameValid(username)) throw new IdentityError('invalid');
     const tokenDigest = digest(token);
@@ -305,6 +313,17 @@ export class IdentityService {
             personId: account.personId,
             username: account.username,
             enabled: account.enabled,
+            grants: (await this.store.grants(tx, this.installationId, account.id)).filter(
+              (grant) => grant.authorityScopeId === this.authorityScopeId,
+            ),
+            operatorStations: this.store.operatorStations
+              ? await this.store.operatorStations(
+                  this.installationId,
+                  this.authorityScopeId,
+                  account.id,
+                  tx,
+                )
+              : [],
           };
     });
   }

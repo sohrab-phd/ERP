@@ -8,6 +8,7 @@ type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<v
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/operator/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/operator/administration.js', ['administration.js', 'text/javascript; charset=utf-8']],
   ['/operator/intent.js', ['intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/display.js', ['display.js', 'text/javascript; charset=utf-8']],
   ['/operator/business-time.js', ['business-time.js', 'text/javascript; charset=utf-8']],
@@ -86,7 +87,18 @@ export function createBrowserHandler(
         return true;
       }
       const route = path.slice('/ui-api'.length);
-      const identity = ['/identity/login', '/identity/logout', '/identity/session'].includes(route);
+      const identity = [
+        '/identity/login',
+        '/identity/logout',
+        '/identity/session',
+        '/identity/accounts',
+        '/identity/account-query',
+        '/identity/grants',
+        '/identity/operator-stations',
+        '/identity/disable',
+        '/identity/revoke',
+        '/identity/password',
+      ].includes(route);
       const genealogy =
         handlers.genealogy !== undefined &&
         /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order|receiving_unit)\/[0-9a-f-]{36}$/u.test(

@@ -18,7 +18,9 @@
       </div>
       <p id="identity">در حال بررسی نشست…</p>
       <button id="logout" hidden type="button">خروج امن</button>
+      <button id="show-password" hidden type="button">تغییر رمز شخصی</button>
     </header>
+    <dialog id="password-dialog" aria-labelledby="password-title"></dialog>
     <main id="main-content" tabindex="-1">
       <p id="message" role="status" aria-live="polite" tabindex="-1"></p>
       <button id="retry-session" type="button" hidden>بررسی دوبارهٔ ارتباط و نشست</button>
@@ -66,6 +68,7 @@
           <button type="button" id="show-execution" hidden>اجرای تولید و کار ایستگاه</button>
           <button type="button" id="show-reservation" hidden>رزروها</button>
           <button type="button" id="show-genealogy" hidden>ردیابی مواد و محصول</button>
+          <button type="button" id="show-administration" hidden>مدیریت کاربران و دسترسی</button>
         </nav>
         <div id="workspace-content" tabindex="-1"></div>
         <section id="recovery" hidden aria-labelledby="recovery-title">
@@ -164,6 +167,7 @@
         <section id="production-panel" hidden aria-label="برنامه‌ریزی و مدیریت تولید"></section>
         <section id="execution-panel" hidden aria-label="اجرای تولید و کار ایستگاه"></section>
         <section id="sales-panel" hidden aria-label="فروش و تقاضای مشتری"></section>
+        <section id="administration-panel" hidden aria-label="مدیریت کاربران و دسترسی"></section>
         <section
           id="reservation-panel"
           hidden
