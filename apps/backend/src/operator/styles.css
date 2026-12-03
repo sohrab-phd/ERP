@@ -19,6 +19,7 @@
   line-height: 1.8;
 }
 #administration-panel,
+#purchase-evidence-panel,
 #password-dialog {
   overflow-wrap: anywhere;
   min-inline-size: 0;
@@ -31,22 +32,28 @@
   border-radius: 0.5rem;
 }
 #administration-panel fieldset,
+#purchase-evidence-panel fieldset,
 #password-dialog fieldset {
   min-inline-size: 0;
 }
 #administration-panel form,
+#purchase-evidence-panel form,
 #password-dialog form {
   display: grid;
   gap: 1rem;
   padding-block: 1rem;
 }
 #administration-panel label,
+#purchase-evidence-panel label,
 #password-dialog label {
   display: flex;
   flex-direction: column;
   min-inline-size: 0;
 }
 #administration-panel input,
+#purchase-evidence-panel input,
+#purchase-evidence-panel textarea,
+#purchase-evidence-panel select,
 #administration-panel select,
 #password-dialog input {
   box-sizing: border-box;

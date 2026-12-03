@@ -23,6 +23,7 @@ const files = [
   'apps/backend/dist/tests/unit/inventory-ui.test.js',
   'apps/backend/dist/tests/unit/receipt.test.js',
   'apps/backend/dist/tests/unit/purchase.test.js',
+  'apps/backend/dist/tests/unit/purchase-evidence-intent.test.js',
   'apps/backend/dist/tests/unit/inbound-values.test.js',
   'apps/backend/dist/tests/unit/jalali-picker.test.js',
   'apps/backend/dist/tests/unit/receiving.test.js',

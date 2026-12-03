@@ -8,6 +8,7 @@ import {
 import { IdentityError, type IdentityService } from '../modules/identity/index.js';
 import { sessionToken, requestJson } from './identity-http.js';
 import { respond } from './http-errors.js';
+import { browserRequest } from './browser-session.js';
 
 export interface PurchaseHttpPorts {
   identity: IdentityService;
@@ -30,7 +31,11 @@ export function createPurchaseHandler(ports: PurchaseHttpPorts) {
     }
     active++;
     try {
-      if (request.headers.origin) throw new IdentityError('forbidden');
+      if (
+        (request.headers.origin && !browserRequest(request)) ||
+        (browserRequest(request) && request.headers['x-customer-id'] !== undefined)
+      )
+        throw new IdentityError('forbidden');
       const route = request.url ?? '';
       const post = route === '/purchasing/purchases' || route === '/purchasing/proformas';
       const match = /^\/purchasing\/(purchases|proformas)\/([0-9a-f-]+)$/u.exec(route);

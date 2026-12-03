@@ -1,5 +1,48 @@
 # SLICE-PURCHASE purchasing increment — actual implementation
 
+## Purchasing evidence UI — 2026-12-03
+
+Roadmap resumption supplies implementation authority. The remaining supported
+PROC gap is a native interface for the accepted documentary services below;
+P1 operational PO/catalogues and P2 receiving are already delivered and reused.
+The interface records a completed purchase, reads it back by its immutable UUID,
+and optionally records evidence of an already-sent linked proforma. Dates remain
+the existing exact Gregorian document-date contract. No supplier master/approval,
+PO lifecycle, quantities, money, message delivery or inventory effect is added.
+
+The closed browser adapter admits `/ui-api/purchasing/{purchases,proformas}` and
+their UUID-keyed reads through the existing handler/services. Cookie admission
+uses the existing same-origin/CSRF checks; every operation still requires current
+personal organizational ACT-PROC. Customer-bound grants and customer selectors
+confer no access. Legacy bearer routes retain their contract.
+
+The Persian RTL interface provides exact validation, immutable review/confirmation,
+canonical attributed readback, linked-purchase navigation and explicit empty/error
+states. It reuses the P1 encrypted pending slot and global interlock: storage must
+succeed before dispatch; uncertain replies retry only the same bound envelope.
+Accepted commands retain recovery until canonical readback succeeds, including
+after a readback400 failure. Logout/role loss clears private views and stale reads
+cannot restore them. A completed entry form resets after successful readback.
+
+DoD: current-role/CSRF/scope denial, exact replay/conflict, immutable readback and
+unchanged ledger proof in real PostgreSQL; actual Chromium loss/reload/recovery,
+storage failure, readback failure, safe rendering and reflow; passing relevant
+unit/static/regression checks and independent technical/security review. Final
+verification results and the local delivery commit are recorded at completion.
+
+Engineering ACCEPTED:444/444 unit tests,3/3 focused real-PG browser/legacy
+transport tests and six actual Chrome158 checks PASS with zero skips. Build,
+pinned-runtime preflight, lint, formatting, import boundaries and diff checks
+PASS. The preceding full484-scenario PG regression and corrected9-test browser
+rerun are recorded in [Administration evidence](IDENTITY_AUTHORIZATION_IMPLEMENTATION_STATUS.md#role-specific-administration-ui--2026-12-03);
+unchanged domain persistence was not redundantly rerun. Independent Engineering/API,
+Database, Security and QA/UX review closed all required findings, with no known
+high/critical issue. Evidence: `artifacts/tests/purchase-evidence-{unit,focused,chromium,format}.log`
+and `artifacts/tests/purchase-evidence-browser/chromium.json`. The existing test
+cluster was restarted after the paused session; a refused connection before that
+restart is not reported as passing evidence. No hosted CI or factory UAT was run.
+The local delivery commit is reported in the completion message; no push occurred.
+
 Delivery date: 2026-10-10. Status: engineering ACCEPTED — Definition of Done passes,
 no blocking/required or known high/critical finding remains. Owner acceptance/push
 is pending the reported local delivery commit; no human UAT approval is fabricated.

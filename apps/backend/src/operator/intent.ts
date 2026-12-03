@@ -54,8 +54,12 @@ export async function openIntent(value: string, secret: string): Promise<Intent>
       '/purchasing/operational-orders',
       '/purchasing/inbound-catalogues',
       '/purchasing/receiving/confirm',
+      '/purchasing/purchases',
+      '/purchasing/proformas',
     ].includes(intent.path) ||
     (intent.path === '/purchasing/receiving/confirm' && intent.role !== 'ACT-WH') ||
+    (['/purchasing/purchases', '/purchasing/proformas'].includes(intent.path) &&
+      intent.role !== 'ACT-PROC') ||
     typeof intent.body !== 'string'
   )
     throw new Error('Invalid recovery data');

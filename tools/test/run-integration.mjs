@@ -25,6 +25,7 @@ const files = [
   'receiving',
   'receiving-integrity',
   'purchase-http',
+  'purchase-browser',
   'invoice-evidence',
   'invoice-evidence-http',
   'receipt-http',

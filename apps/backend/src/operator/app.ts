@@ -33,6 +33,7 @@ import { createInventory } from './inventory.js';
 import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js';
 import { createSales } from './sales.js';
 import { createAdministration, createPasswordChange } from './administration.js';
+import { createPurchaseEvidence } from './purchase-evidence.js';
 import { createReservation } from './reservation.js';
 import {
   openReservationIntent,
@@ -141,6 +142,7 @@ let inventoryView: ReturnType<typeof createInventory> | undefined;
 let genealogyView: ReturnType<typeof createGenealogy> | undefined;
 let administrationView: ReturnType<typeof createAdministration> | undefined;
 let passwordView: ReturnType<typeof createPasswordChange> | undefined;
+let purchaseEvidenceView: ReturnType<typeof createPurchaseEvidence> | undefined;
 let genealogySeed: TraceSeed | undefined;
 let genealogyReturn = 'inventory-panel';
 let genealogyCustomerLabel: { customerId: string; label: string } | undefined;
@@ -184,6 +186,7 @@ class ApiError extends Error {
     super('Request failed');
   }
 }
+class DocumentaryReadbackError extends Error {}
 function message(text: string, kind = '') {
   el('message').textContent = text;
   el('message').dataset.kind = kind;
@@ -194,6 +197,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  purchaseEvidenceView?.clear();
+  purchaseEvidenceView = undefined;
   administrationView?.clear();
   administrationView = undefined;
   executionView?.clear();
@@ -424,6 +429,8 @@ async function api<T>(
   }
 }
 function errorText(error: unknown): string {
+  if (error instanceof DocumentaryReadbackError)
+    return 'ثبت سند پذیرفته شد، اما بازیابی سند کامل نشد. از بخش پیگیری، همان درخواست را تعیین تکلیف کنید؛ سند جدید ثبت نکنید.';
   if (error instanceof RecoveryStorageError)
     return 'مرورگر نتوانست پیگیری امن را ذخیره یا باز کند. هیچ درخواست تازه‌ای ارسال نشد؛ تنظیمات ذخیره‌سازی این تب را بررسی کنید.';
   if (!(error instanceof ApiError))
@@ -551,6 +558,8 @@ function updateControls() {
   show('show-inventory', operationalIntake() && role === 'ACT-WH');
   show('show-genealogy', traceScopes().length > 0);
   show('show-administration', canAdminister());
+  show('show-purchase-evidence', operationalIntake() && role === 'ACT-PROC');
+  purchaseEvidenceView?.update();
   show('show-sales', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-reservation', permissions().has('ACT-SALES') && role === 'ACT-SALES');
   show('show-shipping', permissions().has('ACT-SHIP') && role === 'ACT-SHIP');
@@ -1061,6 +1070,7 @@ function navigate(panel: string, userNavigation = false) {
   if (
     userNavigation &&
     ((administrationView && !administrationView.canLeave()) ||
+      (purchaseEvidenceView && !purchaseEvidenceView.canLeave()) ||
       (salesView && !salesView.canLeave()) ||
       (reservationView && !reservationView.canLeave()) ||
       (shippingView && !shippingView.canLeave()) ||
@@ -1073,6 +1083,7 @@ function navigate(panel: string, userNavigation = false) {
   if (panel !== 'execution-panel') executionView?.hide();
   inventoryView?.hide();
   if (panel !== 'genealogy-panel') genealogyView?.hide();
+  if (panel !== 'purchase-evidence-panel') purchaseEvidenceView?.hide();
   if (panel !== 'administration-panel') {
     administrationView?.clear();
     administrationView = undefined;
@@ -1108,6 +1119,7 @@ function navigate(panel: string, userNavigation = false) {
     'production-panel',
     'execution-panel',
     'administration-panel',
+    'purchase-evidence-panel',
   ])
     show(id, id === panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
@@ -1126,6 +1138,13 @@ function navigate(panel: string, userNavigation = false) {
       changed: session,
     });
     administrationView.show();
+  }
+  if (panel === 'purchase-evidence-panel') {
+    if (role !== 'ACT-PROC' || !operationalIntake()) {
+      show(panel, false);
+      return;
+    }
+    ensurePurchaseEvidence().show();
   }
   if (panel === 'genealogy-panel') {
     if (!self || !traceScopes().length) {
@@ -1332,7 +1351,9 @@ function navigate(panel: string, userNavigation = false) {
       ...(self?.browser.receivingLocation ? { location: self.browser.receivingLocation } : {}),
       api: <T>(path: string, body?: object) => api<T>(path, body, 'ACT-WH'),
       catalogues: () => [...catalogues.values()].flatMap((cache) => [...cache.values()]),
-      submit: (body) => startCommand('/purchasing/receiving/confirm', body),
+      submit: async (body) => {
+        await startCommand('/purchasing/receiving/confirm', body);
+      },
       render: details,
       message: (text) => message(text),
       failure: (error) =>
@@ -1860,7 +1881,8 @@ async function dispatchPending() {
     return;
   const generation = epoch;
   let receivingAccepted = false,
-    receivingResolved = false;
+    receivingResolved = false,
+    documentaryAccepted = false;
   busy = true;
   updateControls();
   message('در حال ثبت یا پیگیری همان درخواست…');
@@ -1877,6 +1899,18 @@ async function dispatchPending() {
       el<HTMLFormElement>('order-form').reset();
       el('lines').replaceChildren();
       addLine();
+    } else if (intent.path === '/purchasing/purchases' || intent.path === '/purchasing/proformas') {
+      documentaryAccepted = true;
+      navigate('purchase-evidence-panel');
+      try {
+        await ensurePurchaseEvidence().showRecord(
+          intent.path === '/purchasing/purchases' ? 'purchases' : 'proformas',
+          command.target.id,
+        );
+      } catch (error) {
+        if (error instanceof Stale) throw error;
+        throw new DocumentaryReadbackError();
+      }
     } else if (intent.path === '/purchasing/receiving/confirm') {
       receivingAccepted = true;
       await readArrival(command.target.id, () => {
@@ -1898,7 +1932,7 @@ async function dispatchPending() {
       });
       // Supplementary progress may outlive navigation or a newer command.
       // This exact intent was already terminally resolved at canonical readback.
-      return;
+      return true;
     } else {
       // Canonical exact-label lookup, not a local optimistic option or get-or-create.
       const options = await api<{ data: { items: Option[] } }>(
@@ -1915,8 +1949,14 @@ async function dispatchPending() {
     sessionStorage.removeItem(pendingSlot);
     pending = undefined;
     lockedPending = false;
+    return true;
   } catch (error) {
-    if (!receivingAccepted && error instanceof ApiError && [400, 422].includes(error.status)) {
+    if (
+      !receivingAccepted &&
+      !documentaryAccepted &&
+      error instanceof ApiError &&
+      [400, 422].includes(error.status)
+    ) {
       const command = JSON.parse(intent.body) as { payload: { catalogue: Kind; label: string } };
       const isReceiving = intent.path === '/purchasing/receiving/confirm';
       if (
@@ -1934,7 +1974,13 @@ async function dispatchPending() {
         refreshSelects();
         renderCatalogues();
         message('عنوان دقیق قبلاً ثبت شده است؛ گزینهٔ موجود برای انتخاب بارگذاری شد.', 'success');
-      } else if (!isReceiving) message(errorText(error), 'error');
+      } else if (!isReceiving)
+        message(
+          ['/purchasing/purchases', '/purchasing/proformas'].includes(intent.path)
+            ? purchaseEvidenceError(error)
+            : errorText(error),
+          'error',
+        );
       sessionStorage.removeItem(pendingSlot);
       pending = undefined;
       if (isReceiving) {
@@ -1946,6 +1992,7 @@ async function dispatchPending() {
           'error',
         );
       }
+      return false;
     } else throw error;
   } finally {
     if (!receivingResolved && generation === epoch && (!pending || pending === intent)) {
@@ -1983,7 +2030,38 @@ async function startCommand(path: string, body: string) {
     if (error instanceof Stale) throw error;
     throw new RecoveryStorageError();
   }
-  await dispatchPending();
+  return await dispatchPending();
+}
+function ensurePurchaseEvidence() {
+  purchaseEvidenceView ??= createPurchaseEvidence({
+    root: el('purchase-evidence-panel'),
+    canUse: () => !!self && role === 'ACT-PROC' && operationalIntake() && !checkLocalExpiry(),
+    writeBlocked,
+    api: <T>(path: string, signal: AbortSignal) => api<T>(path, undefined, 'ACT-PROC', signal),
+    command: async (path, body) => {
+      let accepted: boolean | undefined;
+      try {
+        accepted = await startCommand(path, body);
+      } catch (error) {
+        if (!(error instanceof Stale)) message(purchaseEvidenceError(error), 'error');
+        throw error;
+      }
+      if (accepted !== true) throw new Error('Purchasing evidence not accepted');
+    },
+  });
+  return purchaseEvidenceView;
+}
+function purchaseEvidenceError(error: unknown): string {
+  if (!(error instanceof ApiError)) return errorText(error);
+  if (error.status === 409 || error.outcome?.result?.family === 'GUARD_CONFLICT')
+    return 'هویت یا مشخصات سند با ثبت قبلی تعارض دارد. سند قطعی را با همان شناسه بازیابی کنید.';
+  if (error.outcome?.result?.family === 'GUARD_IDEMPOTENT_DUP')
+    return 'این شناسهٔ سند قبلاً ثبت شده است. سند موجود را بازیابی کنید.';
+  if (error.outcome?.result?.family === 'GUARD_STATE')
+    return 'خرید مرتبط در محدودهٔ مجاز موجود نیست. شناسهٔ خرید را بازیابی و دوباره بررسی کنید.';
+  if (error.status === 400 || error.status === 422)
+    return 'ثبت سند پذیرفته نشد. مرجع سند، شرح مواد، طول متن و تاریخ واقعی میلادی YYYY-MM-DD را بررسی کنید.';
+  return errorText(error);
 }
 function salesReadError(error: unknown): string {
   if (!(error instanceof ApiError) || error.status >= 500)
@@ -2839,6 +2917,7 @@ for (const [id, panel] of [
   ['show-inventory', 'inventory-panel'],
   ['show-genealogy', 'genealogy-panel'],
   ['show-administration', 'administration-panel'],
+  ['show-purchase-evidence', 'purchase-evidence-panel'],
   ['show-sales', 'sales-panel'],
   ['show-reservation', 'reservation-panel'],
   ['show-shipping', 'shipping-panel'],
@@ -2852,6 +2931,7 @@ for (const [id, panel] of [
 el('role').addEventListener('change', () => {
   if (
     (administrationView && !administrationView.canLeave()) ||
+    (purchaseEvidenceView && !purchaseEvidenceView.canLeave()) ||
     (salesView && !salesView.canLeave()) ||
     (reservationView && !reservationView.canLeave()) ||
     (shippingView && !shippingView.canLeave()) ||

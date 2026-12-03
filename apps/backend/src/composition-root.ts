@@ -2257,6 +2257,7 @@ export function compose(config: Readonly<Config>) {
   });
 
   const identityHandler = createIdentityHandler(identity);
+  const purchaseHandler = createPurchaseHandler({ identity, command, query: purchaseQuery });
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
   const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
   const server = createHttpHost({
@@ -2266,6 +2267,7 @@ export function compose(config: Readonly<Config>) {
             { ...config.browser, installationId: config.installationId },
             {
               identity: identityHandler,
+              purchaseEvidence: purchaseHandler,
               inbound: inboundHandler,
               receiving: receivingHandler,
               inventory: createInventoryReadHandler({ identity, query: inventoryDiscoveryQuery }),
@@ -2292,7 +2294,7 @@ export function compose(config: Readonly<Config>) {
     production: createProductionHandler({ identity, command, query: productionQuery }),
     genealogy: createGenealogyHandler({ identity, query: genealogyQuery }),
     receipt: createReceiptHandler({ identity, command, query }),
-    purchase: createPurchaseHandler({ identity, command, query: purchaseQuery }),
+    purchase: purchaseHandler,
     receiving: receivingHandler,
     inbound: inboundHandler,
     invoiceEvidence: createInvoiceEvidenceHandler({
