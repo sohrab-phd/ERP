@@ -1,5 +1,12 @@
 # UAT master tracker
 
+## Owner manual MAN-01.07 acceptance
+
+MAN-01.07 account state management is accepted: 49/49 manual checks passed
+(UI 8/8, deactivation/activation 14/14, locking/unlocking 15/15, combined
+states and administrator UI protections 12/12). UI protection checks are
+distinct from existing server-side verification; see the [acceptance record](manual/MAN-01.07-ACCOUNT-STATE-ACCEPTANCE.md).
+
 ## Owner manual MAN-01.06 acceptance
 
 MAN-01.06A–D: accepted by the Owner, 55/55 manual checks (UI 9/9, role
