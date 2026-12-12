@@ -13,6 +13,29 @@ supersedes: null
 
 # Current Phase Authorization
 
+## MAN-01.04 reviewer-approved identity amendment — 2026-12-11
+
+The Owner authorizes the bounded username, server-generated person identity,
+initial-password account creation and administration UI refinements recorded in
+[MAN-01.04](../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md). New accounts
+use an administrator-defined initial password with mandatory first change; the
+Owner explicitly accepted the resulting first-login impersonation limitation.
+This supersedes the earlier custodian requirement for new enrollment only; existing
+pending records and password recovery remain unchanged. Preserve existing data;
+no commit, push, MAN-01.05 or UAT-06. Manual reviewer acceptance remains separate.
+
+## MAN-UAT-01 administrator scope extension — 2026-12-10
+
+The actual Owner explicitly authorizes MAN-01-FR-001 Application Administrator
+Portal implementation and affected UAT-01–05 verification. [The maintained report](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
+records delivery/evidence and limitations. Application administration and explicit
+organization-wide supervision do not grant operational business writes. Activation
+and credential recovery require the independently designated/provisioned custodian;
+backup/recovery remain unavailable pending an approved operational provider and
+procedure. These prerequisites are recorded from the Owner's follow-up decisions.
+Preserve previous UAT evidence and development data/credentials. No commit/push,
+deployment or UAT-06; stop for manual reviewer acceptance after this assignment.
+
 ## Post-demo roadmap resumption — 2026-12-02
 
 The actual Owner confirms the client demonstration is complete and explicitly

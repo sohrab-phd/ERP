@@ -29,7 +29,7 @@ export function validatePassword(password: unknown): asserts password is string 
     password.length > 128 ||
     Buffer.byteLength(password, 'utf8') > 128 ||
     !validUnicode(password) ||
-    [...password].length < 15
+    [...password].length < 6
   )
     throw new IdentityError('invalid');
 }

@@ -44,10 +44,6 @@ export async function productionApp(
       ['sales.operator', 'sales.manager', 'sales.other-op', 'sales.foreign-op'],
     ],
   );
-  await db.owner.query(
-    "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope,production_disposition) SELECT installation_id,account_id,$1,'ACT-PLAN',$2,true FROM identity.account WHERE username='sales.manager'",
-    [installation, h.people.customerId],
-  );
   const context = (name: string, role: 'ACT-PLAN' | 'ACT-OP') =>
     h.app.identity.context(
       h.people.tokens.get(name)!,

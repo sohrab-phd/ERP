@@ -404,6 +404,52 @@ void test('I2-A01/A03/A10/A14/A20: five ordered units, three separately coded re
     }
   });
 });
+void test('UAT-03: exact fulfillment across two arrivals leaves zero outstanding and zero excess', async () => {
+  await withDatabase(async (db) => {
+    const h = await setup(db);
+    try {
+      const original = await h.order('2');
+      const first = arrival(h, original, 1, '0');
+      const second = arrival(h, original, 1, '1');
+      await h.accept(routes.confirm, first);
+      await h.accept(routes.confirm, second);
+      const progress = await h.call(
+        routes.progress,
+        { orderId: original.orderId, view: 'LINES' },
+        'ACT-PROC',
+      );
+      assert.equal(progress.status, 200, progress.raw);
+      const line = items(object(progress.body.data).items)[0]!;
+      assert.equal(line.acceptedUnitCount, '2');
+      assert.equal(line.remainingUnitCount, '0');
+      assert.equal(line.excessUnitCount, '0');
+      assert.deepEqual(await counts(db), {
+        arrivals: 2,
+        sources: 2,
+        origins: 2,
+        units: 2,
+        ledger: 2,
+        kg: '4000',
+      });
+      const originalLine = await db.owner.query(
+        'SELECT unit_weight_kg_text AS kg,ordered_unit_count_text AS count FROM procurement.operational_purchase_order_line WHERE line_id=$1',
+        [original.lineId],
+      );
+      assert.deepEqual(originalLine.rows, [{ kg: '2000', count: '2' }]);
+      const history = await h.call(
+        routes.progress,
+        { orderId: original.orderId, view: 'RECEIVED_UNITS' },
+        'ACT-PROC',
+      );
+      assert.equal(history.status, 200, history.raw);
+      assert.ok(history.raw.includes(sourceUnits(first)[0]!.internalSystemCode as string));
+      assert.ok(history.raw.includes(sourceUnits(second)[0]!.internalSystemCode as string));
+    } finally {
+      await h.app.stop();
+    }
+  });
+});
+
 void test('I2-A01/A11: two arrivals increment only their actual received physical units and preserve order history', async () => {
   await withDatabase(async (db) => {
     const h = await setup(db);

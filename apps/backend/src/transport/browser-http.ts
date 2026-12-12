@@ -9,6 +9,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/operator/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/operator/administration.js', ['administration.js', 'text/javascript; charset=utf-8']],
+  [
+    '/operator/administrator-portal.js',
+    ['administrator-portal.js', 'text/javascript; charset=utf-8'],
+  ],
   ['/operator/purchase-evidence.js', ['purchase-evidence.js', 'text/javascript; charset=utf-8']],
   ['/operator/invoice-evidence.js', ['invoice-evidence.js', 'text/javascript; charset=utf-8']],
   ['/operator/intent.js', ['intent.js', 'text/javascript; charset=utf-8']],
@@ -56,6 +60,7 @@ export function createBrowserHandler(
   config: BrowserConfig,
   handlers: {
     identity: Handler;
+    administration?: Handler;
     purchaseEvidence?: Handler;
     invoiceEvidence?: Handler;
     inbound: Handler;
@@ -96,6 +101,18 @@ export function createBrowserHandler(
         '/identity/logout',
         '/identity/session',
         '/identity/accounts',
+        '/identity/account-list',
+        '/identity/assignment-catalog',
+        '/identity/trace-customers',
+        '/identity/portal-settings',
+        '/identity/account-update',
+        '/identity/account-state',
+        '/identity/password-reset',
+        '/identity/password-force',
+        '/identity/account-history',
+        '/identity/session-revoke',
+        '/identity/activation-request',
+        '/identity/password-recovery-request',
         '/identity/account-query',
         '/identity/grants',
         '/identity/operator-stations',
@@ -103,6 +120,11 @@ export function createBrowserHandler(
         '/identity/revoke',
         '/identity/password',
       ].includes(route);
+      const administration =
+        handlers.administration !== undefined &&
+        ['/administration/supervision', '/administration/status', '/administration/trace'].includes(
+          route,
+        );
       const genealogy =
         handlers.genealogy !== undefined &&
         /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order|receiving_unit)\/[0-9a-f-]{36}$/u.test(
@@ -193,6 +215,7 @@ export function createBrowserHandler(
         ].includes(route);
       if (
         !identity &&
+        !administration &&
         !purchaseEvidence &&
         !invoiceEvidence &&
         !inbound &&
@@ -217,29 +240,31 @@ export function createBrowserHandler(
       );
       request.url = route;
       await (
-        genealogy
-          ? handlers.genealogy!
-          : identity
-            ? handlers.identity
-            : purchaseEvidence
-              ? handlers.purchaseEvidence!
-              : invoiceEvidence
-                ? handlers.invoiceEvidence!
-                : inbound
-                  ? handlers.inbound
-                  : inventory
-                    ? handlers.inventory!
-                    : sales
-                      ? handlers.sales!
-                      : reservations
-                        ? handlers.reservations!
-                        : shipping
-                          ? handlers.shipping!
-                          : execution
-                            ? handlers.execution!
-                            : production
-                              ? handlers.production!
-                              : handlers.receiving
+        administration
+          ? handlers.administration!
+          : genealogy
+            ? handlers.genealogy!
+            : identity
+              ? handlers.identity
+              : purchaseEvidence
+                ? handlers.purchaseEvidence!
+                : invoiceEvidence
+                  ? handlers.invoiceEvidence!
+                  : inbound
+                    ? handlers.inbound
+                    : inventory
+                      ? handlers.inventory!
+                      : sales
+                        ? handlers.sales!
+                        : reservations
+                          ? handlers.reservations!
+                          : shipping
+                            ? handlers.shipping!
+                            : execution
+                              ? handlers.execution!
+                              : production
+                                ? handlers.production!
+                                : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

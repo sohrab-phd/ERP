@@ -1,5 +1,56 @@
 # Identity and authorization — implementation record
 
+## MAN-01.06A single-role amendment
+
+The Owner revised accounts to at most one distinct human role, with roleless
+setup and multiple valid scopes. Explicit replacement atomically cleans
+incompatible dependencies and revokes sessions. Migration 0034, service/UI and
+focused concurrency tests implement the rule; existing development mapping and
+deployment status are recorded in the [MAN-01.06A report](../uat/manual/MAN-01.06A-SINGLE-ROLE-ARCHITECTURE.md).
+The obsolete planning residual-disposition dependency no longer authorizes
+production completion. Historical multi-role descriptions below are superseded.
+
+## MAN-01.04B password minimum amendment
+
+The Owner approved a six-code-point minimum for initial and personal passwords,
+including first-login changes. Existing maximum bounds, scrypt, first-change
+same-password rejection, session revocation and authorization remain. Earlier
+15-character personal-password statements below are historical. The reduced
+guessing resistance is recorded for comprehensive security review in UAT-23.
+
+## MAN-01.04A account-creation refinement — 2026-12-11
+
+The Owner revised usernames to trimmed ASCII English letters, digits and
+`. _ - ( ) *`, with a 64-character maximum and case-insensitive lookup and
+uniqueness. Persian display-name search remains available. Migration 0033
+checks existing usernames and stops on conflicts rather than changing them.
+New-account initial passwords have a six-character minimum; the employee's
+personal password retains its existing 15-character minimum. Mandatory first
+change, access restrictions and the accepted handoff risk remain unchanged.
+See the [MAN-01.04 report](../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md)
+for the actual development migration and verification status.
+
+## MAN-01-FR-001 — 2026-12-10 (manual review pending)
+
+The Owner explicitly expands the existing administration UI during MAN-UAT-01.
+The [maintained report](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md) records
+the bounded plan, current implementation, actual verification and screenshots.
+The [role matrix amendment](../06-security-rbac-audit/ROLE_PERMISSION_MATRIX.md#man-01-fr-001-application-administrator-extension--2026-12-10)
+and [identity amendment](../06-security-rbac-audit/SESSION_AND_IDENTITY.md#man-01-fr-001-amendment--2026-12-10)
+supersede the prior no-reactivation/profile/reset-feature deferral for this scope.
+No human acceptance is inferred. No commit/push is authorized for this assignment.
+
+New migration `0030_identity_administration.sql` adds profile, lock,
+forced-password/enrollment state, public non-secret session IDs and security event
+kinds. `0031_portal_display_settings.sql` stores the installation's bounded
+default supervision page size, with a matching safe audit event. Identity owns
+account/session/settings writes and atomic security audit. Existing
+accounts/credentials are preserved; production enrollment and recovery await the
+designated custodian. Explicit supervision reads use bounded owner adapters,
+coherent read snapshots and fresh authorization; forward/backward genealogy reuses
+the existing source-owner read ports. No business owner write changes
+or privileged backup process path is introduced.
+
 ## Role-specific Administration UI — 2026-12-03
 
 The Owner's roadmap-resumption instruction authorizes this increment. Goal:

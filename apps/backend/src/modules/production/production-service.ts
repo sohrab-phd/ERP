@@ -331,17 +331,6 @@ interface ReleaseAdmission {
 }
 /** Production source/lifecycle owner. Inventory alone performs identity and quantity mutations. */
 export class ProductionService {
-  private readonly stationResultAdmissions = new WeakMap<
-    TransactionContext,
-    { actor: ExecutionContext; request: string }
-  >();
-  stationDispositionAllowed(ctx: ProductionContext): boolean {
-    const admission = this.stationResultAdmissions.get(ctx.transaction);
-    return (
-      admission?.actor === ctx.actor &&
-      admission.request === canonicalJson(ctx.request as unknown as JsonObject).toString('utf8')
-    );
-  }
   private readonly admissions = new WeakMap<TransactionContext, Admission>();
   private readonly releases = new WeakMap<TransactionContext, ReleaseAdmission>();
   constructor(
@@ -1429,16 +1418,7 @@ export class ProductionService {
     };
     // The posting command is reachable only through this validated instruction
     // path; retain its exact owner admission and Inventory invariants.
-    this.stationResultAdmissions.set(ctx.transaction, {
-      actor: internal.actor,
-      request: canonicalJson(internal.request as unknown as JsonObject).toString('utf8'),
-    });
-    let result: CommandDecision;
-    try {
-      result = await this.complete(internal, order, started);
-    } finally {
-      this.stationResultAdmissions.delete(ctx.transaction);
-    }
+    const result = await this.complete(internal, order, started);
     await this.authorizeStation(ctx, op);
     if (!this.store.saveStationEvent) throw new TechnicalError('incompatible');
     await this.store.saveStationEvent(ctx, op, instruction.revision, 'RESULT', {
@@ -1553,8 +1533,6 @@ export class ProductionService {
         'GUARD_INVARIANT',
         'Production mass balance must equal exactly without unexplained loss',
       );
-    if ((residuals.length || scraps.length) && !(await this.policy.canDispose(ctx)))
-      reject('GUARD_ACTOR', 'Authenticated current disposition permission required');
     for (const source of consumed) {
       const leftover = [...residuals, ...scraps]
         .filter((v) => v.sourceUnitId === source.unitId)
@@ -1684,8 +1662,6 @@ export class ProductionService {
       }
     }
     await this.authorize(ctx, 'ACT-OP');
-    if ((residuals.length || scraps.length) && !(await this.policy.canDispose(ctx)))
-      reject('GUARD_ACTOR', 'Production disposition permission was revoked');
     const updated = { ...op, state: 'COMPLETED' as const };
     await this.store.saveOperation(ctx, updated);
     return this.result(ctx, updated, 'ProductionOperationCompleted', op.state);

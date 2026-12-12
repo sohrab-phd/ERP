@@ -7,6 +7,16 @@ last_reviewed: 2026-10-09
 
 # Customer-demand-linked production
 
+## MAN-01.06A Owner amendment
+
+Customer/station-authorized ACT-OP records actual operation outcomes, including
+reusable residual material and scrap, without an additional planning role or
+disposition flag. Conservation, material identity, inventory owner admission,
+atomicity and traceability remain required. This supersedes historical
+same-person ACT-OP plus ACT-PLAN/disposition statements below. It does not
+authorize operator allocation, reservation or reassignment; existing allocation
+permissions remain unchanged pending any further manager-responsibility decision.
+
 Working baseline: Owner-confirmed accepted/pushed shipment `40630e02acb24091e306816647cfbfc2d97dda28`. [APR-025](../00-governance/approved-baselines/APR-025-production-scope.md) records actual scope and business policies; [plan/DoD](SLICE_MAKE_PLAN.md) and [ADR-0020](../00-governance/adrs/ADR-0020-atomic-routed-production.md) bind this bounded delivery. Final acceptance evidence is recorded below after execution. The resulting local commit is reported at delivery to avoid a self-referential hash; stop for Owner review/push.
 
 ## Workflow and interfaces

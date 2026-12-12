@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { hashPassword } from '../../src/modules/identity/index.js';
 import { withDatabase } from '../support/database-fixture.js';
 import { browserHarness, browserTestPassword } from '../support/browser-harness.js';
 
@@ -15,7 +16,7 @@ void test('Administration browser uses current organizational SEC, safe targeted
       const { self: procSelf } = await proc.login();
       const username = 'admin.browser.target',
         personId = randomUUID();
-      const payload = { username, personId, password: browserTestPassword };
+      const payload = { username, personId };
       assert.equal((await proc.call('/identity/accounts', payload)).status, 403);
       assert.equal(
         (await admin.call('/identity/accounts', payload, { 'x-erp-csrf': '' })).status,
@@ -34,10 +35,31 @@ void test('Administration browser uses current organizational SEC, safe targeted
         accountId,
         personId,
         username,
-        enabled: true,
+        enabled: false,
+        displayName: '',
+        locked: false,
+        passwordChangeRequired: true,
+        enrollmentPending: true,
+        lastLoginAt: null,
+        effectivePermissions: {
+          businessCommandsDenied: false,
+          administrationEndpoints: [],
+          supervisionModules: [],
+        },
         grants: [],
         operatorStations: [],
       });
+      assert.equal(
+        (await admin.call('/identity/account-state', { accountId, enabled: true, locked: false }))
+          .status,
+        409,
+      );
+      // Only this test-owner fixture represents separately authorized custodian
+      // enrollment. The administrator API cannot activate pending accounts.
+      await db.owner.query(
+        'UPDATE identity.account SET enabled=true,enrollment_pending=false,password_change_required=false,password_hash=$2 WHERE account_id=$1',
+        [accountId, await hashPassword(browserTestPassword)],
+      );
       const customerScope = randomUUID();
       assert.equal(
         (
@@ -66,7 +88,8 @@ void test('Administration browser uses current organizational SEC, safe targeted
         customerScope,
       );
       assert.deepEqual(current.operatorStations, ['PUNCH']);
-      assert.equal(JSON.stringify(current).includes('password'), false);
+      for (const secret of ['passwordHash', 'password_hash', 'token_digest'])
+        assert.equal(JSON.stringify(current).includes(secret), false);
       assert.equal((await proc.call('/identity/account-query', { username })).status, 403);
       assert.equal(
         (await admin.call('/identity/grants', { accountId, actorRole: 'ACT-IPS', enabled: true }))
@@ -79,7 +102,29 @@ void test('Administration browser uses current organizational SEC, safe targeted
       );
       // Scoped SEC is not an administrator. A live organizational grant is required
       // on each request, regardless of the role header or an earlier successful read.
-      for (const customerScope of [randomUUID(), undefined]) {
+      assert.equal(
+        (
+          await admin.call('/identity/grants', {
+            accountId: procSelf.accountId,
+            actorRole: 'ACT-SEC',
+            enabled: true,
+          })
+        ).status,
+        403,
+        'Application administration cannot be combined with business authority',
+      );
+      assert.equal(
+        (
+          await admin.call('/identity/grants', {
+            accountId: procSelf.accountId,
+            actorRole: 'ACT-PROC',
+            enabled: false,
+          })
+        ).status,
+        200,
+      );
+      const scopedCustomer = randomUUID();
+      for (const customerScope of [scopedCustomer, undefined]) {
         assert.equal(
           (
             await admin.call('/identity/grants', {
@@ -114,6 +159,28 @@ void test('Administration browser uses current organizational SEC, safe targeted
       assert.equal(
         projection.grants.some((g) => g.actorRole === 'ACT-SEC'),
         false,
+      );
+      assert.equal(
+        (
+          await admin.call('/identity/grants', {
+            accountId: procSelf.accountId,
+            actorRole: 'ACT-SEC',
+            customerScope: scopedCustomer,
+            enabled: false,
+          })
+        ).status,
+        200,
+      );
+      assert.equal(
+        (
+          await admin.call('/identity/grants', {
+            accountId: procSelf.accountId,
+            actorRole: 'ACT-PROC',
+            enabled: true,
+          })
+        ).status,
+        403,
+        'Removing administrator role does not authorize business duties on that identity',
       );
       assert.equal(
         (

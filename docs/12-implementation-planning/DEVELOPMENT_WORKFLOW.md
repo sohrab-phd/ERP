@@ -171,6 +171,21 @@ commit; document real behavior rather than aspirations or fabricated acceptance.
 
 ## 9. Final checks and local commit
 
+### Mandatory Owner checkpoint
+
+Owner confirmation after implementation, testing and debugging is sufficient
+acceptance for a Git commit. Commit completed work before the next task without
+additional acceptance rounds or exhaustive file-by-file acceptance reconciliation.
+Future pending UAT scenarios do not prevent a development checkpoint. A commit
+preserves progress and does not imply final UAT acceptance for every feature.
+
+Before committing, review Git status, the working diff and the staged diff.
+Exclude unrelated changes, secrets, credentials, backups and generated artifacts
+that should not be tracked. Use a concise descriptive English commit message
+consistent with repository conventions. Report the hash, message, included scope
+and remaining working-tree changes. Existing push policy remains in force; never
+rewrite history or use destructive Git operations without explicit authorization.
+
 Review final source/lock/migration/diff scope, relevant checks and
 git diff --check (working and staged). Check no credentials, generated artifacts,
 unintended dependency/schema changes or unrelated work are included. Commit the

@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import { canonicalJson, type JsonObject } from '@navard/shared-kernel';
 import {
   parseJalaliDate,
@@ -168,3 +172,12 @@ export class PostgresReceivingStore implements ReceivingStore {
     return r.rows;
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationWeighing: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT arrival_id AS id,origin_net_kg_text AS "originKg",destination_net_kg_text AS "destinationKg",unit_count::text AS units,concat(arrival_jy,'/',arrival_jm,'/',arrival_jd) AS date FROM procurement.inbound_arrival WHERE installation_id=$1 AND authority_scope=$2`,
+  );

@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import { BusinessRejection, TechnicalError, validUuid } from '@navard/shared-kernel';
 import type {
   ShippingContext,
@@ -231,3 +235,19 @@ export class PostgresShippingStore implements ShippingStore, ShippingTraceSource
     return result.rowCount === 1 ? this.shipment(ctx, id) : undefined;
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationShipping: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT shipment_id AS id,state,order_id::text AS "orderId",customer_id::text AS "customerId",dispatched_at::text AS "dispatchedAt" FROM shipping.shipment WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationPackages: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT package_id AS id,state,order_id::text AS "orderId",customer_id::text AS "customerId",shipment_id::text AS "shipmentId" FROM shipping.package WHERE installation_id=$1 AND authority_scope=$2`,
+  );

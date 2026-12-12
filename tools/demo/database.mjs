@@ -18,17 +18,11 @@ const accounts = {
   'demo.warehouse': [['ACT-WH', '']],
   'demo.sales': [['ACT-SALES', customer]],
   'demo.shipping': [['ACT-SHIP', customer]],
-  'demo.planning': [['ACT-PLAN', customer, true]],
+  'demo.planning': [['ACT-PLAN', customer]],
   'demo.operator': [['ACT-OP', customer]],
-  // Separate personal account for the disposition demonstration.
-  'demo.disposition': [
-    ['ACT-OP', customer],
-    ['ACT-PLAN', customer, true],
-  ],
-  'demo.other': [
-    ['ACT-SALES', otherCustomer],
-    ['ACT-OP', otherCustomer],
-  ],
+  // Owner-approved single-role demonstration accounts (MAN-01.06A).
+  'demo.disposition': [['ACT-OP', customer]],
+  'demo.other': [['ACT-SALES', otherCustomer]],
 };
 export const usernames = Object.keys(accounts);
 export const stationAccounts = {
@@ -307,6 +301,20 @@ export async function provision(config) {
     }
   });
   await provisionDemoAccounts(config);
+  // A previously committed seed remains valid even when its original synthetic
+  // actor has since changed credentials or lost authority. Do not silently
+  // accept another option or a conflicting value at the fixed identity.
+  const seed = await withPool(url(config, 'owner'), async (client) =>
+    client.query(
+      'SELECT catalogue_kind, label FROM procurement.inbound_catalogue_option WHERE installation_id=$1 AND authority_scope=$1 AND option_id=$2',
+      [config.installation, catalogueId],
+    ),
+  );
+  if (seed.rowCount) {
+    if (seed.rows[0].catalogue_kind !== 'MATERIAL_TYPE' || seed.rows[0].label !== 'COIL')
+      throw new Error('Demo coil catalogue seed conflicts with the expected fact.');
+    return;
+  }
   const app = application(config);
   try {
     const { token } = await app.identity.login('demo.purchase', config.users['demo.purchase']);

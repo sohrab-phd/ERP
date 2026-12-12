@@ -8,15 +8,146 @@ import type {
   SecurityEvent,
   SessionRecord,
 } from '../../modules/identity/index.js';
+import type { AdminAccountSummary, AdminHistory } from '../../modules/identity/index.js';
 import { transactionClient } from './transaction.js';
 
 const accountColumns =
-  'account_id AS id,installation_id AS "installationId",person_id AS "personId",username,password_hash AS "passwordHash",enabled';
+  'account_id AS id,installation_id AS "installationId",person_id AS "personId",username,password_hash AS "passwordHash",enabled,display_name AS "displayName",locked,password_change_required AS "passwordChangeRequired",enrollment_pending AS "enrollmentPending",administrator_restricted AS "administratorRestricted"';
 const sessionColumns =
-  's.token_digest AS digest,s.account_id AS "accountId",a.person_id AS "personId",a.username,s.installation_id AS "installationId",s.expires_at AS "expiresAt"';
+  's.token_digest AS digest,s.account_id AS "accountId",a.person_id AS "personId",a.username,s.installation_id AS "installationId",s.expires_at AS "expiresAt",a.password_change_required AS "passwordChangeRequired",a.administrator_restricted AS "administratorRestricted"';
 const activeSession =
-  "s.revoked_at IS NULL AND a.enabled AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'";
+  "s.revoked_at IS NULL AND a.enabled AND NOT a.locked AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'";
 export class PostgresIdentityStore implements IdentityStore {
+  async portalSettings(tx: TransactionContext, installation: string) {
+    const result = await transactionClient(tx).query<{ supervisionPageSize: number }>(
+      'SELECT supervision_page_size AS "supervisionPageSize" FROM identity.portal_setting WHERE installation_id=$1',
+      [installation],
+    );
+    return result.rows[0] ?? { supervisionPageSize: 30 };
+  }
+  async savePortalSettings(
+    tx: TransactionContext,
+    installation: string,
+    person: string,
+    pageSize: number,
+  ) {
+    await transactionClient(tx).query(
+      'INSERT INTO identity.portal_setting(installation_id,supervision_page_size,updated_by_person) VALUES($1,$2,$3) ON CONFLICT(installation_id) DO UPDATE SET supervision_page_size=EXCLUDED.supervision_page_size,updated_by_person=EXCLUDED.updated_by_person,updated_at=clock_timestamp()',
+      [installation, pageSize, person],
+    );
+  }
+  async restrictAdministrator(tx: TransactionContext, installation: string, id: string) {
+    await transactionClient(tx).query(
+      'UPDATE identity.account SET administrator_restricted=true WHERE installation_id=$1 AND account_id=$2',
+      [installation, id],
+    );
+  }
+  async lastLogin(tx: TransactionContext, installation: string, person: string) {
+    return (
+      await transactionClient(tx).query<{ at: Date | null }>(
+        "SELECT max(occurred_at) AS at FROM identity.security_event WHERE installation_id=$1 AND target_person_id=$2 AND kind='LOGIN_ACCEPTED'",
+        [installation, person],
+      )
+    ).rows[0]!.at;
+  }
+
+  async listAccounts(
+    tx: TransactionContext,
+    installation: string,
+    search: string,
+    status: string,
+    afterId?: string,
+  ) {
+    const client = transactionClient(tx);
+    const accounts = (
+      await client.query<AdminAccountSummary>(
+        `
+      SELECT a.account_id AS "accountId",a.person_id AS "personId",a.username,a.display_name AS "displayName",a.enabled,a.locked,a.password_change_required AS "passwordChangeRequired",a.enrollment_pending AS "enrollmentPending",
+      (SELECT max(occurred_at) FROM identity.security_event e WHERE e.installation_id=a.installation_id AND e.target_person_id=a.person_id AND e.kind='LOGIN_ACCEPTED') AS "lastLoginAt",
+      (SELECT count(*)::integer FROM identity.session s WHERE s.installation_id=a.installation_id AND s.account_id=a.account_id AND ${activeSession}) AS "activeSessions"
+      FROM identity.account a WHERE a.installation_id=$1 AND ($2='' OR ($2 COLLATE "C" ~ '^[A-Za-z0-9._()*-]+$' AND strpos(translate(a.username,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),translate($2,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'))>0) OR strpos(lower(a.display_name),lower($2))>0)
+      AND ($3='all' OR ($3='active' AND a.enabled AND NOT a.locked) OR ($3='inactive' AND NOT a.enabled) OR ($3='locked' AND a.locked))
+      AND ($4::uuid IS NULL OR a.account_id>$4) ORDER BY a.account_id LIMIT 51`,
+        [installation, search, status, afterId ?? null],
+      )
+    ).rows;
+    const counts = (
+      await client.query<{
+        total: number;
+        active: number;
+        inactive: number;
+        locked: number;
+        activeSessions: number;
+      }>(
+        `SELECT count(*)::integer AS total,count(*) FILTER(WHERE enabled AND NOT locked)::integer AS active,count(*) FILTER(WHERE NOT enabled)::integer AS inactive,count(*) FILTER(WHERE locked)::integer AS locked,(SELECT count(*)::integer FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND ${activeSession}) AS "activeSessions" FROM identity.account WHERE installation_id=$1`,
+        [installation],
+      )
+    ).rows[0]!;
+    return { accounts, counts };
+  }
+  async updateProfile(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    username: string,
+    displayName: string,
+  ) {
+    await transactionClient(tx).query(
+      'UPDATE identity.account SET username=$3,display_name=$4 WHERE installation_id=$1 AND account_id=$2',
+      [installation, id, username, displayName],
+    );
+  }
+  async updateState(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    enabled: boolean,
+    locked: boolean,
+  ) {
+    await transactionClient(tx).query(
+      'UPDATE identity.account SET enabled=$3,locked=$4 WHERE installation_id=$1 AND account_id=$2',
+      [installation, id, enabled, locked],
+    );
+  }
+  async forcePassword(tx: TransactionContext, installation: string, id: string) {
+    await transactionClient(tx).query(
+      'UPDATE identity.account SET password_change_required=true WHERE installation_id=$1 AND account_id=$2',
+      [installation, id],
+    );
+  }
+  async accountHistory(tx: TransactionContext, installation: string, id: string, person: string) {
+    const client = transactionClient(tx);
+    const sessions = (
+      await client.query<AdminHistory['sessions'][number]>(
+        `SELECT session_id AS "sessionId",s.created_at AS "createdAt",last_seen_at AS "lastSeenAt",expires_at AS "expiresAt" FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.account_id=$2 AND ${activeSession} ORDER BY s.created_at DESC LIMIT 50`,
+        [installation, id],
+      )
+    ).rows;
+    const events = (
+      await client.query<AdminHistory['events'][number]>(
+        'SELECT kind AS event,occurred_at AS "occurredAt",actor_person_id AS "actorPersonId",target_person_id AS "targetPersonId" FROM identity.security_event WHERE installation_id=$1 AND (actor_person_id=$2 OR target_person_id=$2) ORDER BY occurred_at DESC,event_id DESC LIMIT 50',
+        [installation, person],
+      )
+    ).rows;
+    const activity = (
+      await client.query<AdminHistory['activity'][number]>(
+        'SELECT event_kind AS event,command,occurred_at AS "occurredAt" FROM kernel.audit_event WHERE installation_id=$1 AND principal_subject=$2 ORDER BY occurred_at DESC,event_id DESC LIMIT 50',
+        [installation, person],
+      )
+    ).rows;
+    return { sessions, events, activity };
+  }
+  async revokeSessionId(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    sessionId: string,
+  ) {
+    await transactionClient(tx).query(
+      'UPDATE identity.session SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE installation_id=$1 AND account_id=$2 AND session_id=$3',
+      [installation, id, sessionId],
+    );
+  }
   async operatorStations(
     installationId: string,
     authorityScopeId: string,
@@ -57,7 +188,42 @@ export class PostgresIdentityStore implements IdentityStore {
     );
     return result.rowCount === 1;
   }
-  constructor(private readonly pool: Pool) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly customerReader?: (
+      installation: string,
+      authority: string,
+      afterId: string | undefined,
+      take: number,
+      customerId: string | undefined,
+      tx: TransactionContext,
+    ) => Promise<{ customerId: string }[]>,
+  ) {}
+  private async staffAccess(
+    installation: string,
+    authority: string,
+    digest: string,
+    accountId: string,
+    personId: string,
+    role: string,
+    tx?: TransactionContext,
+  ) {
+    const result = await (tx ? transactionClient(tx) : this.pool).query<{ allowed: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) JOIN identity.role_grant g USING(installation_id,account_id) WHERE s.installation_id=$1 AND g.authority_scope_id=$2 AND s.token_digest=$3 AND s.account_id=$4 AND a.person_id=$5 AND g.actor_role=$6 AND g.customer_scope='' AND ${activeSession}) allowed`,
+      [installation, authority, digest, accountId, personId, role],
+    );
+    return result.rows[0]?.allowed === true;
+  }
+  async staffCustomers(
+    installation: string,
+    authority: string,
+    take: number,
+    tx: TransactionContext,
+    afterId?: string,
+  ) {
+    if (!this.customerReader) throw new Error('Authoritative customer reader unavailable');
+    return this.customerReader(installation, authority, afterId, take, undefined, tx);
+  }
   async planningCustomers(
     installation: string,
     authority: string,
@@ -69,26 +235,18 @@ export class PostgresIdentityStore implements IdentityStore {
     customerId: string | undefined,
     tx: TransactionContext,
   ) {
-    return (
-      await transactionClient(tx).query<{ customerId: string }>(
-        `SELECT DISTINCT g.customer_scope AS "customerId" FROM identity.role_grant g
-       JOIN identity.account a USING(installation_id,account_id) JOIN identity.session s USING(installation_id,account_id)
-       WHERE g.installation_id=$1 AND g.authority_scope_id=$2 AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND ${activeSession}
-       AND g.actor_role='ACT-PLAN' AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-       AND ($6::text IS NULL OR g.customer_scope>$6) AND ($7::text IS NULL OR g.customer_scope=$7)
-       ORDER BY g.customer_scope LIMIT $8`,
-        [
-          installation,
-          authority,
-          accountId,
-          personId,
-          digest,
-          afterId ?? null,
-          customerId ?? null,
-          take,
-        ],
-      )
-    ).rows;
+    const allowed = await this.staffAccess(
+      installation,
+      authority,
+      digest,
+      accountId,
+      personId,
+      'ACT-PLAN',
+      tx,
+    );
+    if (!allowed) return [];
+    if (!this.customerReader) throw new Error('Authoritative customer reader unavailable');
+    return this.customerReader(installation, authority, afterId, take, customerId, tx);
   }
   async planningAccess(
     installation: string,
@@ -99,14 +257,7 @@ export class PostgresIdentityStore implements IdentityStore {
     customers: readonly string[],
     tx?: TransactionContext,
   ) {
-    const result = await (tx ? transactionClient(tx) : this.pool).query<{ allowed: boolean }>(
-      'SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND ' +
-        activeSession +
-        " AND EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role='ACT-PLAN' AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')" +
-        " AND NOT EXISTS(SELECT 1 FROM unnest($6::text[]) c(customer_id) WHERE NOT EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role='ACT-PLAN' AND g.customer_scope=c.customer_id))) AS allowed",
-      [installation, digest, accountId, personId, authority, customers],
-    );
-    return result.rows[0]?.allowed === true;
+    return this.staffAccess(installation, authority, digest, accountId, personId, 'ACT-PLAN', tx);
   }
   async executionCustomers(
     installation: string,
@@ -120,27 +271,18 @@ export class PostgresIdentityStore implements IdentityStore {
     customerId: string | undefined,
     tx: TransactionContext,
   ) {
-    return (
-      await transactionClient(tx).query<{ customerId: string }>(
-        `SELECT DISTINCT g.customer_scope AS "customerId" FROM identity.role_grant g
-       JOIN identity.account a USING(installation_id,account_id) JOIN identity.session s USING(installation_id,account_id)
-       WHERE g.installation_id=$1 AND g.authority_scope_id=$2 AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND ${activeSession}
-       AND g.actor_role=$9 AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-       AND ($6::text IS NULL OR g.customer_scope>$6) AND ($7::text IS NULL OR g.customer_scope=$7)
-       ORDER BY g.customer_scope LIMIT $8`,
-        [
-          installation,
-          authority,
-          accountId,
-          personId,
-          digest,
-          afterId ?? null,
-          customerId ?? null,
-          take,
-          role,
-        ],
-      )
-    ).rows;
+    const allowed = await this.staffAccess(
+      installation,
+      authority,
+      digest,
+      accountId,
+      personId,
+      role,
+      tx,
+    );
+    if (!allowed) return [];
+    if (!this.customerReader) throw new Error('Authoritative customer reader unavailable');
+    return this.customerReader(installation, authority, afterId, take, customerId, tx);
   }
   async executionAccess(
     installation: string,
@@ -152,14 +294,7 @@ export class PostgresIdentityStore implements IdentityStore {
     customers: readonly string[],
     tx?: TransactionContext,
   ) {
-    const result = await (tx ? transactionClient(tx) : this.pool).query<{ allowed: boolean }>(
-      'SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND ' +
-        activeSession +
-        " AND EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role=$7 AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')" +
-        ' AND NOT EXISTS(SELECT 1 FROM unnest($6::text[]) c(customer_id) WHERE NOT EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role=$7 AND g.customer_scope=c.customer_id))) AS allowed',
-      [installation, digest, accountId, personId, authority, customers, role],
-    );
-    return result.rows[0]?.allowed === true;
+    return this.staffAccess(installation, authority, digest, accountId, personId, role, tx);
   }
   async shippingCustomers(
     installation: string,
@@ -172,29 +307,18 @@ export class PostgresIdentityStore implements IdentityStore {
     customerId: string | undefined,
     tx: TransactionContext,
   ) {
-    return (
-      await transactionClient(tx).query<{ customerId: string }>(
-        `SELECT DISTINCT g.customer_scope AS "customerId" FROM identity.role_grant g
-       JOIN identity.account a USING(installation_id,account_id)
-       JOIN identity.session s USING(installation_id,account_id)
-       WHERE g.installation_id=$1 AND g.authority_scope_id=$2 AND g.account_id=$3
-       AND a.person_id=$4 AND s.token_digest=$5 AND ${activeSession}
-       AND g.actor_role='ACT-SHIP'
-       AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
-       AND ($6::text IS NULL OR g.customer_scope>$6) AND ($7::text IS NULL OR g.customer_scope=$7)
-       ORDER BY g.customer_scope LIMIT $8`,
-        [
-          installation,
-          authority,
-          accountId,
-          personId,
-          digest,
-          afterId ?? null,
-          customerId ?? null,
-          take,
-        ],
-      )
-    ).rows;
+    const allowed = await this.staffAccess(
+      installation,
+      authority,
+      digest,
+      accountId,
+      personId,
+      'ACT-SHIP',
+      tx,
+    );
+    if (!allowed) return [];
+    if (!this.customerReader) throw new Error('Authoritative customer reader unavailable');
+    return this.customerReader(installation, authority, afterId, take, customerId, tx);
   }
   async browserGrants(
     installation: string,
@@ -210,19 +334,19 @@ export class PostgresIdentityStore implements IdentityStore {
       )
     ).rows;
     const marker = await client.query<{ allowed: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-SALES' AND customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS allowed",
+      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-SALES' AND customer_scope='') AS allowed",
       [installation, authority, accountId],
     );
     const shipping = await client.query<{ allowed: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-SHIP' AND customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS allowed",
+      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-SHIP' AND customer_scope='') AS allowed",
       [installation, authority, accountId],
     );
     const planning = await client.query<{ allowed: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-PLAN' AND customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS allowed",
+      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-PLAN' AND customer_scope='') AS allowed",
       [installation, authority, accountId],
     );
     const execution = await client.query<{ allowed: boolean }>(
-      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-OP' AND customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS allowed",
+      "SELECT EXISTS(SELECT 1 FROM identity.role_grant WHERE installation_id=$1 AND authority_scope_id=$2 AND account_id=$3 AND actor_role='ACT-OP' AND customer_scope='') AS allowed",
       [installation, authority, accountId],
     );
     return {
@@ -253,13 +377,7 @@ export class PostgresIdentityStore implements IdentityStore {
     customers: readonly string[],
     tx?: TransactionContext,
   ) {
-    const result = await (tx ? transactionClient(tx) : this.pool).query<{ allowed: boolean }>(
-      'SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND ' +
-        activeSession +
-        " AND NOT EXISTS(SELECT 1 FROM unnest($6::text[]) c(customer_id) WHERE NOT EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role='ACT-SALES' AND g.customer_scope=c.customer_id))) AS allowed",
-      [installation, digest, accountId, personId, authority, customers],
-    );
-    return result.rows[0]?.allowed === true;
+    return this.staffAccess(installation, authority, digest, accountId, personId, 'ACT-SALES', tx);
   }
   async shippingAccess(
     installation: string,
@@ -270,14 +388,7 @@ export class PostgresIdentityStore implements IdentityStore {
     customers: readonly string[],
     tx?: TransactionContext,
   ) {
-    const result = await (tx ? transactionClient(tx) : this.pool).query<{ allowed: boolean }>(
-      'SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND ' +
-        activeSession +
-        " AND EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role='ACT-SHIP' AND g.customer_scope ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')" +
-        " AND NOT EXISTS(SELECT 1 FROM unnest($6::text[]) c(customer_id) WHERE NOT EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=s.installation_id AND g.account_id=s.account_id AND g.authority_scope_id=$5 AND g.actor_role='ACT-SHIP' AND g.customer_scope=c.customer_id))) AS allowed",
-      [installation, digest, accountId, personId, authority, customers],
-    );
-    return result.rows[0]?.allowed === true;
+    return this.staffAccess(installation, authority, digest, accountId, personId, 'ACT-SHIP', tx);
   }
   async currentGrant(
     installation: string,
@@ -290,7 +401,7 @@ export class PostgresIdentityStore implements IdentityStore {
     if (tx !== undefined && !(await this.session(tx, installation, digest))) return false;
     const client = tx === undefined ? this.pool : transactionClient(tx);
     const r = await client.query<{ allowed: boolean }>(
-      'SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) JOIN identity.role_grant g USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND g.authority_scope_id=$5 AND g.actor_role=$6 AND g.customer_scope=$7 AND ' +
+      `SELECT EXISTS(SELECT 1 FROM identity.session s JOIN identity.account a USING(installation_id,account_id) JOIN identity.role_grant g USING(installation_id,account_id) WHERE s.installation_id=$1 AND s.token_digest=$2 AND s.account_id=$3 AND a.person_id=$4 AND g.authority_scope_id=$5 AND g.actor_role=$6 AND (g.customer_scope=$7 OR (g.actor_role<>'ACT-CUST' AND g.customer_scope='')) AND ` +
         activeSession +
         ' AND ($8::boolean=false OR g.production_disposition)) AS allowed',
       [
@@ -312,7 +423,7 @@ export class PostgresIdentityStore implements IdentityStore {
       await client.query<Account>(
         'SELECT ' +
           accountColumns +
-          ' FROM identity.account WHERE installation_id=$1 AND username=$2',
+          " FROM identity.account WHERE installation_id=$1 AND translate(normalize(btrim(username),NFKC),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE \"C\" = translate(normalize(btrim($2),NFKC),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz') COLLATE \"C\"",
         [installation, username],
       )
     ).rows[0];
@@ -329,13 +440,22 @@ export class PostgresIdentityStore implements IdentityStore {
   }
   async insertAccount(tx: TransactionContext, a: Account) {
     await transactionClient(tx).query(
-      'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash,enabled) VALUES($1,$2,$3,$4,$5,$6)',
-      [a.installationId, a.id, a.personId, a.username, a.passwordHash, a.enabled],
+      'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash,enabled,enrollment_pending,password_change_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
+      [
+        a.installationId,
+        a.id,
+        a.personId,
+        a.username,
+        a.passwordHash,
+        a.enabled,
+        a.enrollmentPending === true,
+        a.passwordChangeRequired === true,
+      ],
     );
   }
   async updatePassword(tx: TransactionContext, installation: string, id: string, hash: string) {
     await transactionClient(tx).query(
-      'UPDATE identity.account SET password_hash=$3 WHERE installation_id=$1 AND account_id=$2',
+      'UPDATE identity.account SET password_hash=$3,password_change_required=false WHERE installation_id=$1 AND account_id=$2',
       [installation, id, hash],
     );
   }
@@ -378,6 +498,18 @@ export class PostgresIdentityStore implements IdentityStore {
         values,
       );
   }
+  async clearOtherRoles(tx: TransactionContext, installation: string, id: string, role: string) {
+    await transactionClient(tx).query(
+      'DELETE FROM identity.role_grant WHERE installation_id=$1 AND account_id=$2 AND actor_role<>$3',
+      [installation, id, role],
+    );
+  }
+  async clearOperatorStations(tx: TransactionContext, installation: string, id: string) {
+    await transactionClient(tx).query(
+      'DELETE FROM identity.operator_station_grant WHERE installation_id=$1 AND account_id=$2',
+      [installation, id],
+    );
+  }
   async grants(tx: TransactionContext | undefined, installation: string, id: string) {
     const client = tx === undefined ? this.pool : transactionClient(tx);
     return (
@@ -391,7 +523,7 @@ export class PostgresIdentityStore implements IdentityStore {
   }
   async countAdmins(tx: TransactionContext, installation: string, scope: string) {
     const r = await transactionClient(tx).query<{ count: number }>(
-      "SELECT count(*)::integer AS count FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id) WHERE g.installation_id=$1 AND g.authority_scope_id=$2 AND g.actor_role='ACT-SEC' AND g.customer_scope='' AND a.enabled",
+      "SELECT count(*)::integer AS count FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id) WHERE g.installation_id=$1 AND g.authority_scope_id=$2 AND g.actor_role='ACT-SEC' AND g.customer_scope='' AND a.enabled AND NOT a.locked AND NOT a.password_change_required",
       [installation, scope],
     );
     return r.rows[0]?.count ?? 0;
@@ -458,7 +590,12 @@ export class PostgresIdentityStore implements IdentityStore {
     event: SecurityEvent,
     actor?: string,
     target?: string,
-    details: Partial<Grant> & { enabled?: boolean; station?: string } = {},
+    details: Partial<Grant> & {
+      enabled?: boolean;
+      locked?: boolean;
+      station?: string;
+      supervisionPageSize?: number;
+    } = {},
   ) {
     await transactionClient(tx).query(
       'INSERT INTO identity.security_event(event_id,installation_id,kind,actor_person_id,target_person_id,safe_details) VALUES($1,$2,$3,$4,$5,$6::jsonb)',

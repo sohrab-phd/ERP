@@ -6,7 +6,7 @@ import type { DatabaseFixture } from './database-fixture.js';
 import { installation, operators } from './receipt-harness.js';
 import { availableBrowserPort } from './browser-port.js';
 export const browserTestPassword = 'synthetic receipt individual password';
-export type BrowserRole = 'ACT-PROC' | 'ACT-WH' | 'ACT-SEC' | 'ACT-CUST';
+export type BrowserRole = 'ACT-PROC' | 'ACT-WH' | 'ACT-SEC' | 'ACT-CUST' | 'ACT-FIN';
 export const browserReceivingLocation = {
   id: '55555555-5555-4555-8555-555555555555',
   label: 'انبار آزمون',

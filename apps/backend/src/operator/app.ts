@@ -32,7 +32,8 @@ import { createReceiving } from './receiving.js';
 import { createInventory } from './inventory.js';
 import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js';
 import { createSales } from './sales.js';
-import { createAdministration, createPasswordChange } from './administration.js';
+import { createPasswordChange } from './administration.js';
+import { createAdministratorPortal } from './administrator-portal.js';
 import { createPurchaseEvidence } from './purchase-evidence.js';
 import { createInvoiceEvidence } from './invoice-evidence.js';
 import { createReservation } from './reservation.js';
@@ -58,6 +59,7 @@ interface Self {
   personId: string;
   username: string;
   expiresAt: string;
+  passwordChangeRequired?: boolean;
   grants: { actorRole: Role }[];
   browser: {
     csrf: string;
@@ -69,6 +71,7 @@ interface Self {
     hasCustomerExecution?: boolean;
     executionStations?: readonly string[];
     traceScopes?: readonly { actorRole: TraceRole; customerId: string }[];
+    traceScopesHasMore?: boolean;
     recoveryKey?: string;
     receivingLocation?: { id: string; label: string };
   };
@@ -142,13 +145,15 @@ const arrivals = new Set<string>();
 let receivingEditor: ReturnType<typeof createReceiving> | undefined;
 let inventoryView: ReturnType<typeof createInventory> | undefined;
 let genealogyView: ReturnType<typeof createGenealogy> | undefined;
-let administrationView: ReturnType<typeof createAdministration> | undefined;
+let administrationView: ReturnType<typeof createAdministratorPortal> | undefined;
 let passwordView: ReturnType<typeof createPasswordChange> | undefined;
 let purchaseEvidenceView: ReturnType<typeof createPurchaseEvidence> | undefined;
 let invoiceEvidenceView: ReturnType<typeof createInvoiceEvidence> | undefined;
 let genealogySeed: TraceSeed | undefined;
 let genealogyReturn = 'inventory-panel';
 let genealogyCustomerLabel: { customerId: string; label: string } | undefined;
+const genealogyAdditionalCustomers = new Set<string>();
+let genealogyCustomerGeneration = 0;
 let salesView: ReturnType<typeof createSales> | undefined;
 let salesCustomer: string | undefined;
 let salesPending: SalesIntent | undefined;
@@ -226,6 +231,8 @@ function clearBusiness() {
   genealogyView = undefined;
   genealogySeed = undefined;
   genealogyCustomerLabel = undefined;
+  genealogyCustomerGeneration++;
+  genealogyAdditionalCustomers.clear();
   genealogyReturn = 'inventory-panel';
   orderRead++;
   receivingRead++;
@@ -333,11 +340,13 @@ async function api<T>(
   const production = path.startsWith('/production/v1/');
   const execution = path.startsWith('/production-execution/v1/');
   const genealogy = path.startsWith('/genealogy/');
+  const administration = path.startsWith('/administration/');
   const traceCurrent = () =>
     !genealogy ||
     (role === selectedRole &&
       selectedCustomer !== undefined &&
-      traceScopes().some((scope) => scope.customerId === selectedCustomer));
+      (traceScopes().some((scope) => scope.customerId === selectedCustomer) ||
+        genealogyAdditionalCustomers.has(selectedCustomer)));
   if (!traceCurrent()) throw new Stale();
   const customer = execution
     ? executionCustomer
@@ -395,7 +404,9 @@ async function api<T>(
       signal: controller.signal,
       headers: {
         'x-erp-browser': '1',
-        ...(sales || shipping || production || execution ? {} : { 'x-erp-role': selectedRole }),
+        ...(sales || shipping || production || execution || administration
+          ? {}
+          : { 'x-erp-role': selectedRole }),
         ...(execution ? { 'x-erp-execution-role': selectedRole } : {}),
         ...(selectedCustomer === undefined ? {} : { 'x-customer-id': selectedCustomer }),
         ...(self ? { 'x-erp-csrf': self.browser.csrf } : {}),
@@ -485,6 +496,12 @@ document.addEventListener(
   (event) => {
     const control = event.target;
     if (control instanceof HTMLInputElement || control instanceof HTMLSelectElement) {
+      // These fields provide specific Persian errors for their password policy checks.
+      if (
+        control.closest('.admin-create-form, .admin-profile-form, #password-dialog') &&
+        control.validity.customError
+      )
+        return;
       control.setCustomValidity(
         control.validity.valueMissing
           ? 'لطفاً این فیلد را تکمیل کنید.'
@@ -523,6 +540,7 @@ function traceScopes() {
 }
 function operationalIntake() {
   return (
+    self?.passwordChangeRequired !== true &&
     (role === 'ACT-PROC' || role === 'ACT-WH') &&
     self?.grants.some((grant) => grant.actorRole === role) === true
   );
@@ -987,6 +1005,7 @@ async function session() {
       JSON.stringify(self.browser.executionStations) !==
         JSON.stringify(value.browser.executionStations) ||
       JSON.stringify(self.browser.traceScopes) !== JSON.stringify(value.browser.traceScopes) ||
+      self.browser.traceScopesHasMore !== value.browser.traceScopesHasMore ||
       self.browser.installationId !== value.browser.installationId ||
       self.browser.authorityScopeId !== value.browser.authorityScopeId ||
       JSON.stringify(self.grants) !== JSON.stringify(value.grants));
@@ -1005,6 +1024,7 @@ async function session() {
   if (checkLocalExpiry()) throw new Stale();
   armExpiry();
   const roles = [...permissions()];
+  if (roles.includes('ACT-SEC')) role = 'ACT-SEC';
   el('role').replaceChildren(
     ...roles.map((r) => {
       const o = node(
@@ -1036,10 +1056,17 @@ async function session() {
   show('login-panel', false);
   show('logout', true);
   show('show-password', true);
+  if (value.passwordChangeRequired) {
+    clearBusiness();
+    show('workspace', false);
+    message('برای ادامه، رمز شخصی خود را تغییر دهید.');
+    el<HTMLButtonElement>('show-password').click();
+    return;
+  }
   show('workspace', false);
   if (!roles.length) {
     clearBusiness();
-    message('این حساب مجوز خرید، انبار یا فروش ندارد. از مسئول دسترسی پیگیری کنید.', 'error');
+    message('برای این حساب نقشی ثبت نشده است. از مسئول دسترسی پیگیری کنید.', 'error');
     return;
   }
   try {
@@ -1058,6 +1085,7 @@ async function session() {
   if (canAdminister()) navigate('administration-panel');
   else if (role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake()))
     navigate('genealogy-panel');
+  else if (role === 'ACT-PROC' || role === 'ACT-WH') navigate('lookup-panel');
 }
 function ensureReservation() {
   reservationView ??= createReservation({
@@ -1168,10 +1196,12 @@ function navigate(panel: string, userNavigation = false) {
       show(panel, false);
       return;
     }
-    administrationView ??= createAdministration({
+    administrationView ??= createAdministratorPortal({
       root: el(panel),
       canUse: canAdminister,
-      api: <T>(path: string, body: object, signal: AbortSignal) =>
+      username: () => self?.username ?? '',
+      accountId: () => self?.accountId ?? '',
+      api: <T>(path: string, body?: object, signal?: AbortSignal) =>
         api<T>(path, body, 'ACT-SEC', signal),
       changed: session,
     });
@@ -1200,6 +1230,16 @@ function navigate(panel: string, userNavigation = false) {
       root: el('genealogy-panel'),
       canUse: () => !!self && traceScopes().length > 0 && !checkLocalExpiry(),
       scopes: traceScopes,
+      hasMoreScopes: () => self?.browser.traceScopesHasMore === true,
+      loadMoreScopes: async (afterId, signal) => {
+        const current = genealogyCustomerGeneration;
+        const page = await api<{ customers: { customerId: string }[]; nextAfterId: string | null }>(
+          '/identity/trace-customers', { afterId }, role, signal,
+        );
+        if (current !== genealogyCustomerGeneration || signal.aborted) throw new Stale();
+        for (const customer of page.customers) genealogyAdditionalCustomers.add(customer.customerId);
+        return page;
+      },
       api: <T>(path: string, customerId: string, signal: AbortSignal) =>
         api<T>(path, undefined, role, signal, customerId),
       ...(role === 'ACT-SALES' || operationalIntake()
@@ -3254,7 +3294,7 @@ async function bootstrap() {
   retry.disabled = true;
   try {
     await session();
-    if (role === 'ACT-PROC' || role === 'ACT-WH')
+    if (self?.passwordChangeRequired !== true && (role === 'ACT-PROC' || role === 'ACT-WH'))
       await Promise.all(kinds.map((k) => loadCatalogue(k)));
     show('retry-session', false);
   } catch (e) {

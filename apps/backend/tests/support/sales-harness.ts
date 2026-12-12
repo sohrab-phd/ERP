@@ -57,7 +57,7 @@ export async function salesPeople(db: DatabaseFixture) {
     );
     await db.owner.query(
       'INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$3,$4,$5)',
-      [installation, accountId, authority, role, scope],
+      [installation, accountId, authority, role, ''],
     );
     const token = (await identity.login(`sales.${label}`, password)).token;
     tokens.set(label, token);

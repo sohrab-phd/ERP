@@ -2,7 +2,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { parseBoundedJson } from '@navard/shared-kernel';
-import { IdentityError, type IdentityService, type HumanRole } from '../modules/identity/index.js';
+import {
+  IdentityError,
+  normalizeUsername,
+  type IdentityService,
+  type HumanRole,
+} from '../modules/identity/index.js';
 import {
   browserRequest,
   browserToken,
@@ -106,7 +111,10 @@ export function createIdentityHandler(
   const failures = new Map<string, { count: number; at: number }>();
   let windowStart = clock(),
     failed = 0;
-  const loginKey = (username: string) => createHash('sha256').update(username).digest('hex');
+  const loginKey = (username: string) =>
+    createHash('sha256')
+      .update((normalizeUsername(username) ?? username).replace(/[A-Z]/gu, (c) => c.toLowerCase()))
+      .digest('hex');
   const prune = () => {
     const now = clock();
     if (now - windowStart >= 60_000) {
@@ -131,6 +139,18 @@ export function createIdentityHandler(
         '/identity/logout',
         '/identity/session',
         '/identity/accounts',
+        '/identity/account-list',
+        '/identity/assignment-catalog',
+        '/identity/trace-customers',
+        '/identity/portal-settings',
+        '/identity/activation-request',
+        '/identity/password-recovery-request',
+        '/identity/account-update',
+        '/identity/account-state',
+        '/identity/password-reset',
+        '/identity/password-force',
+        '/identity/account-history',
+        '/identity/session-revoke',
         '/identity/account-query',
         '/identity/grants',
         '/identity/operator-stations',
@@ -205,15 +225,95 @@ export function createIdentityHandler(
         fields(value, []);
         await identity.logout(credential);
         browserLogout(request, response);
+      } else if (route === '/identity/assignment-catalog') {
+        fields(value, []);
+        reply(response, 200, await identity.assignmentCatalog(credential));
+        return;
+      } else if (route === '/identity/trace-customers') {
+        fields(value, [], ['afterId']);
+        reply(
+          response,
+          200,
+          await identity.traceCustomers(
+            credential,
+            value.afterId === undefined ? undefined : text(value.afterId),
+          ),
+        );
+        return;
+      } else if (route === '/identity/portal-settings') {
+        fields(value, [], ['supervisionPageSize']);
+        if (
+          value.supervisionPageSize !== undefined &&
+          typeof value.supervisionPageSize !== 'number'
+        )
+          throw new IdentityError('invalid');
+        reply(response, 200, await identity.portalSettings(credential, value.supervisionPageSize));
+        return;
+      } else if (
+        route === '/identity/activation-request' ||
+        route === '/identity/password-recovery-request'
+      ) {
+        fields(value, ['accountId']);
+        reply(
+          response,
+          200,
+          await identity.requestCredentialProcedure(
+            credential,
+            text(value.accountId),
+            route === '/identity/activation-request',
+          ),
+        );
+        return;
+      } else if (route === '/identity/account-list') {
+        fields(value, [], ['search', 'status', 'afterId']);
+        reply(
+          response,
+          200,
+          await identity.listAccounts(credential, {
+            ...(value.search === undefined ? {} : { search: text(value.search) }),
+            ...(value.status === undefined ? {} : { status: text(value.status) }),
+            ...(value.afterId === undefined ? {} : { afterId: text(value.afterId) }),
+          }),
+        );
+        return;
+      } else if (route === '/identity/account-update') {
+        fields(value, ['accountId', 'username', 'displayName']);
+        await identity.updateProfile(credential, {
+          accountId: text(value.accountId),
+          username: text(value.username),
+          displayName: text(value.displayName),
+        });
+      } else if (route === '/identity/account-state') {
+        fields(value, ['accountId', 'enabled', 'locked']);
+        if (typeof value.enabled !== 'boolean' || typeof value.locked !== 'boolean')
+          throw new IdentityError('invalid');
+        await identity.setAccountState(credential, {
+          accountId: text(value.accountId),
+          enabled: value.enabled,
+          locked: value.locked,
+        });
+      } else if (route === '/identity/password-reset') {
+        fields(value, ['accountId', 'newPassword']);
+        await identity.resetPassword(credential, text(value.accountId), text(value.newPassword));
+      } else if (route === '/identity/password-force') {
+        fields(value, ['accountId']);
+        await identity.resetPassword(credential, text(value.accountId));
+      } else if (route === '/identity/account-history') {
+        fields(value, ['accountId']);
+        reply(response, 200, await identity.accountHistory(credential, text(value.accountId)));
+        return;
+      } else if (route === '/identity/session-revoke') {
+        fields(value, ['accountId', 'sessionId']);
+        await identity.revokeSessionId(credential, text(value.accountId), text(value.sessionId));
       } else if (route === '/identity/accounts') {
-        fields(value, ['username', 'personId', 'password']);
+        fields(value, ['username', 'password', 'displayName']);
         reply(
           response,
           201,
           await identity.createAccount(credential, {
             username: text(value.username),
-            personId: text(value.personId),
             password: text(value.password),
+            ...(value.displayName === undefined ? {} : { displayName: text(value.displayName) }),
           }),
         );
         return;
@@ -235,7 +335,7 @@ export function createIdentityHandler(
         fields(
           value,
           ['accountId', 'actorRole', 'enabled'],
-          ['customerScope', 'productionDisposition'],
+          ['customerScope', 'productionDisposition', 'replaceRole', 'expectedRole'],
         );
         if (
           value.productionDisposition !== undefined &&
@@ -243,10 +343,16 @@ export function createIdentityHandler(
         )
           throw new IdentityError('invalid');
         if (typeof value.enabled !== 'boolean') throw new IdentityError('invalid');
+        if (value.replaceRole !== undefined && typeof value.replaceRole !== 'boolean')
+          throw new IdentityError('invalid');
         await identity.setGrant(credential, {
           accountId: text(value.accountId),
           actorRole: text(value.actorRole) as HumanRole,
           enabled: value.enabled,
+          ...(value.replaceRole === undefined ? {} : { replaceRole: value.replaceRole }),
+          ...(value.expectedRole === undefined
+            ? {}
+            : { expectedRole: text(value.expectedRole) as HumanRole }),
           ...(value.productionDisposition === undefined
             ? {}
             : { productionDisposition: value.productionDisposition }),

@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import type {
   InvoiceEvidence,
   InvoiceEvidenceContext,
@@ -50,3 +54,12 @@ export class PostgresInvoiceEvidenceStore implements InvoiceEvidenceStore {
     );
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationInvoices: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT evidence_id AS id,invoice_document_reference AS reference,issue_date::text AS date,sales_order_id::text AS "orderId",customer_id::text AS "customerId" FROM finance.invoice_evidence WHERE installation_id=$1 AND authority_scope=$2`,
+  );

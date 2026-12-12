@@ -18,6 +18,30 @@ import {
 } from './contracts.js';
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from './password.js';
 
+const roleLabels: Record<HumanRole, string> = {
+  'ACT-SEC': 'مدیر سامانه',
+  'ACT-SALES': 'فروش',
+  'ACT-PROC': 'تدارکات',
+  'ACT-WH': 'انبار',
+  'ACT-PLAN': 'برنامه‌ریزی تولید',
+  'ACT-OP': 'اجرای تولید',
+  'ACT-SHIP': 'ارسال',
+  'ACT-FIN': 'مالی',
+  'ACT-CUST': 'مشتری',
+};
+const stationLabels: Record<string, string> = {
+  HEAVY_ROLL_OPENER: 'رول‌بازکن سنگین',
+  LIGHT_ROLL_HOT: 'رول‌بازکن سبک گرم',
+  LIGHT_ROLL_COLD_GALVANIZED: 'رول‌بازکن سبک سرد و گالوانیزه',
+  GUILLOTINE_6M: 'گیوتین ۶ متری',
+  GUILLOTINE_3M: 'گیوتین ۳ متری',
+  GUILLOTINE_2M: 'گیوتین ۲ متری',
+  GUILLOTINE_1M: 'گیوتین ۱ متری',
+  ANGLE_SHEAR: 'قیچی نبشی',
+  PUNCH: 'پانچ',
+  PLASMA: 'پلاسما',
+};
+
 interface Issuance {
   digest: string;
   accountId: string;
@@ -26,6 +50,7 @@ interface SalesQueryTransactions {
   begin(mode?: 'write' | 'read-snapshot', signal?: AbortSignal): Promise<TransactionSession>;
 }
 export interface SelfSession {
+  passwordChangeRequired?: boolean;
   accountId: string;
   personId: string;
   username: string;
@@ -37,6 +62,7 @@ export interface SelfSession {
   hasCustomerExecution?: boolean;
   executionStations?: readonly string[];
   traceScopes?: readonly { actorRole: 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC'; customerId: string }[];
+  traceScopesHasMore?: boolean;
   installationId?: string;
   authorityScopeId?: string;
 }
@@ -70,8 +96,10 @@ export function distinctAuthenticatedPersons(
   );
 }
 
-function usernameValid(username: unknown): username is string {
-  return typeof username === 'string' && /^[a-z0-9][a-z0-9._-]{2,63}$/u.test(username);
+export function normalizeUsername(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 256) return undefined;
+  const username = value.trim();
+  return /^[A-Za-z0-9._()*-]{1,64}$/u.test(username) ? username : undefined;
 }
 function digest(token: string): string {
   if (
@@ -96,7 +124,7 @@ function sameGrant(grant: Grant, role: HumanRole, authority: string, customer: s
   return (
     grant.actorRole === role &&
     grant.authorityScopeId === authority &&
-    grant.customerScope === customer
+    (grant.customerScope === customer || (role !== 'ACT-CUST' && grant.customerScope === ''))
   );
 }
 
@@ -112,6 +140,7 @@ export class IdentityService {
     private readonly installationId: string,
     private readonly authorityScopeId: string,
     private readonly salesQueryTransactions?: SalesQueryTransactions,
+    private readonly stationCatalog: readonly string[] = Object.keys(stationLabels),
   ) {
     if (!validUuid(installationId) || !validUuid(authorityScopeId))
       throw new IdentityError('invalid');
@@ -176,6 +205,7 @@ export class IdentityService {
   private async requireAdmin(tx: TransactionContext, tokenDigest: string): Promise<SessionRecord> {
     await this.store.adminLock(tx, this.installationId);
     const actor = await this.requireSession(tx, tokenDigest, true);
+    if (actor.passwordChangeRequired) throw new IdentityError('forbidden');
     const grants = await this.store.grants(tx, this.installationId, actor.accountId);
     if (!grants.some((grant) => sameGrant(grant, 'ACT-SEC', this.authorityScopeId, '')))
       throw new IdentityError('forbidden');
@@ -192,19 +222,240 @@ export class IdentityService {
       throw new IdentityError('conflict');
   }
 
+  private async mutableTarget(
+    tx: TransactionContext,
+    actor: SessionRecord,
+    accountId: string,
+    credentials = false,
+  ) {
+    const target = await this.requireAccount(tx, accountId);
+    const grants = await this.store.grants(tx, this.installationId, target.id);
+    if (
+      credentials &&
+      (actor.accountId === target.id || grants.some((g) => g.actorRole === 'ACT-SEC'))
+    )
+      throw new IdentityError('forbidden');
+    return target;
+  }
+  async listAccounts(token: string, input: { search?: string; status?: string; afterId?: string }) {
+    const rawSearch = input.search ?? '',
+      status = input.status ?? 'all';
+    if (
+      typeof rawSearch !== 'string' ||
+      rawSearch.length > 120 ||
+      !validUnicode(rawSearch) ||
+      /[\p{C}\p{Zl}\p{Zp}]/u.test(rawSearch) ||
+      /\p{M}/u.test(rawSearch.normalize('NFKC')) ||
+      !['all', 'active', 'inactive', 'locked'].includes(status) ||
+      (input.afterId !== undefined && !validUuid(input.afterId))
+    )
+      throw new IdentityError('invalid');
+    // Keep Persian display-name searches, without normalizing non-ASCII input
+    // into an otherwise valid username search.
+    const search = rawSearch.trim();
+    return this.transaction(async (tx) => {
+      await this.requireAdmin(tx, digest(token));
+      if (!this.store.listAccounts) throw new IdentityError('busy');
+      const value = await this.store.listAccounts(
+        tx,
+        this.installationId,
+        search,
+        status,
+        input.afterId,
+      );
+      return {
+        accounts: value.accounts.slice(0, 50),
+        counts: value.counts,
+        nextAfterId: value.accounts.length > 50 ? value.accounts[49]!.accountId : null,
+      };
+    });
+  }
+  async portalSettings(token: string, pageSize?: number) {
+    if (pageSize !== undefined && ![10, 20, 30, 50].includes(pageSize))
+      throw new IdentityError('invalid');
+    return this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, digest(token));
+      if (!this.store.portalSettings) throw new IdentityError('busy');
+      if (pageSize !== undefined) {
+        if (!this.store.savePortalSettings) throw new IdentityError('busy');
+        await this.store.savePortalSettings(tx, this.installationId, actor.personId, pageSize);
+        await this.store.audit(
+          tx,
+          this.installationId,
+          'APPLICATION_SETTINGS_CHANGED',
+          actor.personId,
+          actor.personId,
+          { supervisionPageSize: pageSize },
+        );
+      }
+      return this.store.portalSettings(tx, this.installationId);
+    });
+  }
+  async updateProfile(
+    token: string,
+    input: { accountId: string; username: string; displayName: string },
+  ) {
+    if (
+      !normalizeUsername(input.username) ||
+      typeof input.displayName !== 'string' ||
+      input.displayName.length > 120 ||
+      !validUnicode(input.displayName) ||
+      /[\u0000-\u001f\u007f]/u.test(input.displayName)
+    )
+      throw new IdentityError('invalid');
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, digest(token));
+      const target = await this.requireAccount(tx, input.accountId);
+      if (
+        target.id !== actor.accountId &&
+        (await this.store.grants(tx, this.installationId, target.id)).some(
+          (g) => g.actorRole === 'ACT-SEC',
+        )
+      )
+        throw new IdentityError('forbidden');
+      if (!this.store.updateProfile) throw new IdentityError('busy');
+      await this.store.updateProfile(
+        tx,
+        this.installationId,
+        target.id,
+        normalizeUsername(input.username)!,
+        input.displayName,
+      );
+      await this.store.audit(
+        tx,
+        this.installationId,
+        'ACCOUNT_UPDATED',
+        actor.personId,
+        target.personId,
+      );
+    });
+  }
+  async setAccountState(
+    token: string,
+    input: { accountId: string; enabled: boolean; locked: boolean },
+  ) {
+    if (typeof input.enabled !== 'boolean' || typeof input.locked !== 'boolean')
+      throw new IdentityError('invalid');
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, digest(token)),
+        target = await this.requireAccount(tx, input.accountId);
+      if (input.enabled && target.enrollmentPending) throw new IdentityError('conflict');
+      if (!this.store.updateState) throw new IdentityError('busy');
+      await this.store.updateState(tx, this.installationId, target.id, input.enabled, input.locked);
+      if (!input.enabled || input.locked)
+        await this.store.revokeAccountSessions(tx, this.installationId, target.id);
+      await this.preserveAdmin(tx);
+      await this.store.audit(
+        tx,
+        this.installationId,
+        'ACCOUNT_STATE_CHANGED',
+        actor.personId,
+        target.personId,
+        { enabled: input.enabled, locked: input.locked },
+      );
+    });
+  }
+  async requestCredentialProcedure(token: string, accountId: string, activation: boolean) {
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, digest(token)),
+        target = await this.requireAccount(tx, accountId);
+      if (target.id === actor.accountId) throw new IdentityError('forbidden');
+      if (activation && !target.enrollmentPending && target.enabled)
+        throw new IdentityError('conflict');
+      await this.store.audit(
+        tx,
+        this.installationId,
+        activation ? 'ACCOUNT_ACTIVATION_REQUESTED' : 'PASSWORD_RECOVERY_REQUESTED',
+        actor.personId,
+        target.personId,
+      );
+    });
+    return { status: 'blocked-custodian-not-provisioned' as const };
+  }
+  async resetPassword(token: string, accountId: string, newPassword?: string) {
+    const tokenDigest = digest(token);
+    if (newPassword !== undefined) {
+      await this.transaction(async (tx) => {
+        await this.requireAdmin(tx, tokenDigest);
+      });
+      // Independent credential delivery/enrollment is an unresolved Owner policy.
+      // Installing an administrator-known secret would enable indirect impersonation.
+      throw new IdentityError('conflict');
+    }
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, tokenDigest),
+        target = await this.mutableTarget(tx, actor, accountId, true);
+      if (!this.store.forcePassword) throw new IdentityError('busy');
+      await this.store.forcePassword(tx, this.installationId, target.id);
+      await this.store.revokeAccountSessions(tx, this.installationId, target.id);
+      await this.preserveAdmin(tx);
+      await this.store.audit(
+        tx,
+        this.installationId,
+        'PASSWORD_CHANGE_REQUIRED',
+        actor.personId,
+        target.personId,
+      );
+    });
+  }
+  async accountHistory(token: string, accountId: string) {
+    return this.transaction(async (tx) => {
+      await this.requireAdmin(tx, digest(token));
+      const target = await this.requireAccount(tx, accountId);
+      if (!this.store.accountHistory) throw new IdentityError('busy');
+      return this.store.accountHistory(tx, this.installationId, target.id, target.personId);
+    });
+  }
+  async revokeSessionId(token: string, accountId: string, sessionId: string) {
+    if (!validUuid(sessionId)) throw new IdentityError('invalid');
+    await this.transaction(async (tx) => {
+      const actor = await this.requireAdmin(tx, digest(token)),
+        target = await this.requireAccount(tx, accountId);
+      if (!this.store.revokeSessionId) throw new IdentityError('busy');
+      await this.store.revokeSessionId(tx, this.installationId, target.id, sessionId);
+      await this.store.audit(
+        tx,
+        this.installationId,
+        'SESSION_REVOKED',
+        actor.personId,
+        target.personId,
+      );
+    });
+  }
+  async canExecuteBusiness(context: ExecutionContext, tx?: TransactionContext): Promise<boolean> {
+    const issued = this.issued.get(context);
+    if (!issued || !(await this.isCurrent(context, tx))) return false;
+    const session = await this.store.session(tx, this.installationId, issued.digest);
+    if (!session || session.administratorRestricted) return false;
+    const grants = await this.store.grants(tx, this.installationId, issued.accountId);
+    return !grants.some(
+      (g) =>
+        g.actorRole === 'ACT-SEC' &&
+        g.authorityScopeId === this.authorityScopeId &&
+        g.customerScope === '',
+    );
+  }
   async login(username: string, password: string): Promise<{ token: string; expiresAt: Date }> {
-    const account = usernameValid(username)
-      ? await this.store.findAccount(this.installationId, username)
+    const normalized = normalizeUsername(username);
+    const account = normalized
+      ? await this.store.findAccount(this.installationId, normalized)
       : undefined;
     const verified = await verifyPassword(password, account?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!verified || !account || !account.enabled) {
+    if (!verified || !account || !account.enabled || account.locked) {
       await this.transaction((tx) => this.store.audit(tx, this.installationId, 'LOGIN_DENIED'));
       throw new IdentityError('unauthenticated');
     }
     const token = randomBytes(32).toString('base64url');
     const result = await this.transaction(async (tx) => {
       const locked = await this.store.account(tx, this.installationId, account.id);
-      if (!locked || !locked.enabled || locked.passwordHash !== account.passwordHash) {
+      const currentName = await this.store.findAccount(this.installationId, normalized!, tx);
+      if (
+        !locked ||
+        currentName?.id !== account.id ||
+        !locked.enabled ||
+        locked.locked ||
+        locked.passwordHash !== account.passwordHash
+      ) {
         await this.store.audit(tx, this.installationId, 'LOGIN_DENIED');
         return undefined;
       }
@@ -237,6 +488,7 @@ export class IdentityService {
         personId: record.personId,
         username: record.username,
         expiresAt: record.expiresAt,
+        passwordChangeRequired: record.passwordChangeRequired === true,
         grants,
       };
     });
@@ -253,17 +505,35 @@ export class IdentityService {
 
   async createAccount(
     token: string,
-    input: { username: string; personId: string; password: string },
+    input: {
+      username: string;
+      personId?: string;
+      password?: string;
+      displayName?: string;
+      forcePasswordChange?: boolean;
+    },
   ): Promise<{ accountId: string }> {
-    const { username, personId, password } = input;
+    const personId = randomUUID();
+    const username = normalizeUsername(input.username);
     const tokenDigest = digest(token);
     // Deny unauthenticated requests before expensive password work; recheck inside the write transaction.
     const actor = await this.requireSession(undefined, tokenDigest);
     const grants = await this.store.grants(undefined, this.installationId, actor.accountId);
     if (!grants.some((grant) => sameGrant(grant, 'ACT-SEC', this.authorityScopeId, '')))
       throw new IdentityError('forbidden');
-    if (!usernameValid(username) || !validUuid(personId)) throw new IdentityError('invalid');
-    const passwordHash = await hashPassword(password),
+    if (
+      !username ||
+      input.personId !== undefined ||
+      typeof input.displayName !== 'string' ||
+      !input.displayName.trim() ||
+      input.displayName.length > 120 ||
+      !validUnicode(input.displayName) ||
+      /[\u0000-\u001f\u007f]/u.test(input.displayName) ||
+      (input.forcePasswordChange !== undefined && typeof input.forcePasswordChange !== 'boolean')
+    )
+      throw new IdentityError('invalid');
+    if (typeof input.password !== 'string') throw new IdentityError('invalid');
+    const passwordHash = await hashPassword(input.password),
       accountId = randomUUID();
     await this.transaction(async (tx) => {
       const current = await this.requireAdmin(tx, tokenDigest);
@@ -274,7 +544,23 @@ export class IdentityService {
         username,
         passwordHash,
         enabled: true,
+        enrollmentPending: false,
+        passwordChangeRequired: true,
       });
+      if (input.displayName !== undefined) {
+        if (!this.store.updateProfile) throw new IdentityError('busy');
+        await this.store.updateProfile(
+          tx,
+          this.installationId,
+          accountId,
+          username,
+          input.displayName,
+        );
+      }
+      {
+        if (!this.store.forcePassword) throw new IdentityError('busy');
+        await this.store.forcePassword(tx, this.installationId, accountId);
+      }
       await this.store.audit(
         tx,
         this.installationId,
@@ -296,16 +582,40 @@ export class IdentityService {
         personId: string;
         username: string;
         enabled: boolean;
+        displayName: string;
+        locked: boolean;
+        passwordChangeRequired: boolean;
+        enrollmentPending: boolean;
+        lastLoginAt: Date | null;
+        effectivePermissions: {
+          businessCommandsDenied: boolean;
+          administrationEndpoints: readonly string[];
+          supervisionModules: readonly string[];
+        };
         grants: readonly Grant[];
         operatorStations: readonly string[];
       }
     | undefined
   > {
-    if (!usernameValid(username)) throw new IdentityError('invalid');
+    const normalized = normalizeUsername(username);
+    if (!normalized) throw new IdentityError('invalid');
     const tokenDigest = digest(token);
     return this.transaction(async (tx) => {
       await this.requireAdmin(tx, tokenDigest);
-      const account = await this.store.findAccount(this.installationId, username, tx);
+      const account = await this.store.findAccount(this.installationId, normalized, tx);
+      const targetGrants = account
+        ? (await this.store.grants(tx, this.installationId, account.id)).filter(
+            (g) => g.authorityScopeId === this.authorityScopeId,
+          )
+        : [];
+      const securityAdministrator = targetGrants.some((g) =>
+        sameGrant(g, 'ACT-SEC', this.authorityScopeId, ''),
+      );
+      const canUse =
+        account?.enabled &&
+        !account.locked &&
+        !account.passwordChangeRequired &&
+        !account.enrollmentPending;
       return account === undefined
         ? undefined
         : {
@@ -313,9 +623,60 @@ export class IdentityService {
             personId: account.personId,
             username: account.username,
             enabled: account.enabled,
-            grants: (await this.store.grants(tx, this.installationId, account.id)).filter(
-              (grant) => grant.authorityScopeId === this.authorityScopeId,
-            ),
+            displayName: account.displayName ?? '',
+            locked: account.locked === true,
+            passwordChangeRequired: account.passwordChangeRequired === true,
+            enrollmentPending: account.enrollmentPending === true,
+            lastLoginAt: this.store.lastLogin
+              ? await this.store.lastLogin(tx, this.installationId, account.personId)
+              : null,
+            effectivePermissions: {
+              businessCommandsDenied:
+                account.administratorRestricted === true || securityAdministrator,
+              administrationEndpoints:
+                canUse && securityAdministrator
+                  ? [
+                      'account-list',
+                      'account-query',
+                      'accounts',
+                      'account-update',
+                      'account-state',
+                      'grants',
+                      'operator-stations',
+                      'disable',
+                      'revoke',
+                      'account-history',
+                      'session-revoke',
+                      'password-force',
+                      'activation-request',
+                      'password-recovery-request',
+                      'portal-settings',
+                    ]
+                  : [],
+              supervisionModules:
+                canUse && securityAdministrator
+                  ? [
+                      'purchasing',
+                      'purchase-evidence',
+                      'proformas',
+                      'customers',
+                      'catalogues',
+                      'inventory',
+                      'sales',
+                      'demand',
+                      'production',
+                      'stations',
+                      'execution',
+                      'residuals',
+                      'weighing',
+                      'shipping',
+                      'packages',
+                      'invoices',
+                      'traceability',
+                    ]
+                  : [],
+            },
+            grants: targetGrants,
             operatorStations: this.store.operatorStations
               ? await this.store.operatorStations(
                   this.installationId,
@@ -327,6 +688,55 @@ export class IdentityService {
           };
     });
   }
+  async assignmentCatalog(token: string) {
+    return this.transaction(async (tx) => {
+      await this.requireAdmin(tx, digest(token));
+      return {
+        roles: humanRoles
+          .filter((role) => role !== 'ACT-CUST')
+          .map((role) => ({
+            role,
+            label: roleLabels[role],
+            customerScope: 'optional',
+            // Historical disposition flags no longer authorize factual output recording.
+            productionDisposition: false,
+          })),
+        stations: this.stationCatalog.map((station) => ({
+          station,
+          label: stationLabels[station] ?? station,
+        })),
+      };
+    });
+  }
+  async traceCustomers(token: string, afterId?: string) {
+    if (afterId !== undefined && !validUuid(afterId)) throw new IdentityError('invalid');
+    return this.transaction(async (tx) => {
+      const session = await this.requireSession(tx, digest(token));
+      if (session.passwordChangeRequired) throw new IdentityError('forbidden');
+      const grants = await this.store.grants(tx, this.installationId, session.accountId);
+      if (
+        !grants.some(
+          (g) =>
+            g.authorityScopeId === this.authorityScopeId &&
+            g.customerScope === '' &&
+            ['ACT-WH', 'ACT-SALES', 'ACT-SEC'].includes(g.actorRole),
+        )
+      )
+        throw new IdentityError('forbidden');
+      if (!this.store.staffCustomers) throw new IdentityError('busy');
+      const rows = await this.store.staffCustomers(
+        this.installationId,
+        this.authorityScopeId,
+        51,
+        tx,
+        afterId,
+      );
+      return {
+        customers: rows.slice(0, 50),
+        nextAfterId: rows.length > 50 ? rows[49]!.customerId : null,
+      };
+    });
+  }
   async setGrant(
     token: string,
     input: {
@@ -335,6 +745,8 @@ export class IdentityService {
       customerScope?: string;
       enabled: boolean;
       productionDisposition?: boolean;
+      replaceRole?: boolean;
+      expectedRole?: HumanRole;
     },
   ): Promise<void> {
     const { accountId, actorRole, customerScope, enabled, productionDisposition } = input;
@@ -343,16 +755,50 @@ export class IdentityService {
     if (
       !humanRoles.includes(actorRole) ||
       typeof enabled !== 'boolean' ||
-      (customerScope !== undefined && !validCustomer(customerScope)) ||
-      (actorRole === 'ACT-CUST' && customer === '') ||
+      (customerScope !== undefined && customerScope !== '') ||
+      (actorRole === 'ACT-CUST' && enabled) ||
       (productionDisposition !== undefined &&
-        (typeof productionDisposition !== 'boolean' || actorRole !== 'ACT-PLAN'))
+        (typeof productionDisposition !== 'boolean' || actorRole !== 'ACT-PLAN')) ||
+      (input.replaceRole !== undefined && typeof input.replaceRole !== 'boolean') ||
+      (input.expectedRole !== undefined && !humanRoles.includes(input.expectedRole)) ||
+      (input.replaceRole === true && (!enabled || input.expectedRole === undefined))
     )
       throw new IdentityError('invalid');
     await this.transaction(async (tx) => {
       const actor = await this.requireAdmin(tx, tokenDigest);
       const target = await this.requireAccount(tx, accountId);
+      const targetGrants = await this.store.grants(tx, this.installationId, target.id);
+      const currentRoles = [...new Set(targetGrants.map((grant) => grant.actorRole))];
+      if (currentRoles.length > 1) throw new IdentityError('conflict');
+      const currentRole = currentRoles[0];
+      if (input.replaceRole && (currentRole !== input.expectedRole || currentRole === actorRole))
+        throw new IdentityError('conflict');
+      if (enabled && currentRole && currentRole !== actorRole && !input.replaceRole)
+        throw new IdentityError('conflict');
+      if (
+        enabled &&
+        (target.id === actor.accountId ||
+          (actorRole !== 'ACT-SEC' &&
+            (target.administratorRestricted ||
+              targetGrants.some((g) => g.actorRole === 'ACT-SEC'))) ||
+          (actorRole === 'ACT-SEC' && targetGrants.some((g) => g.actorRole !== 'ACT-SEC')))
+      )
+        throw new IdentityError('forbidden');
       if (!target.enabled && enabled) throw new IdentityError('conflict');
+      if (input.replaceRole) {
+        await this.store.clearOtherRoles(tx, this.installationId, target.id, actorRole);
+        if (currentRole === 'ACT-OP')
+          await this.store.clearOperatorStations(tx, this.installationId, target.id);
+      }
+      if (
+        actorRole === 'ACT-SEC' &&
+        customer === '' &&
+        (enabled ||
+          targetGrants.some((grant) => sameGrant(grant, 'ACT-SEC', this.authorityScopeId, '')))
+      ) {
+        if (!this.store.restrictAdministrator) throw new IdentityError('busy');
+        await this.store.restrictAdministrator(tx, this.installationId, target.id);
+      }
       await this.store.setGrant(
         tx,
         this.installationId,
@@ -365,6 +811,15 @@ export class IdentityService {
         },
         enabled,
       );
+      if (
+        !enabled &&
+        actorRole === 'ACT-OP' &&
+        !(await this.store.grants(tx, this.installationId, target.id)).some(
+          (g) => g.actorRole === 'ACT-OP' && g.customerScope === '',
+        )
+      )
+        await this.store.clearOperatorStations(tx, this.installationId, target.id);
+      await this.store.revokeAccountSessions(tx, this.installationId, target.id);
       await this.preserveAdmin(tx);
       await this.store.audit(
         tx,
@@ -377,6 +832,7 @@ export class IdentityService {
           authorityScopeId: this.authorityScopeId,
           customerScope: customer,
           enabled,
+          ...(input.replaceRole ? { previousRole: currentRole, replaced: true } : {}),
           ...(productionDisposition === undefined ? {} : { productionDisposition }),
         },
       );
@@ -388,18 +844,10 @@ export class IdentityService {
     input: { accountId: string; station: string; enabled: boolean },
   ): Promise<void> {
     if (
-      ![
-        'HEAVY_ROLL_OPENER',
-        'LIGHT_ROLL_HOT',
-        'LIGHT_ROLL_COLD_GALVANIZED',
-        'GUILLOTINE_6M',
-        'GUILLOTINE_3M',
-        'GUILLOTINE_2M',
-        'GUILLOTINE_1M',
-        'ANGLE_SHEAR',
-        'PUNCH',
-        'PLASMA',
-      ].includes(input.station) ||
+      (input.enabled && !this.stationCatalog.some((station) => station === input.station)) ||
+      typeof input.station !== 'string' ||
+      input.station.length < 1 ||
+      input.station.length > 64 ||
       typeof input.enabled !== 'boolean' ||
       !this.store.setOperatorStation
     )
@@ -415,7 +863,7 @@ export class IdentityService {
             (g) =>
               g.actorRole === 'ACT-OP' &&
               g.authorityScopeId === this.authorityScopeId &&
-              validUuid(g.customerScope),
+              g.customerScope === '',
           ))
       )
         throw new IdentityError('conflict');
@@ -486,11 +934,13 @@ export class IdentityService {
     const old = await this.store.findAccount(this.installationId, actor.username);
     if (!old || !(await verifyPassword(currentPassword, old.passwordHash)))
       throw new IdentityError('unauthenticated');
+    if (actor.passwordChangeRequired && currentPassword === newPassword)
+      throw new IdentityError('invalid');
     const passwordHash = await hashPassword(newPassword);
     await this.transaction(async (tx) => {
       const current = await this.requireSession(tx, tokenDigest);
       const locked = await this.requireAccount(tx, current.accountId);
-      if (!locked.enabled || locked.passwordHash !== old.passwordHash)
+      if (!locked.enabled || locked.locked || locked.passwordHash !== old.passwordHash)
         throw new IdentityError('unauthenticated');
       await this.store.updatePassword(tx, this.installationId, current.accountId, passwordHash);
       await this.store.revokeAccountSessions(tx, this.installationId, current.accountId);
@@ -524,26 +974,34 @@ export class IdentityService {
         session.accountId,
         tx,
       );
-      // Only this individual's existing exact trace grants; no organizational fallback.
-      const traceScopes = (await this.store.grants(tx, this.installationId, session.accountId))
-        .filter(
-          (grant) =>
-            grant.authorityScopeId === this.authorityScopeId &&
-            validUuid(grant.customerScope) &&
-            ['ACT-WH', 'ACT-SALES', 'ACT-SEC'].includes(grant.actorRole),
-        )
-        .map((grant) => ({
-          actorRole: grant.actorRole as 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC',
-          customerId: grant.customerScope,
-        }));
+      const traceGrants = (
+        await this.store.grants(tx, this.installationId, session.accountId)
+      ).filter(
+        (g) =>
+          g.authorityScopeId === this.authorityScopeId &&
+          g.customerScope === '' &&
+          ['ACT-WH', 'ACT-SALES', 'ACT-SEC'].includes(g.actorRole),
+      );
+      const traceCustomers =
+        traceGrants.length && this.store.staffCustomers
+          ? await this.store.staffCustomers(this.installationId, this.authorityScopeId, 257, tx)
+          : [];
+      const traceScopes = traceGrants.flatMap((g) =>
+        traceCustomers.slice(0, 256).map((c) => ({
+          actorRole: g.actorRole as 'ACT-WH' | 'ACT-SALES' | 'ACT-SEC',
+          customerId: c.customerId,
+        })),
+      );
       if (traceScopes.length > 256) throw new IdentityError('busy');
       return {
         accountId: session.accountId,
         personId: session.personId,
         username: session.username,
         expiresAt: session.expiresAt,
+        passwordChangeRequired: session.passwordChangeRequired === true,
         grants: projection.grants,
         traceScopes,
+        traceScopesHasMore: traceCustomers.length > 256,
         hasCustomerSales: projection.hasCustomerSales,
         hasCustomerShipping: projection.hasCustomerShipping === true,
         hasCustomerPlanning: projection.hasCustomerPlanning === true,
@@ -571,6 +1029,7 @@ export class IdentityService {
     const session = await this.transaction((tx) => this.requireSession(tx, sessionDigest, true), {
       signal,
     });
+    if (session.passwordChangeRequired) throw new IdentityError('forbidden');
     const principal = Object.freeze({
       installationId: this.installationId,
       authorityScopeId: this.authorityScopeId,
@@ -604,6 +1063,7 @@ export class IdentityService {
     const session = await this.store.readSession(this.installationId, principal.sessionDigest, tx);
     if (
       !session ||
+      session.passwordChangeRequired ||
       session.accountId !== principal.accountId ||
       session.personId !== principal.personId
     )
@@ -652,6 +1112,7 @@ export class IdentityService {
     const session = await this.transaction((tx) => this.requireSession(tx, sessionDigest, true), {
       signal,
     });
+    if (session.passwordChangeRequired) throw new IdentityError('forbidden');
     const principal = Object.freeze({
       installationId: this.installationId,
       authorityScopeId: this.authorityScopeId,
@@ -685,6 +1146,7 @@ export class IdentityService {
     const session = await this.store.readSession(this.installationId, principal.sessionDigest, tx);
     if (
       !session ||
+      session.passwordChangeRequired ||
       session.accountId !== principal.accountId ||
       session.personId !== principal.personId
     )
@@ -767,6 +1229,7 @@ export class IdentityService {
     const session = await this.transaction((tx) => this.requireSession(tx, sessionDigest, true), {
       signal,
     });
+    if (session.passwordChangeRequired) throw new IdentityError('forbidden');
     const principal = Object.freeze({
       installationId: this.installationId,
       authorityScopeId: this.authorityScopeId,
@@ -800,6 +1263,7 @@ export class IdentityService {
     const session = await this.store.readSession(this.installationId, principal.sessionDigest, tx);
     if (
       !session ||
+      session.passwordChangeRequired ||
       session.accountId !== principal.accountId ||
       session.personId !== principal.personId
     )
@@ -887,6 +1351,7 @@ export class IdentityService {
     const session = await this.transaction((tx) => this.requireSession(tx, sessionDigest, true), {
       signal,
     });
+    if (session.passwordChangeRequired) throw new IdentityError('forbidden');
     const principal = Object.freeze({
       installationId: this.installationId,
       authorityScopeId: this.authorityScopeId,
@@ -921,6 +1386,7 @@ export class IdentityService {
     const session = await this.store.readSession(this.installationId, principal.sessionDigest, tx);
     if (
       !session ||
+      session.passwordChangeRequired ||
       session.accountId !== principal.accountId ||
       session.personId !== principal.personId
     )
@@ -1064,6 +1530,7 @@ export class IdentityService {
       throw new IdentityError('invalid');
     const tokenDigest = digest(token);
     const self = await this.session(token);
+    if (self.passwordChangeRequired) throw new IdentityError('forbidden');
     if (
       !self.grants.some((grant) =>
         sameGrant(grant, actorRole, this.authorityScopeId, customerScope ?? ''),
@@ -1086,6 +1553,8 @@ export class IdentityService {
   async isCurrent(context: ExecutionContext, tx?: TransactionContext): Promise<boolean> {
     const issued = this.issued.get(context);
     if (!issued || context.temporary === true) return false;
+    const currentSession = await this.store.session(tx, this.installationId, issued.digest);
+    if (!currentSession || currentSession.passwordChangeRequired) return false;
     return this.store.currentGrant(
       this.installationId,
       issued.digest,
@@ -1117,25 +1586,7 @@ export class IdentityService {
       !(await this.isCurrent(context, tx))
     )
       return false;
-    if (!this.store.hasCustomerGrants) throw new IdentityError('busy');
-    if (
-      await this.store.hasCustomerGrants(this.installationId, this.authorityScopeId, customerId, tx)
-    )
-      return false;
-    const grant: Grant = {
-      actorRole: 'ACT-SALES',
-      authorityScopeId: this.authorityScopeId,
-      customerScope: customerId,
-    };
-    await this.store.setGrant(tx, this.installationId, issued.accountId, grant, true);
-    await this.store.audit(
-      tx,
-      this.installationId,
-      'GRANT_CHANGED',
-      context.principal.subject,
-      context.principal.subject,
-      { ...grant, enabled: true },
-    );
+
     return true;
   }
 

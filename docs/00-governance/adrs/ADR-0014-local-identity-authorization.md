@@ -10,6 +10,14 @@ approval: null
 
 # ADR-0014 — Local identity and authorization
 
+## MAN-01.06A Owner amendment
+
+Accounts have at most one distinct human role, with roleless setup and multiple
+valid scopes of that role allowed. Database constraints and account locking
+serialize role changes; explicit replacement cleans incompatible dependencies
+and revokes sessions atomically. Existing multi-role records require an Owner
+mapping before migration. Credentials and immutable identities are preserved.
+
 Technical decision under the Owner's explicit [APR-019](../approved-baselines/APR-019-identity-authorization.md)
 scope. It selects mechanisms; it invents no people, business authority, OQ answers
 or human acceptance evidence. Modular Monolith, PostgreSQL and exact pins remain.

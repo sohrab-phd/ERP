@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import { TechnicalError } from '@navard/shared-kernel';
 import {
   normalizeOrderReference,
@@ -237,3 +241,19 @@ export class PostgresInboundStore implements InboundStore {
     }
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationPurchasing: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT order_id AS id,order_reference AS reference,concat(registration_jy,'/',registration_jm,'/',registration_jd) AS date,line_count::text AS lines FROM procurement.operational_purchase_order WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationCatalogues: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT option_id AS id,label AS name,catalogue_kind AS kind FROM procurement.inbound_catalogue_option WHERE installation_id=$1 AND authority_scope=$2`,
+  );

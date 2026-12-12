@@ -116,7 +116,7 @@ void test('current individual cannot directly post IPS effects or start MAKE out
     }
   }));
 
-void test('foreign customer cannot read Production resources, change operations, or disclose accepted outcomes by replay', async () =>
+void test('mismatched customer context cannot read Production resources, change operations, or disclose accepted outcomes by replay', async () =>
   withDatabase(async (db) => {
     const h = await productionMesRegressionApp(db);
     try {
@@ -167,7 +167,7 @@ void test('station withdrawal prevents result and replay at that station while a
     }
   }));
 
-void test('Production HTTP uses current individual customer grants and rejects IDOR, browser origin, role claims and unsafe payloads', async () =>
+void test('Production HTTP uses current staff role with exact resource customer context and rejects IDOR, browser origin, role claims and unsafe payloads', async () =>
   withDatabase(async (db) => {
     const h = await productionMesRegressionApp(db);
     try {
@@ -208,14 +208,23 @@ void test('Production HTTP uses current individual customer grants and rejects I
         'x-customer-id': h.people.otherCustomerId,
       };
       assert.equal((await call('/production/orders/' + p.orderId, undefined, foreign)).status, 403);
+      await h.people.person('foreign-plan', 'ACT-PLAN', h.people.otherCustomerId);
       await db.owner.query(
         `INSERT INTO identity.role_grant
           (installation_id,account_id,authority_scope_id,actor_role,customer_scope)
-         SELECT installation_id,account_id,installation_id,'ACT-PLAN',$2
-         FROM identity.account WHERE installation_id=$1 AND username='sales.foreign-op'`,
-        [installation, h.people.otherCustomerId],
+         SELECT installation_id,account_id,installation_id,'ACT-PLAN',''
+         FROM identity.account WHERE installation_id=$1 AND username='sales.foreign-plan'`,
+        [installation],
       );
-      assert.equal((await call('/production/orders/' + p.orderId, undefined, foreign)).status, 404);
+      assert.equal(
+        (
+          await call('/production/orders/' + p.orderId, undefined, {
+            ...foreign,
+            authorization: 'Bearer ' + h.people.tokens.get('foreign-plan')!,
+          })
+        ).status,
+        404,
+      );
       const legacyDenied = await call(
         '/production/commands',
         h.complete(p.ops[0]!, p.source).input,

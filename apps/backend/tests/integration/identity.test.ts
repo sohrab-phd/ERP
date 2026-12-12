@@ -10,6 +10,7 @@ import {
   hashPassword,
   distinctAuthenticatedPersons,
   type HumanRole,
+  humanRoles,
 } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
 import { withDatabase, repositoryRoot, type DatabaseFixture } from '../support/database-fixture.js';
@@ -22,9 +23,78 @@ const installation = '11111111-1111-4111-8111-111111111111';
 const scope = '22222222-2222-4222-8222-222222222222';
 const password = 'synthetic fixture password';
 let credential: Promise<string> | undefined;
+const fixtureDatabases = new WeakMap<IdentityService, DatabaseFixture>();
+/** Trusted test-owner enrollment; never an application API bypass. */
+async function provisionFixture(
+  service: IdentityService,
+  token: string,
+  input: { username: string; personId: string; password: string },
+) {
+  const { password: secret, ...profile } = input;
+  const result = await service.createAccount(token, profile);
+  const db = fixtureDatabases.get(service);
+  assert.ok(db);
+  await db.owner.query(
+    'UPDATE identity.account SET enabled=true,enrollment_pending=false,password_change_required=false,password_hash=$3 WHERE installation_id=$1 AND account_id=$2',
+    [installation, result.accountId, await hashPassword(secret)],
+  );
+  return result;
+}
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 const denied = (kind: IdentityError['kind']) => (error: unknown) =>
   error instanceof IdentityError && error.kind === kind;
+
+void test('each development role requires its own current grant and cannot self-escalate', async () => {
+  await withDatabase(async (db) => {
+    const { service, admin, personId } = await setup(db);
+    for (const role of humanRoles) {
+      const username = `fixture.role.${role.slice(4).toLowerCase()}`;
+      const user = await personal(service, admin, username);
+      const customerScope = role === 'ACT-CUST' ? randomUUID() : undefined;
+      await assert.rejects(service.context(user.token, role, customerScope), denied('forbidden'));
+      await service.setGrant(admin, {
+        accountId: user.accountId,
+        actorRole: role,
+        ...(customerScope ? { customerScope } : {}),
+        enabled: true,
+      });
+      assert.equal((await service.context(user.token, role, customerScope)).actorRole, role);
+      if (role !== 'ACT-SEC') {
+        await assert.rejects(
+          service.setGrant(user.token, {
+            accountId: user.accountId,
+            actorRole: 'ACT-SEC',
+            enabled: true,
+          }),
+          denied('forbidden'),
+        );
+      }
+      await service.setGrant(admin, {
+        accountId: user.accountId,
+        actorRole: role,
+        ...(customerScope ? { customerScope } : {}),
+        enabled: false,
+      });
+      await assert.rejects(service.context(user.token, role, customerScope), denied('forbidden'));
+    }
+    const events = await db.owner.query<{
+      actor_person_id: string;
+      target_person_id: string;
+      occurred_at: Date;
+      safe_details: unknown;
+    }>(
+      "SELECT actor_person_id,target_person_id,occurred_at,safe_details FROM identity.security_event WHERE kind='GRANT_CHANGED'",
+    );
+    assert.equal(events.rows.length, humanRoles.length * 2);
+    for (const event of events.rows) {
+      assert.equal(event.actor_person_id, personId);
+      assert.ok(event.target_person_id);
+      assert.ok(event.occurred_at instanceof Date && Number.isFinite(event.occurred_at.getTime()));
+      const details = JSON.stringify(event.safe_details);
+      assert.ok(!details.includes(password) && !details.includes(admin));
+    }
+  });
+});
 
 async function setup(db: DatabaseFixture) {
   credential ??= hashPassword(password);
@@ -44,13 +114,14 @@ async function setup(db: DatabaseFixture) {
     installation,
     scope,
   );
+  fixtureDatabases.set(service, db);
   const admin = await service.login('fixture.steward', password);
   return { service, admin: admin.token, accountId, personId };
 }
 void test('only an administrator can assign an enabled individual operator station, and revocation is immediate and audited', async () =>
   withDatabase(async (db) => {
     const { service, admin } = await setup(db);
-    const person = await service.createAccount(admin, {
+    const person = await provisionFixture(service, admin, {
       username: 'fixture.station',
       personId: randomUUID(),
       password,
@@ -102,9 +173,18 @@ void test('only an administrator can assign an enabled individual operator stati
     );
   }));
 
+async function enrollFixture(db: DatabaseFixture, accountId: string) {
+  // Trusted test-owner enrollment stands in for the separately designated custodian.
+  // No application API can perform this transition while provisioning is pending.
+  await db.owner.query(
+    'UPDATE identity.account SET enabled=true,enrollment_pending=false,password_change_required=false,password_hash=$3 WHERE installation_id=$1 AND account_id=$2',
+    [installation, accountId, await hashPassword(password)],
+  );
+}
+
 async function personal(service: IdentityService, admin: string, username = 'fixture.operator') {
   const personId = randomUUID();
-  const { accountId } = await service.createAccount(admin, { username, personId, password });
+  const { accountId } = await provisionFixture(service, admin, { username, personId, password });
   return { accountId, personId, token: (await service.login(username, password)).token };
 }
 
@@ -265,7 +345,7 @@ void test('unique personal accounts and ACT-SEC administration prevent privilege
     const { service, admin, accountId } = await setup(db);
     const user = await personal(service, admin);
     await assert.rejects(
-      service.createAccount(admin, {
+      provisionFixture(service, admin, {
         username: 'fixture.operator',
         personId: randomUUID(),
         password,
@@ -273,7 +353,7 @@ void test('unique personal accounts and ACT-SEC administration prevent privilege
       denied('conflict'),
     );
     await assert.rejects(
-      service.createAccount(admin, {
+      provisionFixture(service, admin, {
         username: 'fixture.other',
         personId: user.personId,
         password,
@@ -281,7 +361,7 @@ void test('unique personal accounts and ACT-SEC administration prevent privilege
       denied('conflict'),
     );
     await assert.rejects(
-      service.createAccount(user.token, {
+      provisionFixture(service, user.token, {
         username: 'fixture.forbidden',
         personId: randomUUID(),
         password,
@@ -309,7 +389,7 @@ void test('unique personal accounts and ACT-SEC administration prevent privilege
       'customer-a',
     );
     await assert.rejects(
-      service.createAccount(user.token, {
+      provisionFixture(service, user.token, {
         username: 'fixture.customer-steward',
         personId: randomUUID(),
         password,
@@ -349,7 +429,7 @@ void test('unique personal accounts and ACT-SEC administration prevent privilege
     });
     await service.setGrant(admin, { accountId, actorRole: 'ACT-SEC', enabled: false });
     await assert.rejects(
-      service.createAccount(admin, {
+      provisionFixture(service, admin, {
         username: 'fixture.no-longer-admin',
         personId: randomUUID(),
         password,
@@ -445,12 +525,12 @@ void test('concurrent account creation and steward removal preserve uniqueness a
   await withDatabase(async (db) => {
     const { service, admin, accountId } = await setup(db);
     const duplicate = await Promise.allSettled([
-      service.createAccount(admin, {
+      provisionFixture(service, admin, {
         username: 'fixture.concurrent',
         personId: randomUUID(),
         password,
       }),
-      service.createAccount(admin, {
+      provisionFixture(service, admin, {
         username: 'fixture.concurrent',
         personId: randomUUID(),
         password,
@@ -555,7 +635,7 @@ void test('security audit insertion failure rolls back login, account, grant and
         before,
       );
       await assert.rejects(
-        service.createAccount(admin, {
+        provisionFixture(service, admin, {
           username: 'fixture.rollback',
           personId: randomUUID(),
           password,
@@ -878,11 +958,12 @@ void test('Identity HTTP personal login, steward account/grant administration, p
       const created = await post(
         base,
         '/identity/accounts',
-        { username: 'fixture.http', personId: person, password },
+        { username: 'fixture.http', personId: person },
         admin,
       );
       assert.equal(created.status, 201);
       const { accountId } = (await created.json()) as { accountId: string };
+      await enrollFixture(db, accountId);
       assert.equal(
         (
           await post(
@@ -1157,7 +1238,7 @@ void test('production composition exposes Identity and bounded receipt routes wi
       const created = await post(
         base,
         '/identity/accounts',
-        { username: 'fixture.composed', personId: randomUUID(), password },
+        { username: 'fixture.composed', personId: randomUUID() },
         token,
       );
       assert.equal(created.status, 201);
@@ -1283,7 +1364,6 @@ void test('targeted account reconciliation is installation-bound and exposes onl
     const { accountId } = await service.createAccount(admin, {
       username: 'fixture.reconcile',
       personId,
-      password,
     });
     const user = await personal(service, admin);
     await service.setGrant(admin, {
@@ -1309,7 +1389,17 @@ void test('targeted account reconciliation is installation-bound and exposes onl
           accountId,
           personId,
           username: 'fixture.reconcile',
-          enabled: true,
+          enabled: false,
+          displayName: '',
+          locked: false,
+          passwordChangeRequired: true,
+          enrollmentPending: true,
+          lastLoginAt: null,
+          effectivePermissions: {
+            businessCommandsDenied: false,
+            administrationEndpoints: [],
+            supervisionModules: [],
+          },
           grants: [],
           operatorStations: [],
         },

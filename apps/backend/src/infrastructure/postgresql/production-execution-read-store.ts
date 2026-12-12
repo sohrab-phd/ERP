@@ -132,7 +132,7 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
        WHERE p.installation_id=$1 AND p.authority_scope=$2 AND ($3::uuid IS NULL OR p.customer_id=$3)
        AND ($3::uuid IS NOT NULL OR EXISTS(SELECT 1 FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id)
          JOIN identity.session s USING(installation_id,account_id) WHERE g.installation_id=p.installation_id AND g.authority_scope_id=p.authority_scope
-         AND g.customer_scope=p.customer_id::text AND g.actor_role=$9 AND g.account_id=$11 AND a.person_id=$12 AND s.token_digest=$13
+         AND g.customer_scope='' AND g.actor_role=$9 AND g.account_id=$11 AND a.person_id=$12 AND s.token_digest=$13
          AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'))
        AND ($9<>'ACT-OP' OR ($3::uuid IS NOT NULL AND op.record->>'station'=ANY($10::text[])) OR ($3::uuid IS NULL AND EXISTS(
          SELECT 1 FROM identity.operator_station_grant sg WHERE sg.installation_id=p.installation_id AND sg.authority_scope_id=p.authority_scope

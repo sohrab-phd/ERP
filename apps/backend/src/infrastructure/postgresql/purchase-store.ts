@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import type {
   CompletedPurchase,
   CompletedPurchaseInput,
@@ -85,3 +89,23 @@ export class PostgresPurchaseStore implements PurchaseStore {
     );
   }
 }
+
+// Published immutable documentary views; ACT-SEC admission belongs to the composition adapter.
+export const readAdministrationCompletedPurchases: AdministrationProjectionReader = (
+  actor,
+  tx,
+  input,
+) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT purchase_id AS id,purchase_document_reference AS reference,supplier_reference AS supplier,purchase_date::text AS date,material_description AS description FROM procurement.completed_purchase WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationProformas: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT proforma_id AS id,purchase_id::text AS "purchaseId",proforma_reference AS reference,sent_date::text AS date FROM procurement.purchase_proforma_sent WHERE installation_id=$1 AND authority_scope=$2`,
+  );

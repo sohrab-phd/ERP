@@ -1,0 +1,62 @@
+# UAT master tracker
+
+## Owner manual MAN-01.06 acceptance
+
+MAN-01.06A–D: accepted by the Owner, 55/55 manual checks (UI 9/9, role
+management 14/14, stations 12/12, effective access/revocation/refresh/direct
+navigation 20/20). MAN-01-BUG-003 passed Owner retesting and is closed. Automated
+verification remains separately documented in the [MAN-01.06 report](manual/MAN-01.06A-SINGLE-ROLE-ARCHITECTURE.md).
+The Owner previously confirmed MAN-01.04 manual checks 30/30 and MAN-01.05
+profile editing 12/12 and details design; these do not by themselves imply
+acceptance of every earlier portal capability. MAN-01-BUG-002, backup ACL audit
+and production-grade recovery remain deferred. Production workflow manual UAT
+remains outstanding; UAT-06 remains not started. Git checkpoint is pending.
+
+Reviewer acceptance is separate from execution status.
+
+MAN-UAT-01 scope extension: [MAN-01-FR-001 Administrator Portal](manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
+is implemented with targeted verification complete; manual acceptance is pending.
+Existing UAT-01–05 execution/acceptance evidence below is retained as historical
+evidence. UAT-06 remains NOT STARTED.
+
+UAT-23 / production prerequisite: verify operational backup provider, history,
+manual/bounded schedule, failure notifications and authorized recovery once approved.
+Verify independent custodian designation/provisioning, identity verification,
+exclusive single-use expiring code delivery, employee-set passwords and recovery
+session revocation before enabling activation/recovery. Both remain explicitly
+unavailable in this portal delivery; no test tooling is exposed.
+
+| Suite | Execution | Reviewer acceptance |
+| --- | --- | --- |
+| 01 Access Management | PASS | ACCEPTED |
+| 02 Master Data | PASS | ACCEPTED |
+| 03 Procurement | PASS | ACCEPTED |
+| 04 Inventory | PASS | ACCEPTED |
+| 05 Sales Order | PASS | PENDING |
+| 06 Unfulfilled Demand | NOT STARTED | PENDING |
+| 07 Order Change and Cancellation | NOT STARTED | PENDING |
+| 08 Material Allocation | NOT STARTED | PENDING |
+| 09 Production Planning | NOT STARTED | PENDING |
+| 10 General Operator | NOT STARTED | PENDING |
+| 11 Punch | NOT STARTED | PENDING |
+| 12 Guillotine | NOT STARTED | PENDING |
+| 13 Angle Cutting | NOT STARTED | PENDING |
+| 14 Production Management and Exceptions | NOT STARTED | PENDING |
+| 15 Residual and Scrap | NOT STARTED | PENDING |
+| 16 Coil to Sheet Conversion | NOT STARTED | PENDING |
+| 17 Final Weighing | NOT STARTED | PENDING |
+| 18 Shipping and Delivery | NOT STARTED | PENDING |
+| 19 Invoicing | NOT STARTED | PENDING |
+| 20 Finance | NOT STARTED | PENDING |
+| 21 Reporting and Dashboards | NOT STARTED | PENDING |
+| 22 Traceability | NOT STARTED | PENDING |
+| 23 Security and Reliability | NOT STARTED | PENDING |
+| 24 Full End-to-End Workflow | NOT STARTED | PENDING |
+
+UAT-23 carry-forward: UAT-01 authorization checks covered representative boundaries, not every endpoint, command, or customer-scope combination. Include the remaining system-wide authorization coverage in UAT-23.
+
+UAT-02 carry-forwards: investigate the unresolved catalogue pagination timeout in UAT-23; actual-browser Sales material selection verified in UAT-05 for one synthetic candidate; validate real factory master/opening data before deployment.
+
+UAT-03 carry-forward: investigate the unresolved procurement browser timeout in UAT-23.
+
+UAT-04 carry-forward: assess trusted runtime database Balance DML privileges against the threat model and least privilege in UAT-23.

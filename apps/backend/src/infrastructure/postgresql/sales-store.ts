@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import type {
   Customer,
   SalesContext,
@@ -58,6 +62,26 @@ function record<T>(row: object | undefined): T | undefined {
   ) as T;
 }
 /** All resource lookups bind installation, authority AND customer; only Sales writes these records. */
+/** Sales-owned customer roster; the calling identity port authenticates staff. */
+export async function readStaffCustomers(
+  installation: string,
+  authority: string,
+  afterId: string | undefined,
+  take: number,
+  customerId: string | undefined,
+  tx: TransactionContext,
+): Promise<{ customerId: string }[]> {
+  return (
+    await transactionClient(tx).query<{ customerId: string }>(
+      `SELECT customer_id AS "customerId" FROM sales.customer
+     WHERE installation_id=$1 AND authority_scope=$2
+     AND ($3::uuid IS NULL OR customer_id>$3::uuid)
+     AND ($4::uuid IS NULL OR customer_id=$4::uuid)
+     ORDER BY customer_id LIMIT $5`,
+      [installation, authority, afterId ?? null, customerId ?? null, take],
+    )
+  ).rows;
+}
 export class PostgresSalesStore implements SalesStore {
   async rejectPlanningOrder(ctx: SalesContext, id: string, reason: string) {
     const result = await transactionClient(ctx.transaction).query<SalesOrder>(
@@ -170,6 +194,27 @@ export class PostgresSalesStore implements SalesStore {
       principal,
     );
   }
+  /** Organization-wide read-only supervision; caller admits current ACT-SEC.
+   * Reuses the exact owner demand classification without minting a PLAN principal. */
+  async planningOrdersForAdministrator(
+    installationId: string,
+    authorityScopeId: string,
+    tx: TransactionContext,
+    afterId: string | undefined,
+    take: number,
+    filters: PlanningDemandFilters,
+  ) {
+    return this.planningOrderPage(
+      tx,
+      [installationId, authorityScopeId, null],
+      undefined,
+      afterId,
+      take,
+      filters,
+      undefined,
+      true,
+    );
+  }
   private async planningOrderPage(
     tx: TransactionContext,
     customerScope: unknown[],
@@ -178,6 +223,7 @@ export class PostgresSalesStore implements SalesStore {
     take: number,
     filters: PlanningDemandFilters,
     principal?: SalesRosterPrincipal,
+    administrator = false,
   ) {
     const result = await transactionClient(tx).query<{
       orderId: string;
@@ -212,9 +258,9 @@ export class PostgresSalesStore implements SalesStore {
        JOIN sales.customer c ON (c.installation_id,c.authority_scope,c.customer_id)=(o.installation_id,o.authority_scope,o.customer_id)
        LEFT JOIN LATERAL(SELECT * FROM sales.order_review r WHERE (r.installation_id,r.authority_scope,r.customer_id,r.order_id)=(o.installation_id,o.authority_scope,o.customer_id,o.order_id) ORDER BY r.referred_at DESC,r.review_id DESC LIMIT 1) r ON true
        WHERE o.installation_id=$1 AND o.authority_scope=$2 AND ($3::uuid IS NULL OR o.customer_id=$3)
-       AND ($3::uuid IS NOT NULL OR EXISTS(SELECT 1 FROM identity.role_grant g
+       AND ($13::boolean OR $3::uuid IS NOT NULL OR EXISTS(SELECT 1 FROM identity.role_grant g
          JOIN identity.account p USING(installation_id,account_id) JOIN identity.session ss USING(installation_id,account_id)
-         WHERE g.installation_id=o.installation_id AND g.authority_scope_id=o.authority_scope AND g.customer_scope=o.customer_id::text
+         WHERE g.installation_id=o.installation_id AND g.authority_scope_id=o.authority_scope AND g.customer_scope=''
          AND g.actor_role='ACT-PLAN' AND g.account_id=$9 AND p.person_id=$10 AND ss.token_digest=$11
          AND p.enabled AND ss.revoked_at IS NULL AND ss.expires_at>clock_timestamp() AND ss.last_seen_at>clock_timestamp()-interval '30 minutes'))
        AND (CASE WHEN $12::boolean THEN o.planning_rejected_at IS NOT NULL
@@ -236,6 +282,7 @@ export class PostgresSalesStore implements SalesStore {
         principal?.personId ?? null,
         principal?.sessionDigest ?? null,
         filters.history === true,
+        administrator,
       ],
     );
     return result.rows.map(
@@ -296,7 +343,7 @@ export class PostgresSalesStore implements SalesStore {
        AND ($10::uuid IS NULL OR c.customer_id=$10)
        AND EXISTS(SELECT 1 FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id)
          JOIN identity.session s USING(installation_id,account_id) WHERE g.installation_id=c.installation_id AND g.authority_scope_id=c.authority_scope
-         AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND g.actor_role=$9 AND g.customer_scope=c.customer_id::text
+         AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5 AND g.actor_role=$9 AND g.customer_scope=''
          AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes')
        ORDER BY c.customer_id LIMIT $7`,
         [
@@ -638,3 +685,19 @@ export class PostgresSalesStore implements SalesStore {
     );
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationCustomers: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT customer_id AS id,display_name AS name,customer_code AS code FROM sales.customer WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationSales: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT order_id AS id,customer_name AS customer,state,jsonb_array_length(items)::text AS items,customer_id::text AS "customerId" FROM sales.sales_order WHERE installation_id=$1 AND authority_scope=$2`,
+  );

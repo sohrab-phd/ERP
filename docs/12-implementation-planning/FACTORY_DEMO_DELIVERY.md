@@ -12,6 +12,19 @@ approval: null
 
 # Windows factory demonstration
 
+MAN-UAT-01's Owner-approved [MAN-01-FR-001 administrator portal extension](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
+adds account supervision/administration and read-only factory views. It preserves
+existing demo data/credentials and prior UAT evidence; no new ZIP, commit, push or
+UAT-06 is authorized. Activation/recovery and operational backup execution remain
+blocked by the Owner-confirmed custodian/provider prerequisites.
+
+UAT-01 corrected repeat demo provisioning: when the exact installation-scoped
+COIL catalogue seed already exists, initialization preserves account and grant
+changes without requiring the original purchase demo credential. A conflicting
+seed fails closed; if the seed is absent, its original authorized command remains
+required. See [UAT-01 evidence](../uat/UAT-01-ACCESS-MANAGEMENT.md). This is not a
+release or factory acceptance.
+
 The current development MES round is described in
 [Production Execution development](P5B_MES_DEVELOPMENT.md). The Owner has paused
 ZIP generation during iterative testing. Portable release and clean-machine

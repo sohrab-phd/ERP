@@ -13,6 +13,13 @@ supersedes: null
 
 # Architecture Documentation Index
 
+## MAN-UAT-01 Application Administrator Portal
+
+[MAN-01-FR-001 implementation and verification](uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
+records the Owner-approved scope extension, Persian portal screenshots, targeted
+regression evidence and explicit custodian/backup prerequisites. [UAT tracker](uat/UAT-00-MASTER-TRACKER.md)
+preserves prior evidence and manual acceptance status. No UAT-06 is started.
+
 ## Windows factory demonstration
 
 The [demo delivery record](12-implementation-planning/FACTORY_DEMO_DELIVERY.md)

@@ -333,6 +333,11 @@ export function createExecution(deps: ExecutionDependencies) {
     heading.textContent =
       deps.role() === 'ACT-PLAN' ? 'پایش اجرای تولید' : 'کارتابل عملیات ایستگاه';
     body.replaceChildren();
+    if (deps.role() === 'ACT-OP' && (deps.stations?.() ?? []).length === 0) {
+      body.append(node('p', 'برای این حساب ایستگاه مجازی ثبت نشده است. با مسئول دسترسی تماس بگیرید.'));
+      note('');
+      return;
+    }
     const tabs = node('nav');
     tabs.className = 'actions mes-tabs';
     for (const [id, text] of [

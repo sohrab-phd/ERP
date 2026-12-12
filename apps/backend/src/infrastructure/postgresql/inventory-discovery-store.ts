@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import type {
   InventoryCandidate,
   InventoryDiscoveryStore,
@@ -203,3 +207,19 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
     ).rows;
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationInventory: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT u.unit_id AS id,u.kind,u.state,u.lot_id::text AS "lotId",COALESCE(l.kg,0)::text AS "onHandKg",COALESCE(l.reserved,0)::text AS "reservedKg" FROM inventory.unit u LEFT JOIN LATERAL (SELECT sum(on_hand_delta) AS kg,sum(reserved_delta) AS reserved FROM inventory.ledger WHERE installation_id=u.installation_id AND authority_scope=u.authority_scope AND unit_id=u.unit_id) l ON true WHERE u.installation_id=$1 AND u.authority_scope=$2`,
+  );
+export const readAdministrationTraceability: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT ledger_id AS id,unit_id::text AS "unitId",source_fact_id::text AS "sourceFactId",command_id AS command,on_hand_delta::text AS kg,occurred_at::text AS date FROM inventory.ledger WHERE installation_id=$1 AND authority_scope=$2`,
+  );

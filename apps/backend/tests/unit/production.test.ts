@@ -51,7 +51,6 @@ function fixture(routeSize = 1, pieceBased = false) {
     facts: ProductionFact[] = [],
     batches: ProductionBatch[] = [];
   let permission = true,
-    disposition = false,
     starts = 0,
     startFailure = false,
     materialKind = 'COIL';
@@ -180,7 +179,7 @@ function fixture(routeSize = 1, pieceBased = false) {
         starts++;
       },
     },
-    { current: () => Promise.resolve(permission), canDispose: () => Promise.resolve(disposition) },
+    { current: () => Promise.resolve(permission) },
   );
   const request = (command: string, payload: JsonObject = {}, targetId = orderId) => ({
     command,
@@ -253,9 +252,6 @@ function fixture(routeSize = 1, pieceBased = false) {
     },
     setPermission: (value: boolean) => {
       permission = value;
-    },
-    setDisposition: (value: boolean) => {
-      disposition = value;
     },
   };
 }
@@ -388,7 +384,7 @@ void test('full completion creates exact source facts before one privately admit
     guard('GUARD_CONFLICT'),
   );
 });
-void test('partial consumption excludes original remainder and requires authenticated disposition only for leftovers', async () => {
+void test('operator records factual residual and scrap while preserving source mass', async () => {
   const h = fixture();
   await h.ready();
   const payload = h.completion({
@@ -405,12 +401,6 @@ void test('partial consumption excludes original remainder and requires authenti
     ],
     scraps: [{ kg: '20', sourceUnitId: h.unitId }],
   });
-  await assert.rejects(
-    h.run('CompleteProductionOperation', payload, h.operations[0], h.operator),
-    guard('GUARD_ACTOR'),
-  );
-  assert.equal(h.facts.length, 0);
-  h.setDisposition(true);
   await h.run('CompleteProductionOperation', payload, h.operations[0], h.operator);
   assert.equal(h.batches[0]!.inputs[0]!.kg, '70');
   assert.equal(h.facts.filter((f) => f.kind === 'RESIDUAL').length, 1);
@@ -513,7 +503,6 @@ void test('release admission exists only during the exact Sales owner call and c
 void test('Coil to Sheet measurement rejects fractional actual kg before source writes and normalizes whole measurements', async () => {
   const h = fixture();
   await h.ready();
-  h.setDisposition(true);
   const sheet = (amount: string) => ({ ...h.output(amount), kind: 'SHEET' });
   for (const payload of [
     h.completion({ inputs: [{ unitId: h.unitId, kg: '70.5' }], outputs: [sheet('70.5')] }),

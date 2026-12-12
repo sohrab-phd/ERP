@@ -31,6 +31,7 @@ export async function grantRuntime(client, runtimeRole) {
   );
   await client.query('GRANT USAGE ON SCHEMA identity TO ' + role);
   await client.query('GRANT SELECT,INSERT,UPDATE ON identity.account,identity.session TO ' + role);
+  await client.query('GRANT SELECT,INSERT,UPDATE ON identity.portal_setting TO ' + role);
   await client.query('GRANT SELECT,INSERT,DELETE ON identity.role_grant TO ' + role);
   await client.query('GRANT SELECT,INSERT,DELETE ON identity.operator_station_grant TO ' + role);
   await client.query('GRANT SELECT,INSERT ON identity.security_event TO ' + role);

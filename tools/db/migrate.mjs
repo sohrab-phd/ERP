@@ -35,6 +35,12 @@ const inventory = [
   '0027_sales_business_references.sql',
   '0028_sales_registration.sql',
   '0029_sales_material_names.sql',
+  '0030_identity_administration.sql',
+  '0031_portal_display_settings.sql',
+  '0032_identity_username_normalization.sql',
+  '0033_identity_username_ascii.sql',
+  '0034_identity_single_role.sql',
+  '0035_identity_staff_organization.sql',
 ];
 export async function loadMigrations(
   directory = fileURLToPath(new URL('../../database/migrations/', import.meta.url)),
@@ -139,8 +145,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.log(
       JSON.stringify({ migrationVersions: versions, dryRun: process.argv.includes('--dry-run') }),
     );
-  } catch {
-    console.error('Migration failed; inspect the reviewed inventory and owner connection');
+  } catch (error) {
+    console.error(
+      error?.code === 'P0001' && error.message === 'Existing accounts have multiple roles'
+        ? 'Migration blocked: existing accounts have multiple roles. No grants were changed.'
+        : error?.code === 'P0001' &&
+            error.message === 'Existing usernames conflict with approved ASCII policy'
+          ? 'Migration blocked: existing usernames conflict with the approved ASCII policy. No accounts were changed.'
+          : error?.code === 'P0001' &&
+              error.message ===
+                'Username normalization collisions detected; resolve before migration'
+            ? 'Migration blocked: normalized username collisions exist. Inspect and resolve through the authorized identity process; no accounts were renamed.'
+            : 'Migration failed; inspect the reviewed inventory and owner connection',
+    );
     process.exitCode = 1;
   }
 }

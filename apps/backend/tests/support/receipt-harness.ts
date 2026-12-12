@@ -55,18 +55,17 @@ export async function operators(db: DatabaseFixture) {
     );
     await db.owner.query(
       'INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$3,$4,$5)',
-      [installation, accountId, authority, role, role === 'ACT-CUST' ? 'customer-a' : ''],
+      [installation, accountId, authority, role, ''],
     );
     return (await identity.login(username, password)).token;
   }
-  for (const role of ['ACT-WH', 'ACT-PROC', 'ACT-CUST', 'ACT-SEC'] as const)
+  for (const role of ['ACT-WH', 'ACT-PROC', 'ACT-FIN', 'ACT-SEC'] as const)
     tokens.set(role, await loginPerson(role));
   const secondWarehouseToken = await loginPerson('ACT-WH', '.second-person');
   return {
     identity,
     tokens,
-    actor: async (role: HumanRole = 'ACT-WH') =>
-      identity.context(tokens.get(role)!, role, role === 'ACT-CUST' ? 'customer-a' : undefined),
+    actor: async (role: HumanRole = 'ACT-WH') => identity.context(tokens.get(role)!, role),
     secondWarehouseActor: () => identity.context(secondWarehouseToken, 'ACT-WH'),
   };
 }

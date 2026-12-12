@@ -89,6 +89,8 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       `GRANT SELECT, INSERT ON kernel.audit_event, kernel.command_outcome TO ${quotedRole}`,
     );
     await owner.query(`GRANT USAGE ON SCHEMA identity TO ${quotedRole}`);
+    await owner.query(`GRANT SELECT,INSERT,UPDATE ON identity.portal_setting TO ${quotedRole}`);
+    await owner.query('TRUNCATE identity.portal_setting');
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON identity.account,identity.session TO ${quotedRole}`,
     );

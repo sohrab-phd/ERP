@@ -1,0 +1,10 @@
+ALTER TABLE identity.account ADD COLUMN display_name varchar(120) NOT NULL DEFAULT '';
+ALTER TABLE identity.account ADD COLUMN locked boolean NOT NULL DEFAULT false;
+ALTER TABLE identity.account ADD COLUMN password_change_required boolean NOT NULL DEFAULT false;
+ALTER TABLE identity.account ADD COLUMN enrollment_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE identity.session ADD COLUMN session_id uuid NOT NULL DEFAULT gen_random_uuid();
+CREATE UNIQUE INDEX identity_session_public_id ON identity.session(installation_id,session_id);
+ALTER TABLE identity.security_event DROP CONSTRAINT security_event_kind_check;
+ALTER TABLE identity.security_event ADD CONSTRAINT security_event_kind_check CHECK(kind IN ('LOGIN_ACCEPTED','LOGIN_DENIED','LOGOUT','SESSION_REVOKED','ACCOUNT_CREATED','ACCOUNT_DISABLED','GRANT_CHANGED','PASSWORD_CHANGED','ACCOUNT_UPDATED','ACCOUNT_STATE_CHANGED','PASSWORD_RESET','PASSWORD_CHANGE_REQUIRED','ACCOUNT_ACTIVATION_REQUESTED','PASSWORD_RECOVERY_REQUESTED'));
+ALTER TABLE identity.account ADD COLUMN administrator_restricted boolean NOT NULL DEFAULT false;
+UPDATE identity.account a SET administrator_restricted=true WHERE EXISTS(SELECT 1 FROM identity.role_grant g WHERE g.installation_id=a.installation_id AND g.account_id=a.account_id AND g.actor_role='ACT-SEC' AND g.customer_scope='');

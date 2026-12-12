@@ -13,6 +13,65 @@ supersedes: null
 
 # Role Permission and Scope Matrix
 
+## MAN-01.06C staff-only organizational authority
+
+Each internal account holds at most one human role. Existing action permissions
+remain role-specific, but staff access is organizational across factory customers.
+ACT-OP executes only valid dispatched operations at currently permitted stations;
+it gains no planning, allocation or reservation action. ACT-SEC's persistent
+business-write restriction remains. Staff-management entry points do not assign
+ACT-CUST or accept manual customer entitlements. Customer records and operational
+relationships remain intact. Historical exact-customer staff grants below are
+superseded by this Owner policy; implementation and migration evidence are recorded
+in the MAN-01.06 report.
+
+## MAN-01.04 account-creation amendment — 2026-12-11
+
+The Owner authorizes organizational ACT-SEC to establish an enabled new account
+with an initial password, mandatory first change and no default grants. Server
+generates the immutable person UUID. Existing pending enrollments and the separate
+password-recovery restriction remain unchanged. The Owner explicitly accepts
+that knowing the initial password enables the administrator to complete first
+login as the employee; mandatory password change is not independent identity
+verification. See [MAN-01.04](../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md).
+
+## MAN-01-FR-001 Application Administrator extension — 2026-12-10
+
+Authority: explicit Owner request during MAN-UAT-01 and subsequent custodian /
+backup clarification. The [delivery and verification record](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
+owns current evidence; historical matrices below retain their original scope.
+
+| Explicit ACT-SEC capability | Boundary |
+| --- | --- |
+| Account directory/search, profile/username update, activation/deactivation and lock/unlock of enrolled accounts | Stable person/account identifiers; no deletion; last usable administrator protected |
+| Predefined role/customer/station/disposition grant administration | Current organizational scope only; no self grant change or mixed ACT-SEC/business-role authority |
+| Session list/termination, last login, security/account activity history, force personal password change | No hashes, bearer digests, passwords, impersonation or arbitrary role creation |
+| Seventeen bounded supervision projections: operational purchasing, completed purchases, proformas, customers, catalogues, inventory, sales, demand, production, stations, execution, residuals, weighing, packages, shipping, invoice evidence, Ledger trace references; existing forward/backward genealogy explorer | Current personal organizational ACT-SEC; explicit module allowlist; installation/authority/customer-context filtering; read-only owner projections |
+| Invoice evidence viewing, printing and export | No issuance/modification; only implemented documentary information, no monetary or original-file claim |
+| Sanitized application health/version | No infrastructure credentials, stack traces, database tools, deployment or restore controls |
+| Application display setting: default supervision page size (10, 20, 30 or 50) | Installation-scoped, validated and atomically audited; no business or security policy settings |
+
+ACT-SEC accounts are denied all business commands even if historical data contains
+an additional operational grant. Selecting another role cannot bypass this rule.
+The persistent administrator restriction survives removal of a genuinely held
+organizational SEC role, including trusted bootstrap accounts. Revoking an absent
+SEC role does not mark an ordinary employee restricted. Duty reassignment that
+would remove this restriction needs a separately approved controlled policy;
+the web application cannot clear it.
+Account creation makes a disabled pending-enrollment record with an unknown
+discarded credential; an administrator cannot activate it or set an employee's
+password. Activation/recovery requests are audited but blocked until an independent
+custodian is explicitly designated and securely provisioned. The approved future
+flow requires identity verification, cryptographically secure single-use expiring
+codes delivered exclusively by that custodian, employee-defined passwords, session
+revocation after recovery and secret-free audit. No code delivery/redemption flow
+is currently active. This resolves the earlier identity-feature deferral without
+pretending operational enrollment is ready.
+
+Backup management remains approved but unavailable pending an approved operational
+provider and controlled recovery procedure; UAT-23 and production readiness must
+verify these. General settings expose only the bounded display preference above.
+
 ## Owner-authorized P4b Sales browser boundary — APR-050
 
 [APR-050](../00-governance/approved-baselines/APR-050-p4b-sales-ui-implementation-authorization.md)
@@ -172,6 +231,19 @@ customer's payload by merely holding a command permission or claiming a role.
 - Real named holders of each role (OQ-019)
 - Multi-site role grants (OQ-013)
 
-## Bounded production disposition (APR-025)
+## MAN-01.06A Owner amendment
+
+Each human account may have at most one distinct role, with zero roles allowed
+during setup and multiple valid scopes of that role allowed. Explicit role
+replacement must be atomic, remove incompatible dependent grants, revoke
+sessions and preserve immutable identity and audit history.
+
+Appropriately customer/station-authorized ACT-OP records actual residuals and
+scrap when completing operations, with existing conservation and traceability.
+The former simultaneous ACT-PLAN/disposition requirement below is superseded.
+This grants no allocation, reservation or planning authority; allocation remains
+under the existing ACT-PLAN workflow and Sales reservations under ACT-SALES.
+
+## Historical bounded production disposition (APR-025)
 
 CompleteProductionOperation requires a current individual ACT-OP and exact customer grant. When residuals/scraps are supplied, that same authenticated person additionally needs an explicitly granted ACT-PLAN productionDisposition capability for that customer; default false. ACT-SEC administers the flag through existing grant/audit procedures. This is a permission distinction, not a new organizational role or second-person approval. Names, checkbox/manager IDs and mere ACT-PLAN membership do not supply it. Current permission is rechecked after Inventory lock waits and before completion; revoked disposition denies leftover replay. No leftovers requires no disposition. Planning/referral/issue use ACT-PLAN; Entry/declaration/start use ACT-OP. Queries require current ACT-PLAN or ACT-OP/customer and omit internal Sales bindings.

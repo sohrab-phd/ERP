@@ -13,6 +13,70 @@ supersedes: null
 
 # Session and Identity Policy Labels
 
+## MAN-01.06A Owner amendment
+
+An account holds at most one distinct human role, with multiple valid scopes of
+that role and temporarily roleless setup allowed. Role replacement must be
+atomic, remove incompatible dependencies, revoke sessions and preserve audit
+attribution and last-administrator protections. Historical multi-role and
+planning-disposition arrangements are superseded; existing conflicts require
+explicit Owner mapping before migration.
+
+## MAN-01.04B Owner amendment
+
+The minimum is six Unicode code points for administrator-issued initial
+passwords and all employee password changes, including mandatory first change.
+The existing 128-byte maximum, scrypt hashing, first-change same-password
+rejection, authorization gate and session revocation remain. This lowers
+resistance to guessing; comprehensive security review remains scheduled for
+UAT-23. The 15-character personal-password statements below are historical.
+
+## MAN-01.04A Owner amendment — 2026-12-11
+
+Usernames are trimmed, limited to 64 ASCII characters consisting of English
+letters, digits and `. _ - ( ) *`, and matched case-insensitively while retaining
+display case. Incompatible existing records must be reported and must not be
+silently renamed. Persian display-name searches remain available. New accounts
+may use an administrator-issued initial password of at least six characters;
+the employee's personal password continues to require at least 15 code points.
+The forced first change, authorization gate and accepted initial-secret handoff
+risk remain in force. See the [MAN-01.04 report](../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md)
+for migration and verification status.
+
+## MAN-01.04 Owner amendment — 2026-12-11
+
+For new accounts only, the Owner explicitly replaces independent-custodian
+enrollment with an administrator-defined initial password personally delivered
+to the employee. The account is enabled with mandatory first password change,
+receives no automatic role or scope, and uses a server-generated immutable person
+UUID. Existing pending enrollments are unchanged. Password recovery remains under
+the independent-custodian restriction below. The Owner acknowledged that an
+administrator who knows the initial secret can complete first login as that user;
+the forced-change step alone cannot independently verify the employee's identity.
+See [MAN-01.04](../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md) for the
+implementation and actual verification status.
+
+## MAN-01-FR-001 amendment — 2026-12-10
+
+The Owner-approved Application Administrator scope supersedes earlier deferrals
+for directory/profile/username editing, enrolled-account activation and lock state,
+session visibility/termination and forced personal password change. Stable person
+and account identifiers preserve historical attribution when names change. Existing
+password bounds, cookie/CSRF protection and absolute/idle session limits remain.
+Lock/deactivation/forced change revoke sessions; forced-change sessions can change
+their own password and log out, but cannot administer or execute business actions.
+
+Owner clarification requires an independent authorized custodian for both initial
+activation and password recovery. The administrator may initiate a logged request,
+but may not choose the employee's personal password or receive activation secrets.
+New records are disabled and pending enrollment; normal activation cannot bypass
+that flag. Credential-setting reset is denied. Requests return an explicit blocked
+status until the custodian is designated and securely provisioned. Future delivery
+must verify identity before issuing securely generated, single-use, time-limited
+codes exclusively through that custodian; employees choose their passwords and
+recovery revokes existing sessions. No active token issuance/redemption mechanism
+or invented custodian is part of this delivery. See [current evidence and limits](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md).
+
 APR-008 remains historical structure approval; generic issuer/principal/replay
 rules are a delegated ADR-0011/0012 revision, not human baseline approval.
 

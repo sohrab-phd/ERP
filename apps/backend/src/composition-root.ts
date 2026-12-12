@@ -1,5 +1,34 @@
+import { readAdministrationInvoices } from './infrastructure/postgresql/invoice-evidence-store.js';
+import {
+  readAdministrationShipping,
+  readAdministrationPackages,
+} from './infrastructure/postgresql/shipping-store.js';
+import {
+  readAdministrationCompletedPurchases,
+  readAdministrationProformas,
+} from './infrastructure/postgresql/purchase-store.js';
+import { readAdministrationWeighing } from './infrastructure/postgresql/receiving-store.js';
+import {
+  readAdministrationProduction,
+  readAdministrationStations,
+  readAdministrationExecution,
+  readAdministrationResiduals,
+} from './infrastructure/postgresql/production-read-store.js';
+import {
+  readAdministrationInventory,
+  readAdministrationTraceability,
+} from './infrastructure/postgresql/inventory-discovery-store.js';
+import {
+  readAdministrationCustomers,
+  readAdministrationSales,
+} from './infrastructure/postgresql/sales-store.js';
+import {
+  readAdministrationPurchasing,
+  readAdministrationCatalogues,
+} from './infrastructure/postgresql/inbound-store.js';
 import {
   ExecutionBrowserReads,
+  stations,
   parseExecutionRead,
   type ExecutionReadContext,
 } from './modules/production/index.js';
@@ -67,6 +96,8 @@ import { PostgresAudit } from './infrastructure/postgresql/audit-store.js';
 import { createLogger } from './infrastructure/logging/json-logger.js';
 import { createHttpHost, closeHttpHost } from './transport/http-host.js';
 import { createIdentityHandler } from './transport/identity-http.js';
+import { createAdministrationHandler } from './transport/administration-http.js';
+import { PostgresAdministrationReads } from './infrastructure/postgresql/administration-read-store.js';
 import {
   IdentityService,
   IdentityAuthorization,
@@ -92,7 +123,7 @@ import {
   type SalesReadKind,
   type SalesContext,
 } from './modules/sales/index.js';
-import { PostgresSalesStore } from './infrastructure/postgresql/sales-store.js';
+import { PostgresSalesStore, readStaffCustomers } from './infrastructure/postgresql/sales-store.js';
 import { createSalesHandler } from './transport/sales-http.js';
 import { createReceiptHandler } from './transport/receipt-http.js';
 import { ShippingService, type ShippingContext } from './modules/shipping/index.js';
@@ -187,11 +218,12 @@ export function compose(config: Readonly<Config>) {
     lockTimeoutMs: 1000,
   });
   const identity = new IdentityService(
-    new PostgresIdentityStore(pool),
+    new PostgresIdentityStore(pool, readStaffCustomers),
     transactions,
     config.installationId,
     config.installationId,
     salesIdentityTransactions,
+    stations,
   );
   const org = (context: ExecutionContext) =>
     context.customerScope === undefined && context.temporary !== true;
@@ -532,14 +564,7 @@ export function compose(config: Readonly<Config>) {
       canIssue: async (ctx, id, units) =>
         (await productionCurrent(ctx)) && (await production.admittedIssue(ctx, id, units)),
       canComplete: async (ctx, batch) =>
-        (await productionCurrent(ctx)) &&
-        (await production.admittedCompletion(ctx, batch)) &&
-        (!(
-          (Array.isArray(ctx.request.payload.residuals) && ctx.request.payload.residuals.length) ||
-          (Array.isArray(ctx.request.payload.scraps) && ctx.request.payload.scraps.length)
-        ) ||
-          production.stationDispositionAllowed(ctx) ||
-          (await identity.canDispose(ctx.actor, ctx.transaction))),
+        (await productionCurrent(ctx)) && (await production.admittedCompletion(ctx, batch)),
     },
   );
   const production: ProductionService = new ProductionService(
@@ -551,10 +576,6 @@ export function compose(config: Readonly<Config>) {
     },
     {
       current: productionCurrent,
-      canDispose: (ctx) =>
-        production.stationDispositionAllowed(ctx)
-          ? Promise.resolve(true)
-          : identity.canDispose(ctx.actor, ctx.transaction),
       canOperateStation: (ctx, station) =>
         identity.operatorStationAllowed(ctx.actor, station, ctx.transaction),
     },
@@ -760,11 +781,6 @@ export function compose(config: Readonly<Config>) {
         request.target.kind !== productionTarget(request.command)
       )
         return false;
-      const hasLeftover =
-        request.command === 'CompleteProductionOperation' &&
-        ((Array.isArray(request.payload.residuals) && request.payload.residuals.length > 0) ||
-          (Array.isArray(request.payload.scraps) && request.payload.scraps.length > 0));
-      if (hasLeftover && !(await identity.canDispose(actor, tx))) return false;
       if (
         !tx ||
         ['DraftProductionOrder', 'PlanMaterialAllocation', 'AllocateProductionMaterial'].includes(
@@ -2257,6 +2273,138 @@ export function compose(config: Readonly<Config>) {
   });
 
   const identityHandler = createIdentityHandler(identity);
+  const administrationReads = new PostgresAdministrationReads({
+    'purchase-evidence': readAdministrationCompletedPurchases,
+    proformas: readAdministrationProformas,
+    packages: readAdministrationPackages,
+    purchasing: readAdministrationPurchasing,
+    catalogues: readAdministrationCatalogues,
+    customers: readAdministrationCustomers,
+    sales: readAdministrationSales,
+    inventory: readAdministrationInventory,
+    traceability: readAdministrationTraceability,
+    production: readAdministrationProduction,
+    stations: readAdministrationStations,
+    execution: readAdministrationExecution,
+    residuals: readAdministrationResiduals,
+    weighing: readAdministrationWeighing,
+    shipping: readAdministrationShipping,
+    invoices: readAdministrationInvoices,
+  });
+  const administrationTransactions = new PostgresTransactions(pool, {
+    deadlineMs: 6500,
+    acquireTimeoutMs: 3000,
+    statementTimeoutMs: 3500,
+    lockTimeoutMs: 500,
+  });
+  const administrationHandler = createAdministrationHandler({
+    identity,
+    trace: async (actor, input, signal) => {
+      const tx = await administrationTransactions.begin('read-snapshot', signal);
+      try {
+        const observedAt = (await tx.decisionTime()).toISOString();
+        const data = await Promise.race([
+          genealogy.trace(
+            { actor, transaction: tx.context, customerId: input.customerId },
+            input.direction,
+            input.root,
+          ),
+          tx.aborted,
+        ]);
+        await tx.commit();
+        return data === undefined
+          ? undefined
+          : {
+              data,
+              readOnly: true,
+              observation: { observedAt, consistency: 'PAGE_SNAPSHOT' },
+            };
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      } finally {
+        await tx.release();
+      }
+    },
+    query: async (actor, input, signal) => {
+      const tx = await administrationTransactions.begin('read-snapshot', signal);
+      try {
+        const observedAt = (await tx.decisionTime()).toISOString();
+        const data = await Promise.race([
+          input.module === 'demand'
+            ? salesStore
+                .planningOrdersForAdministrator(
+                  actor.installationId,
+                  actor.authorityScopeId,
+                  tx.context,
+                  input.afterId,
+                  input.limit + 1,
+                  { ...(input.search ? { search: input.search } : {}) },
+                )
+                .then((rows) => {
+                  const items = rows.slice(0, input.limit).map((row) => ({
+                    id: row.orderId,
+                    reference: row.orderNumber,
+                    customer: row.customerName,
+                    state: row.state,
+                    productionAuthorized: row.productionAuthorized
+                      ? 'مجاز برای تولید'
+                      : 'نیازمند بررسی',
+                    items: String(row.items.length),
+                  }));
+                  return {
+                    module: 'demand',
+                    title: 'تقاضای تولید و بررسی تأمین',
+                    columns: [
+                      { key: 'id', label: 'شناسه' },
+                      { key: 'reference', label: 'شماره سفارش' },
+                      { key: 'customer', label: 'مشتری' },
+                      { key: 'state', label: 'وضعیت سفارش' },
+                      { key: 'productionAuthorized', label: 'وضعیت تأمین' },
+                      { key: 'items', label: 'تعداد اقلام' },
+                    ],
+                    items,
+                    ...(rows.length > input.limit ? { nextAfterId: items.at(-1)!.id } : {}),
+                  };
+                })
+            : administrationReads.query(actor, tx.context, input),
+          tx.aborted,
+        ]);
+        await tx.commit();
+        return {
+          data,
+          readOnly: true,
+          observation: {
+            observedAt,
+            respondedAt: new Date(Math.max(Date.now(), Date.parse(observedAt))).toISOString(),
+            consistency: 'PAGE_SNAPSHOT',
+          },
+        };
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      } finally {
+        await tx.release();
+      }
+    },
+    status: async () => {
+      let status = 'ready';
+      try {
+        await pingDatabase(pool);
+      } catch {
+        status = 'unavailable';
+      }
+      return {
+        application: { status, version: '0.1.0' },
+        backup: {
+          status: 'unavailable',
+          message:
+            'سرویس ایمن پشتیبان‌گیری متصل نیست. وضعیت، زمان‌بندی و بازیابی باید توسط مسئول مجاز تأیید شود.',
+        },
+        observedAt: new Date().toISOString(),
+      };
+    },
+  });
   const purchaseHandler = createPurchaseHandler({ identity, command, query: purchaseQuery });
   const invoiceHandler = createInvoiceEvidenceHandler({
     identity,
@@ -2272,6 +2420,7 @@ export function compose(config: Readonly<Config>) {
             { ...config.browser, installationId: config.installationId },
             {
               identity: identityHandler,
+              administration: administrationHandler,
               purchaseEvidence: purchaseHandler,
               invoiceEvidence: invoiceHandler,
               inbound: inboundHandler,

@@ -23,6 +23,20 @@ void test('instruction result consumes source once and commits measured final/of
         'ACT-OP',
         h.people.customerId,
       );
+      const grants = await db.owner.query<{ actor_role: string }>(
+        'SELECT actor_role FROM identity.role_grant WHERE installation_id=$1 AND account_id=(SELECT account_id FROM identity.account WHERE installation_id=$1 AND person_id=$2)',
+        [actor.installationId, actor.principal.subject],
+      );
+      assert.deepEqual(grants.rows.map((row) => row.actor_role), ['ACT-OP']);
+      const allocation = await h.run(
+        productionCommand('AllocateProductionMaterial', randomUUID(), {
+          productionOrderId: f.orderId,
+          unitId: f.source.unitId,
+          kg: '1',
+        }),
+        actor,
+      );
+      assert.notEqual(allocation.status, 'completed', 'Operator cannot allocate material');
       const request = productionCommand('ConfirmStationInstruction', op, {
         revision: 1,
         inputs: [{ unitId: f.source.unitId, kg: '110' }],

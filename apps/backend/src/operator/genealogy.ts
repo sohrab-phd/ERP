@@ -94,6 +94,8 @@ interface Dependencies {
   root: HTMLElement;
   canUse(): boolean;
   scopes(): readonly TraceScope[];
+  hasMoreScopes?(): boolean;
+  loadMoreScopes?(afterId: string, signal: AbortSignal): Promise<{ customers: { customerId: string }[]; nextAfterId: string | null }>;
   api<T>(path: string, customerId: string, signal: AbortSignal): Promise<T>;
   onReturn?(): void;
 }
@@ -300,8 +302,10 @@ export function createGenealogy(deps: Dependencies) {
   let back: HTMLButtonElement;
   let refresh: HTMLButtonElement;
   let retry: HTMLButtonElement;
+  let extraScopes: TraceScope[] = [];
+  let nextScope: string | null | undefined;
   const scopeList = () =>
-    deps.canUse() ? deps.scopes().filter((scope) => uuid.test(scope.customerId)) : [];
+    deps.canUse() ? [...deps.scopes(), ...extraScopes].filter((scope) => uuid.test(scope.customerId)) : [];
   const allowed = (customerId: string) =>
     deps.canUse() && scopeList().some((scope) => scope.customerId === customerId);
   function invalidate() {
@@ -721,6 +725,32 @@ export function createGenealogy(deps: Dependencies) {
       control.addEventListener('change', changed);
       if (control === id) control.addEventListener('input', changed);
     }
+    if (deps.hasMoreScopes?.() && deps.loadMoreScopes) {
+      if (nextScope === undefined) nextScope = scopes.at(-1)?.customerId ?? null;
+      const more = button('نمایش مشتریان بیشتر', () => {
+        if (!nextScope || !deps.loadMoreScopes) return;
+        const current = generation;
+        const request = new AbortController();
+        more.disabled = true;
+        void deps.loadMoreScopes(nextScope, request.signal).then((page) => {
+          if (!active || current !== generation || !deps.canUse()) return;
+          for (const entry of page.customers) {
+            if (!uuid.test(entry.customerId) || scopeList().some((scope) => scope.customerId === entry.customerId)) continue;
+            extraScopes.push({ customerId: entry.customerId });
+            const option = make('option', 'مشتری با شناسه \u2066' + entry.customerId + '\u2069');
+            option.value = entry.customerId;
+            customer.append(option);
+          }
+          nextScope = page.nextAfterId;
+          more.hidden = !nextScope;
+          status.textContent = 'مشتریان بیشتر دریافت شدند.';
+        }).catch(() => {
+          if (active && current === generation) status.textContent = 'دریافت مشتریان بیشتر ممکن نشد؛ دوباره تلاش کنید.';
+        }).finally(() => { more.disabled = false; });
+      }, 'genealogy-more-customers');
+      more.hidden = !nextScope;
+      form.append(more);
+    }
     const helper = make(
       'p',
       'از دکمه ردیابی در جزئیات موجودی یا سفارش نیز می‌توانید شروع کنید. شناسه فنی ثبت‌شده با کد داخلی یا شماره سفارش متفاوت است.',
@@ -839,6 +869,8 @@ export function createGenealogy(deps: Dependencies) {
     },
     clear() {
       active = false;
+      extraScopes = [];
+      nextScope = undefined;
       invalidate();
       selection = undefined;
       history = [];

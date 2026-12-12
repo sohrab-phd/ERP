@@ -10,6 +10,17 @@ const files = [
   'migration',
   'permissions',
   'identity',
+  'man01-identity',
+  'administrator-supervision',
+  'administrator-trace',
+  'uat01-authorization',
+  'uat01-audit',
+  'uat02-catalogue',
+  'uat02-dependent',
+  'uat02-material-projection',
+  'uat02-history',
+  'uat04-visibility',
+  'uat05-registration',
   'inventory',
   'inventory-discovery',
   'receipt',
@@ -64,6 +75,7 @@ const files = [
   'genealogy-security',
   'genealogy-browser',
 ].map((f) => 'apps/backend/dist/tests/integration/' + f + '.test.js');
+files.push('tools/test/uat02-material-selector.test.mjs');
 for (const f of files)
   if (!existsSync(f)) throw new Error('Missing compiled integration test: ' + f);
 let text = '';

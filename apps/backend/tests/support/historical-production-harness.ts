@@ -59,13 +59,7 @@ export async function historicalProductionApp(db: DatabaseFixture) {
       canInspect: (ctx, id) => production.accessible(ctx, id),
       canIssue: () => Promise.resolve(false),
       canComplete: async (ctx, batch) =>
-        (await current(ctx)) &&
-        (await production.admittedCompletion(ctx, batch)) &&
-        (!(
-          (Array.isArray(ctx.request.payload.residuals) && ctx.request.payload.residuals.length) ||
-          (Array.isArray(ctx.request.payload.scraps) && ctx.request.payload.scraps.length)
-        ) ||
-          (await h.app.identity.canDispose(ctx.actor, ctx.transaction))),
+        (await current(ctx)) && (await production.admittedCompletion(ctx, batch)),
     },
   );
   const production: ProductionService = new ProductionService(
@@ -79,7 +73,6 @@ export async function historicalProductionApp(db: DatabaseFixture) {
     },
     {
       current,
-      canDispose: (ctx) => h.app.identity.canDispose(ctx.actor, ctx.transaction),
       // Intentionally the pre-MES domain policy for fixture preparation only.
       // Never passed to compose() or any HTTP transport.
     },

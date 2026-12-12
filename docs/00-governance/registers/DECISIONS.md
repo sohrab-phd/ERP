@@ -13,6 +13,42 @@ supersedes: null
 
 # Decision Register
 
+## MAN-01.04 — Initial credentials and username policy
+
+Authority: reviewer-approved assignment and explicit Owner clarification,
+2026-12-11. New accounts use server-created immutable person UUIDs and an
+administrator-defined initial credential, enabled with mandatory personal change
+and no default grants. This supersedes the independent-custodian requirement only
+for newly created accounts. Existing pending enrollments and password recovery
+are unchanged. The Owner chose to proceed knowing an administrator can use the
+initial secret to complete first login; the system cannot independently verify
+the handoff. Usernames permit approved Persian/English names, digits and ordinary
+punctuation with normalized, case-insensitive uniqueness. Actual delivery and
+verification are tracked in [MAN-01.04](../../uat/manual/MAN-01.04-ACCOUNT-CREATION-REFINEMENTS.md).
+
+## MAN-01-FR-001 — Application Administrator scope and operational prerequisites
+
+- Authority: actual Owner assignment and follow-up answers in this chat,
+  2026-12-10, during MAN-UAT-01. Implementation/review is authorized; manual
+  reviewer acceptance remains separate. No commit/push or UAT-06.
+- Decision: expand ACT-SEC to explicit application administration and organization
+  supervision queries, with account-level prohibition of all business commands.
+  No wildcard administrative permission, impersonation or role switching bypass.
+- Identity decision: administrator initiates activation/recovery; independent
+  designated and securely provisioned custodian verifies the person and exclusively
+  delivers cryptographic, single-use, expiring codes. Employee chooses password;
+  recovery revokes sessions. Until this prerequisite exists, creation is pending,
+  credential reset/activation is blocked, and request audit has no secrets.
+- Maintenance decision: backup/history/manual initiation/bounded scheduling/failure
+  notifications and controlled recovery remain approved requirements, unavailable
+  until an operational backup provider/procedure is approved. No test-tool or
+  privileged web execution path. Carry verification into UAT-23 and require
+  operational readiness before deployment.
+- General settings contain only the installation's bounded default supervision
+  page size (10/20/30/50), with atomic audit; no business/security policy setting.
+  No invented financial calculations, QC module or
+  source-file invoice download. [Implementation and actual verification](../../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md).
+
 Decisions must state their authority. Explicit user/business approvals and
 accepted ADRs retain their recorded provenance. Under ADR-0012, delegated
 technical decisions may be recorded with evidence and independent review;

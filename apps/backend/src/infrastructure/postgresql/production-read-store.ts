@@ -1,3 +1,7 @@
+import {
+  readAdministrationPage,
+  type AdministrationProjectionReader,
+} from './administration-read-store.js';
 import type {
   ProductionReadContext,
   ProductionReadInput,
@@ -172,3 +176,33 @@ export class PostgresProductionReadStore implements ProductionReadStore {
     ).rows;
   }
 }
+
+// MAN-01-FR-001: published bounded owner read projections, no mutation authority.
+export const readAdministrationProduction: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT order_id AS id,state,sales_order_id::text AS "salesOrderId",customer_id::text AS "customerId" FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationStations: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT operation_id AS id,record->>'station' AS station,state,order_id::text AS "orderId" FROM production.operation WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationExecution: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT fact_id AS id,kind,order_id::text AS "orderId",operation_id::text AS "operationId",data->>'kg' AS kg,occurred_at::text AS date FROM production.source_fact WHERE installation_id=$1 AND authority_scope=$2`,
+  );
+export const readAdministrationResiduals: AdministrationProjectionReader = (actor, tx, input) =>
+  readAdministrationPage(
+    actor,
+    tx,
+    input,
+    `SELECT fact_id AS id,kind,order_id::text AS "orderId",data->>'kg' AS kg,occurred_at::text AS date FROM production.source_fact WHERE installation_id=$1 AND authority_scope=$2 AND kind IN('RESIDUAL','SCRAP')`,
+  );

@@ -19,6 +19,11 @@ export interface Account {
   username: string;
   passwordHash: string;
   enabled: boolean;
+  enrollmentPending?: boolean;
+  displayName?: string;
+  locked?: boolean;
+  passwordChangeRequired?: boolean;
+  administratorRestricted?: boolean;
 }
 export interface Grant {
   actorRole: HumanRole;
@@ -34,6 +39,8 @@ export interface SessionRecord {
   username: string;
   installationId: string;
   expiresAt: Date;
+  passwordChangeRequired?: boolean;
+  administratorRestricted?: boolean;
 }
 export type SecurityEvent =
   | 'LOGIN_ACCEPTED'
@@ -43,8 +50,100 @@ export type SecurityEvent =
   | 'ACCOUNT_CREATED'
   | 'ACCOUNT_DISABLED'
   | 'GRANT_CHANGED'
-  | 'PASSWORD_CHANGED';
+  | 'PASSWORD_CHANGED'
+  | 'ACCOUNT_UPDATED'
+  | 'ACCOUNT_STATE_CHANGED'
+  | 'PASSWORD_RESET'
+  | 'PASSWORD_CHANGE_REQUIRED'
+  | 'ACCOUNT_ACTIVATION_REQUESTED'
+  | 'PASSWORD_RECOVERY_REQUESTED'
+  | 'APPLICATION_SETTINGS_CHANGED';
+export interface AdminAccountSummary {
+  accountId: string;
+  personId: string;
+  username: string;
+  displayName: string;
+  enabled: boolean;
+  locked: boolean;
+  passwordChangeRequired: boolean;
+  enrollmentPending: boolean;
+  lastLoginAt: Date | null;
+  activeSessions: number;
+}
+export interface AdminHistory {
+  sessions: { sessionId: string; createdAt: Date; lastSeenAt: Date; expiresAt: Date }[];
+  events: {
+    event: string;
+    occurredAt: Date;
+    actorPersonId: string | null;
+    targetPersonId: string | null;
+  }[];
+  activity: { event: string; command: string | null; occurredAt: Date }[];
+}
 export interface IdentityStore {
+  staffCustomers?(
+    installation: string,
+    authority: string,
+    take: number,
+    tx: TransactionContext,
+    afterId?: string,
+  ): Promise<{ customerId: string }[]>;
+  portalSettings?(
+    tx: TransactionContext,
+    installation: string,
+  ): Promise<{ supervisionPageSize: number }>;
+  savePortalSettings?(
+    tx: TransactionContext,
+    installation: string,
+    person: string,
+    pageSize: number,
+  ): Promise<void>;
+  restrictAdministrator?(tx: TransactionContext, installation: string, id: string): Promise<void>;
+  lastLogin?(tx: TransactionContext, installation: string, person: string): Promise<Date | null>;
+  listAccounts?(
+    tx: TransactionContext,
+    installation: string,
+    search: string,
+    status: string,
+    afterId?: string,
+  ): Promise<{
+    accounts: AdminAccountSummary[];
+    counts: {
+      total: number;
+      active: number;
+      inactive: number;
+      locked: number;
+      activeSessions: number;
+    };
+  }>;
+  updateProfile?(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    username: string,
+    displayName: string,
+  ): Promise<void>;
+  updateState?(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    enabled: boolean,
+    locked: boolean,
+  ): Promise<void>;
+  forcePassword?(tx: TransactionContext, installation: string, id: string): Promise<void>;
+  accountHistory?(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    person: string,
+  ): Promise<AdminHistory>;
+  revokeSessionId?(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    sessionId: string,
+  ): Promise<void>;
+
   setOperatorStation?(
     tx: TransactionContext,
     installation: string,
@@ -184,6 +283,13 @@ export interface IdentityStore {
     grant: Grant,
     enabled: boolean,
   ): Promise<void>;
+  clearOtherRoles(
+    tx: TransactionContext,
+    installation: string,
+    id: string,
+    role: HumanRole,
+  ): Promise<void>;
+  clearOperatorStations(tx: TransactionContext, installation: string, id: string): Promise<void>;
   grants(tx: TransactionContext | undefined, installation: string, id: string): Promise<Grant[]>;
   countAdmins(tx: TransactionContext, installation: string, scope: string): Promise<number>;
   createSession(
@@ -210,7 +316,12 @@ export interface IdentityStore {
     event: SecurityEvent,
     actorPerson?: string,
     targetPerson?: string,
-    details?: Partial<Grant> & { enabled?: boolean; station?: string },
+    details?: Partial<Grant> & {
+      enabled?: boolean;
+      locked?: boolean;
+      station?: string;
+      supervisionPageSize?: number;
+    },
   ): Promise<void>;
 }
 export class IdentityError extends Error {

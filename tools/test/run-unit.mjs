@@ -59,6 +59,7 @@ const files = [
   'apps/backend/dist/tests/unit/genealogy-browser-http.test.js',
   'apps/backend/dist/tests/unit/genealogy-ui.test.js',
   'tools/test/migration-guard.test.mjs',
+  'tools/test/uat02-stations.test.mjs',
 ];
 for (const f of files) if (!existsSync(f)) throw new Error('Missing compiled test: ' + f);
 const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], {

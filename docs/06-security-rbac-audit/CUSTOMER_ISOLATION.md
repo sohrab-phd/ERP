@@ -13,6 +13,35 @@ supersedes: null
 
 # Customer Isolation Policy
 
+## MAN-01.06C Owner staff-only policy
+
+Internal personnel use one organizational human role. Sales, planning, shipping
+and finance may perform that role's approved actions across factory customers;
+procurement and warehouse retain factory-wide responsibilities. Customer remains
+an operational resource relationship and request context, not a manually granted
+staff entitlement. Installation isolation and authoritative order/material/customer
+relationships remain mandatory. ACT-OP additionally requires a permitted station
+and valid dispatched operation/state; this grants no allocation or planning action.
+ACT-SEC remains persistently restricted to administration and read-only supervision.
+External customer accounts are outside the current product scope and existing
+records must not be silently deleted. Earlier exact-customer staff-grant policy
+below is historical where expressly superseded by this amendment.
+
+## MAN-01-FR-001 organizational supervision — 2026-12-10
+
+The explicit Owner-approved Application Administrator extension admits current
+personal organizational ACT-SEC to seventeen closed supervision projections and
+the existing forward/backward genealogy read model through `/administration/trace`.
+This is a bounded read-only disclosure exception to the earlier exact-customer
+grant policy, not a wildcard or synthetic operational role. Installation and
+authority scopes remain server-derived; genealogy requires an explicit customer
+context and preserves source-owner filtering, limits, missing/foreign nondisclosure
+and fresh authorization after snapshot release. No customer grants are fabricated.
+Existing customer/operational transport policies remain unchanged. ACT-SEC account
+business commands are denied even with an additional operational grant or after
+removing its administrative role. See [permissions](ROLE_PERMISSION_MATRIX.md#man-01-fr-001-application-administrator-extension--2026-12-10)
+and [actual verification](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md).
+
 ## Bounded Sales browser disclosure — APR-050
 
 [APR-050](../00-governance/approved-baselines/APR-050-p4b-sales-ui-implementation-authorization.md)

@@ -223,7 +223,6 @@ export interface ProductionDemandPort {
 }
 export interface ProductionPolicy {
   current(ctx: ProductionContext): Promise<boolean>;
-  canDispose(ctx: ProductionContext): Promise<boolean>;
   canOperateStation?(ctx: ProductionContext, station: Station): Promise<boolean>;
 }
 export interface ProductionMaterial {
