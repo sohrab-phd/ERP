@@ -6,6 +6,118 @@
   font-display: swap;
 }
 
+/* Procurement uses the established desktop workspace rail and palette. */
+body.procurement-workspace {
+  background: #f3f6f8;
+}
+.procurement-workspace > header {
+  margin-inline-start: 264px;
+  background: #fff;
+  color: #183449;
+  border-block-end: 1px solid #d4dfe7;
+  padding: 18px 32px;
+}
+.procurement-workspace > main {
+  max-inline-size: none;
+  margin: 0;
+  margin-inline-start: 264px;
+  padding: 24px 32px;
+  min-inline-size: 0;
+}
+.procurement-workspace #workspace > nav {
+  display: none;
+}
+.procurement-rail[hidden],
+.procurement-rail nav[hidden] {
+  display: none;
+}
+.procurement-rail .admin-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.procurement-rail nav button[aria-current='page'] {
+  background: #20546a;
+  border-inline-start: 3px solid #81c5c6;
+}
+.procurement-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.procurement-shortcuts button {
+  margin: 0;
+}
+.procurement-workspace .procurement-rail {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  width: 264px;
+  max-width: 264px;
+  box-sizing: border-box;
+}
+.procurement-workspace > header .eyebrow {
+  color: #4a6275;
+}
+.procurement-workspace > header button {
+  background: #245c86;
+  color: #fff;
+}
+.procurement-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-block: 16px;
+}
+.procurement-kpi,
+.procurement-recent {
+  border: 1px solid #d4dfe7;
+  border-radius: 8px;
+  background: #fff;
+  padding: 16px;
+}
+.procurement-kpi span,
+.procurement-kpi strong {
+  display: block;
+}
+.procurement-kpi strong {
+  color: #245c86;
+  font-size: 1.65rem;
+  margin-block-start: 6px;
+}
+.procurement-recent {
+  margin-block: 20px;
+}
+.procurement-table-wrap {
+  overflow-x: auto;
+}
+.procurement-recent-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.procurement-recent-table th,
+.procurement-recent-table td {
+  text-align: start;
+  padding: 10px;
+  border-bottom: 1px solid #d4dfe7;
+}
+@media (max-width: 760px) {
+  .procurement-workspace > header {
+    margin-inline-start: 0;
+  }
+  .procurement-workspace > main {
+    margin: 0;
+    padding: 16px;
+  }
+  .procurement-workspace .procurement-rail {
+    position: static;
+    width: auto;
+    max-width: none;
+    margin-block-end: 16px;
+    max-block-size: none;
+  }
+}
+
 /* MAN-01: application administration is a focused Persian supervision workspace. */
 body.administrator {
   --workspace-ink: #183449;

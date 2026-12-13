@@ -1,4 +1,5 @@
 import { createExecution, validExecutionBody } from './execution.js';
+import { createDesktopWorkspace } from './desktop-workspace.js';
 import {
   openExecutionIntent,
   sealExecutionIntent,
@@ -247,6 +248,9 @@ function clearBusiness() {
   arrivals.clear();
 }
 function lock(text: string) {
+  document.body.classList.remove('procurement-workspace');
+  show('procurement-rail', false);
+  show('procurement-dashboard', false);
   passwordView?.clear();
   show('show-password', false);
   epoch++;
@@ -1050,6 +1054,11 @@ async function session() {
     }),
   );
   if (!roles.includes(role)) role = roles[0] ?? 'ACT-PROC';
+  if (!roles.includes('ACT-PROC') || value.passwordChangeRequired) {
+    document.body.classList.remove('procurement-workspace');
+    show('procurement-rail', false);
+    show('procurement-dashboard', false);
+  }
   el<HTMLSelectElement>('role').value = role;
   el('identity').textContent =
     `${value.username} · ${roles.map((r) => (r === 'ACT-OP' ? 'اجرای تولید' : r === 'ACT-PLAN' ? 'برنامه‌ریزی تولید' : r === 'ACT-SHIP' ? 'ارسال' : r === 'ACT-PROC' ? 'خرید' : r === 'ACT-WH' ? 'انبار' : r === 'ACT-SEC' ? 'مدیریت دسترسی و ممیزی' : r === 'ACT-FIN' ? 'مالی' : 'فروش')).join(' / ') || 'بدون مجوز عملیاتی'}`;
@@ -1085,7 +1094,130 @@ async function session() {
   if (canAdminister()) navigate('administration-panel');
   else if (role === 'ACT-SEC' || (role === 'ACT-WH' && !operationalIntake()))
     navigate('genealogy-panel');
-  else if (role === 'ACT-PROC' || role === 'ACT-WH') navigate('lookup-panel');
+  else if (role === 'ACT-PROC') {
+    setupProcurementWorkspace();
+    navigate('procurement-dashboard');
+  } else if (role === 'ACT-WH') navigate('lookup-panel');
+}
+const procurementPages = [
+  { label: 'نمای کلی', panel: 'procurement-dashboard' },
+  { label: 'ثبت سفارش خرید', panel: 'register-panel' },
+  { label: 'بازیابی سفارش', panel: 'lookup-panel' },
+  { label: 'کاتالوگ‌های مشترک', panel: 'catalogue-panel' },
+  { label: 'اسناد خرید و پیش‌فاکتور', panel: 'purchase-evidence-panel' },
+  { label: 'ردیابی مواد و محصول', panel: 'genealogy-panel' },
+] as const;
+let procurementNavigation: ReturnType<typeof createDesktopWorkspace> | undefined;
+function setupProcurementWorkspace() {
+  if (!self || role !== 'ACT-PROC' || !operationalIntake()) return;
+  document.body.classList.add('procurement-workspace');
+  show('procurement-rail', true);
+  const available = procurementPages.filter(
+    (p) => p.panel !== 'genealogy-panel' || traceScopes().length > 0,
+  );
+  procurementNavigation = createDesktopWorkspace(
+    el('procurement-rail'),
+    'مدیریت خرید',
+    available,
+    (panel) => navigate(panel, true),
+  );
+  const shortcuts = el('procurement-shortcuts');
+  shortcuts.replaceChildren();
+  for (const page of available.slice(1)) {
+    const b = node('button', page.label);
+    b.type = 'button';
+    b.addEventListener('click', () => navigate(page.panel, true));
+    shortcuts.append(b);
+  }
+}
+let procurementDashboardRequest = 0;
+async function loadProcurementDashboard() {
+  const request = ++procurementDashboardRequest;
+  const root = el('procurement-dashboard-data');
+  root.replaceChildren(node('p', 'در حال دریافت اطلاعات سفارش‌ها…'));
+  try {
+    const result = await api<{
+      data: {
+        items: { id: string; reference: string; date: string; lines: number }[];
+        total: number;
+        totalLines: number;
+        nextAfterId?: string;
+      };
+    }>('/purchasing/receiving/orders/list', {}, 'ACT-PROC');
+    if (
+      request !== procurementDashboardRequest ||
+      role !== 'ACT-PROC' ||
+      el('procurement-dashboard').hidden
+    )
+      return;
+    const summary = node('div');
+    summary.className = 'procurement-kpis';
+    for (const [label, value] of [
+      ['کل سفارش‌های ثبت‌شده', result.data.total],
+      ['ردیف‌های ثبت‌شده', result.data.totalLines],
+    ] as const) {
+      const metric = node('div');
+      metric.className = 'procurement-kpi';
+      metric.append(node('span', label), node('strong', value.toLocaleString('fa-IR')));
+      summary.append(metric);
+    }
+    const recent = node('div');
+    recent.className = 'procurement-recent';
+    recent.append(node('h3', 'آخرین سفارش‌های خرید'));
+    if (!result.data.items.length) recent.append(node('p', 'سفارشی برای نمایش وجود ندارد.'));
+    else {
+      const wrapper = node('div');
+      wrapper.className = 'procurement-table-wrap';
+      const grid = node('table');
+      grid.className = 'procurement-recent-table';
+      const head = node('thead');
+      const heading = node('tr');
+      for (const label of ['شماره سفارش', 'تاریخ ثبت', 'تعداد ردیف', ''])
+        heading.append(node('th', label));
+      head.append(heading);
+      const rows = node('tbody');
+      for (const order of result.data.items) {
+        const row = node('tr');
+        row.append(
+          node('td', order.reference),
+          node('td', order.date),
+          node('td', Number(order.lines).toLocaleString('fa-IR')),
+        );
+        const actions = node('td');
+        const open = node('button', 'مشاهده');
+        open.type = 'button';
+        open.addEventListener('click', () => {
+          void readOrder('/purchasing/operational-orders/' + order.id).catch(() =>
+            message('سفارش دریافت نشد؛ دوباره تلاش کنید.', 'error'),
+          );
+        });
+        actions.append(open);
+        row.append(actions);
+        rows.append(row);
+      }
+      grid.append(head, rows);
+      wrapper.append(grid);
+      recent.append(wrapper);
+      if (result.data.nextAfterId)
+        recent.append(node('p', 'جدیدترین سفارش‌ها نمایش داده شده‌اند.'));
+    }
+    root.replaceChildren(summary, recent);
+  } catch (error) {
+    if (
+      error instanceof Stale ||
+      request !== procurementDashboardRequest ||
+      role !== 'ACT-PROC' ||
+      el('procurement-dashboard').hidden
+    )
+      return;
+    const failure = node('p', 'اطلاعات سفارش‌ها دریافت نشد؛ دوباره تلاش کنید.');
+    failure.className = 'admin-unavailable';
+    root.replaceChildren(failure);
+    const retry = node('button', 'تلاش دوباره');
+    retry.type = 'button';
+    retry.addEventListener('click', () => void loadProcurementDashboard());
+    root.append(retry);
+  }
 }
 function ensureReservation() {
   reservationView ??= createReservation({
@@ -1171,6 +1303,7 @@ function navigate(panel: string, userNavigation = false) {
     updateControls();
   }
   for (const id of [
+    'procurement-dashboard',
     'register-panel',
     'lookup-panel',
     'catalogue-panel',
@@ -1188,6 +1321,11 @@ function navigate(panel: string, userNavigation = false) {
     'invoice-evidence-panel',
   ])
     show(id, id === panel);
+  if (panel === 'procurement-dashboard' && (role !== 'ACT-PROC' || !operationalIntake()))
+    show(panel, false);
+  else if (panel === 'procurement-dashboard') void loadProcurementDashboard();
+  if (role === 'ACT-PROC')
+    procurementNavigation?.active(panel === 'arrival-panel' ? 'lookup-panel' : panel);
   if (panel === 'register-panel' && role !== 'ACT-PROC') show(panel, false);
   if ((panel === 'lookup-panel' || panel === 'catalogue-panel') && !operationalIntake())
     show(panel, false);
@@ -1234,10 +1372,14 @@ function navigate(panel: string, userNavigation = false) {
       loadMoreScopes: async (afterId, signal) => {
         const current = genealogyCustomerGeneration;
         const page = await api<{ customers: { customerId: string }[]; nextAfterId: string | null }>(
-          '/identity/trace-customers', { afterId }, role, signal,
+          '/identity/trace-customers',
+          { afterId },
+          role,
+          signal,
         );
         if (current !== genealogyCustomerGeneration || signal.aborted) throw new Stale();
-        for (const customer of page.customers) genealogyAdditionalCustomers.add(customer.customerId);
+        for (const customer of page.customers)
+          genealogyAdditionalCustomers.add(customer.customerId);
         return page;
       },
       api: <T>(path: string, customerId: string, signal: AbortSignal) =>
@@ -3087,6 +3229,9 @@ el('role').addEventListener('change', () => {
   epoch++;
   role = input('role') as Role;
   clearBusiness();
+  document.body.classList.remove('procurement-workspace');
+  show('procurement-rail', false);
+  if (role === 'ACT-PROC') setupProcurementWorkspace();
   receivingEditor?.clear();
   receivingEditor = undefined;
   navigate(
@@ -3106,7 +3251,9 @@ el('role').addEventListener('change', () => {
                   : 'invoice-evidence-panel'
                 : role === 'ACT-FIN'
                   ? 'invoice-evidence-panel'
-                  : 'lookup-panel',
+                  : role === 'ACT-PROC'
+                    ? 'procurement-dashboard'
+                    : 'lookup-panel',
   );
   updateControls();
   if (operationalIntake())

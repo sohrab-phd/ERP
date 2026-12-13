@@ -17,6 +17,34 @@ import {
   type OperationalOrderInput,
 } from '../../modules/procurement/index.js';
 import { transactionClient } from './transaction.js';
+import type { TransactionContext } from '@navard/shared-kernel';
+
+/** Bounded operational purchase-order listing, owned by Procurement. */
+export async function listProcurementOrders(
+  tx: TransactionContext,
+  installation: string,
+  authority: string,
+  afterId: string | undefined,
+  search: string,
+) {
+  const db = transactionClient(tx);
+  const params = [installation, authority, search];
+  const total = await db.query<{ total: string; lines: string }>(
+    "SELECT count(*)::text AS total,coalesce(sum(o.line_count),0)::text AS lines FROM procurement.operational_purchase_order o WHERE o.installation_id=$1 AND o.authority_scope=$2 AND ($3='' OR strpos(lower(o.order_reference),lower($3))>0)",
+    params,
+  );
+  const rows = await db.query<{ id: string; reference: string; date: string; lines: number }>(
+    "SELECT order_id AS id,order_reference AS reference,concat(registration_jy,'/',registration_jm,'/',registration_jd) AS date,line_count AS lines FROM procurement.operational_purchase_order WHERE installation_id=$1 AND authority_scope=$2 AND ($3='' OR strpos(lower(order_reference),lower($3))>0) AND ($4::uuid IS NULL OR (recorded_at,order_id)<(SELECT recorded_at,order_id FROM procurement.operational_purchase_order WHERE installation_id=$1 AND authority_scope=$2 AND order_id=$4::uuid)) ORDER BY recorded_at DESC,order_id DESC LIMIT 21",
+    [...params, afterId ?? null],
+  );
+  const items = rows.rows.slice(0, 20);
+  return {
+    items,
+    total: Number(total.rows[0]!.total),
+    totalLines: Number(total.rows[0]!.lines),
+    ...(rows.rows.length > 20 ? { nextAfterId: items.at(-1)!.id } : {}),
+  };
+}
 
 const scope = (ctx: InboundContext) => [ctx.actor.installationId, ctx.actor.authorityScopeId];
 const evidence = (ctx: InboundContext) => [

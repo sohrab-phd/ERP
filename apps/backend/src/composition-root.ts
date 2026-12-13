@@ -149,7 +149,10 @@ import { PurchaseService, type PurchaseContext } from './modules/procurement/ind
 import { PostgresPurchaseStore } from './infrastructure/postgresql/purchase-store.js';
 import { createPurchaseHandler } from './transport/purchase-http.js';
 import { InboundService, type InboundQueryName } from './modules/procurement/index.js';
-import { PostgresInboundStore } from './infrastructure/postgresql/inbound-store.js';
+import {
+  PostgresInboundStore,
+  listProcurementOrders,
+} from './infrastructure/postgresql/inbound-store.js';
 import { createInboundHandler } from './transport/inbound-http.js';
 import { InvoiceEvidenceService, type InvoiceEvidenceContext } from './modules/finance/index.js';
 import { PostgresInvoiceEvidenceStore } from './infrastructure/postgresql/invoice-evidence-store.js';
@@ -2412,7 +2415,46 @@ export function compose(config: Readonly<Config>) {
     query: invoiceEvidenceQuery,
   });
   const inboundHandler = createInboundHandler({ identity, command, query: inboundQuery });
-  const receivingHandler = createReceivingHandler({ identity, command, query: receivingQuery });
+  const receivingHandler = createReceivingHandler({
+    identity,
+    command,
+    query: receivingQuery,
+    list: async (input, actor) => {
+      if (
+        Object.keys(input).some((k) => !['afterId', 'search'].includes(k)) ||
+        (input.afterId !== undefined && !validUuid(input.afterId)) ||
+        (input.search !== undefined &&
+          (typeof input.search !== 'string' || input.search.length > 100))
+      )
+        throw new IdentityError('invalid');
+      const authorized = () =>
+        actor.actorRole === 'ACT-PROC' &&
+        org(actor) &&
+        actor.installationId === config.installationId &&
+        actor.authorityScopeId === config.installationId &&
+        identity.isCurrent(actor);
+      if (!(await authorized())) throw new IdentityError('forbidden');
+      const tx = await transactions.begin('read-snapshot');
+      let data;
+      try {
+        data = await listProcurementOrders(
+          tx.context,
+          actor.installationId,
+          actor.authorityScopeId,
+          input.afterId as string | undefined,
+          (input.search as string | undefined)?.trim() ?? '',
+        );
+        await tx.commit();
+      } catch (e) {
+        await tx.rollback();
+        throw e;
+      } finally {
+        await tx.release();
+      }
+      if (!(await authorized())) throw new IdentityError('forbidden');
+      return data;
+    },
+  });
   const server = createHttpHost({
     ...(config.browser
       ? {

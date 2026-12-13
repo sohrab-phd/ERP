@@ -8,6 +8,7 @@ type Handler = (request: IncomingMessage, response: ServerResponse) => Promise<v
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/operator/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/operator/desktop-workspace.js', ['desktop-workspace.js', 'text/javascript; charset=utf-8']],
   ['/operator/administration.js', ['administration.js', 'text/javascript; charset=utf-8']],
   [
     '/operator/administrator-portal.js',
@@ -147,6 +148,7 @@ export function createBrowserHandler(
           /^\/finance\/invoice-evidence\/[0-9a-f-]{36}$/u.test(route));
       const receiving = [
         '/purchasing/receiving/orders/query',
+        '/purchasing/receiving/orders/list',
         '/purchasing/receiving/arrivals/query',
         '/purchasing/receiving/confirm',
       ].includes(route);

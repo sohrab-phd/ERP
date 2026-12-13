@@ -13,6 +13,8 @@ supersedes: null
 
 # Architecture Documentation Index
 
+[Owner-approved role-based workspace UI architecture](12-implementation-planning/ROLE_WORKSPACE_UI_ARCHITECTURE.md)
+
 ## MAN-UAT-01 Application Administrator Portal
 
 [MAN-01-FR-001 implementation and verification](uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)

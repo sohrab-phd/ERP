@@ -55,6 +55,12 @@
         </form>
       </section>
       <div id="workspace" hidden>
+        <aside
+          id="procurement-rail"
+          class="admin-rail procurement-rail"
+          hidden
+          aria-label="ناوبری خرید"
+        ></aside>
         <nav aria-label="عملیات ERP">
           <label>نقش فعال<select id="role"></select></label
           ><button type="button" id="show-register">ثبت سفارش</button
@@ -73,6 +79,12 @@
           <button type="button" id="show-invoice-evidence" hidden>اسناد صورتحساب صادرشده</button>
         </nav>
         <div id="workspace-content" tabindex="-1"></div>
+        <section id="procurement-dashboard" hidden aria-labelledby="procurement-dashboard-title">
+          <h2 id="procurement-dashboard-title">نمای کلی خرید</h2>
+          <p>برای ثبت و پیگیری سفارش‌ها و مدیریت اسناد خرید، کار مورد نظر را انتخاب کنید.</p>
+          <div id="procurement-dashboard-data" aria-live="polite"></div>
+          <div id="procurement-shortcuts" class="procurement-shortcuts"></div>
+        </section>
         <section id="recovery" hidden aria-labelledby="recovery-title">
           <h2 id="recovery-title">پیگیری عملیات قبلی</h2>
           <p id="recovery-note"></p>

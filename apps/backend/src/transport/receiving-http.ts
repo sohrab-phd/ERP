@@ -18,6 +18,7 @@ export function createReceivingHandler(ports: {
     input: Record<string, unknown>,
     actor: ExecutionContext,
   ): Promise<unknown>;
+  list(input: Record<string, unknown>, actor: ExecutionContext): Promise<unknown>;
 }) {
   let active = 0;
   return async (request: IncomingMessage, response: ServerResponse) => {
@@ -34,7 +35,8 @@ export function createReceivingHandler(ports: {
       const confirm = request.url === '/purchasing/receiving/confirm';
       const arrival = request.url === '/purchasing/receiving/arrivals/query';
       const order = request.url === '/purchasing/receiving/orders/query';
-      if (!confirm && !arrival && !order) {
+      const listing = request.url === '/purchasing/receiving/orders/list';
+      if (!confirm && !arrival && !order && !listing) {
         respond(response, 404, { error: 'not-found' });
         return;
       }
@@ -50,7 +52,8 @@ export function createReceivingHandler(ports: {
       if (
         count !== 1 ||
         !['ACT-WH', 'ACT-PROC'].includes(role as string) ||
-        ((confirm || arrival) && role !== 'ACT-WH')
+        ((confirm || arrival) && role !== 'ACT-WH') ||
+        (listing && role !== 'ACT-PROC')
       )
         throw new IdentityError('forbidden');
       const actor = await ports.identity.context(
@@ -78,6 +81,9 @@ export function createReceivingHandler(ports: {
               : result.status === 'admission-denied'
                 ? 403
                 : 503;
+      } else if (listing) {
+        body = { data: await ports.list(input, actor) };
+        status = 200;
       } else {
         const data = await ports.query(
           arrival ? 'GetReceivingArrival' : 'GetPurchaseOrderReceiving',

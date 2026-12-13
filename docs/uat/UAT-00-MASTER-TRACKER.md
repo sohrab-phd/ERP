@@ -1,5 +1,19 @@
 # UAT master tracker
 
+The Owner accepted MAN-02.01A–B with 12/12 final manual UI checks passed.
+Procurement business workflows remain subject to manual UAT; outstanding issues
+and deferred requirements are unchanged.
+
+## Owner manual administrator round
+
+The Owner confirmed MAN-01.09 internal supervision UI 12/12, MAN-01.10 manual
+UI access restrictions 7/7, MAN-01.11 current administrative audit scope 15/15,
+MAN-01.12 current functionality 12/12, MAN-01.13 13/13, and MAN-01.14 15/15.
+An actual administrator password change was not performed. The current review
+round is concluded; operational data and audit verification remain deferred until
+the relevant modules have been exercised with test data. Operational backup and
+recovery remain deferred. These results do not accept those deferred obligations.
+
 ## Owner manual MAN-01.08 acceptance
 
 The Owner confirmed MAN-01.08 accepted with 50/50 manual checks passed
