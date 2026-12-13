@@ -110,6 +110,8 @@ const kinds: Kind[] = ['MATERIAL_TYPE', 'QUALITY_GRADE', 'COLOR'];
 const kindNames = { MATERIAL_TYPE: 'نوع کالا', QUALITY_GRADE: 'کیفیت', COLOR: 'رنگ' };
 const catalogues = new Map<Kind, Map<string, Option>>(kinds.map((k) => [k, new Map()]));
 const catalogueCursors = new Map<Kind, string>();
+let selectedCatalogue: Kind = 'MATERIAL_TYPE';
+const catalogueState = new Map<Kind, 'loading' | 'ready' | 'error'>();
 let self: Self | undefined,
   role: Role = 'ACT-PROC',
   pending: Intent | undefined,
@@ -283,6 +285,8 @@ function lock(text: string) {
   el('lines').replaceChildren();
   for (const cache of catalogues.values()) cache.clear();
   catalogueCursors.clear();
+  catalogueState.clear();
+  selectedCatalogue = 'MATERIAL_TYPE';
   el('catalogue-options').replaceChildren();
   el<HTMLFormElement>('catalogue-form').reset();
   el<HTMLFormElement>('lookup-form').reset();
@@ -1697,35 +1701,104 @@ function numberLines() {
 }
 async function loadCatalogue(kind: Kind, more = false) {
   if (role === 'ACT-SALES' || role === 'ACT-SHIP' || role === 'ACT-PLAN') return;
-  const page = await api<{ data: { items: Option[]; nextAfterId?: string } }>(
-    '/purchasing/inbound-catalogues/query',
-    {
-      catalogue: kind,
-      limit: 100,
-      ...(more && catalogueCursors.get(kind) ? { afterId: catalogueCursors.get(kind) } : {}),
-    },
-  );
-  for (const option of page.data.items) catalogues.get(kind)!.set(option.optionId, option);
-  if (page.data.nextAfterId) catalogueCursors.set(kind, page.data.nextAfterId);
-  else catalogueCursors.delete(kind);
-  refreshSelects();
+  catalogueState.set(kind, 'loading');
   renderCatalogues();
+  try {
+    const page = await api<{ data: { items: Option[]; nextAfterId?: string } }>(
+      '/purchasing/inbound-catalogues/query',
+      {
+        catalogue: kind,
+        limit: 100,
+        ...(more && catalogueCursors.get(kind) ? { afterId: catalogueCursors.get(kind) } : {}),
+      },
+    );
+    for (const option of page.data.items) catalogues.get(kind)!.set(option.optionId, option);
+    if (page.data.nextAfterId) catalogueCursors.set(kind, page.data.nextAfterId);
+    else catalogueCursors.delete(kind);
+    catalogueState.set(kind, 'ready');
+    refreshSelects();
+    renderCatalogues();
+  } catch (error) {
+    catalogueState.set(kind, 'error');
+    renderCatalogues();
+    throw error;
+  }
 }
 function renderCatalogues() {
-  el('catalogue-options').replaceChildren();
+  const tabs = el('catalogue-tabs');
+  const focusedTab =
+    document.activeElement instanceof HTMLButtonElement &&
+    tabs.contains(document.activeElement)
+      ? document.activeElement.id
+      : undefined;
+  tabs.replaceChildren();
   for (const kind of kinds) {
+    const tab = node('button', kindNames[kind]);
+    tab.type = 'button';
+    tab.id = `catalogue-tab-${kind}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(kind === selectedCatalogue));
+    tab.setAttribute('aria-controls', 'catalogue-options');
+    tab.tabIndex = kind === selectedCatalogue ? 0 : -1;
+    tab.addEventListener('click', () => {
+      selectedCatalogue = kind;
+      renderCatalogues();
+    });
+    tab.addEventListener('keydown', (event) => {
+      if (
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight' &&
+        event.key !== 'Home' &&
+        event.key !== 'End'
+      )
+        return;
+      event.preventDefault();
+      const current = kinds.indexOf(kind);
+      const next =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? kinds.length - 1
+            : (current + (event.key === 'ArrowLeft' ? 1 : -1) + kinds.length) % kinds.length;
+      selectedCatalogue = kinds[next]!;
+      renderCatalogues();
+      el<HTMLButtonElement>(`catalogue-tab-${selectedCatalogue}`).focus();
+    });
+    tabs.append(tab);
+  }
+  if (focusedTab) document.getElementById(focusedTab)?.focus();
+  el('catalogue-options').replaceChildren();
+  for (const kind of [selectedCatalogue]) {
     const section = node('section');
-    section.append(node('h3', kindNames[kind]));
-    const label = node('label', 'گزینه‌های بارگذاری‌شده؛ انتخاب در خط سفارش انجام می‌شود');
-    const select = node('select');
-    select.dataset.catalogue = kind;
-    select.setAttribute('aria-label', `گزینه‌های ${kindNames[kind]}`);
-    label.append(select);
-    section.append(label);
-    if (!catalogues.get(kind)!.size) section.append(node('p', 'گزینه‌ای در این صفحه موجود نیست.'));
+    el('catalogue-options').setAttribute('aria-labelledby', `catalogue-tab-${kind}`);
+    const state = catalogueState.get(kind);
+    if (state === 'loading' || !state) section.append(node('p', 'در حال دریافت مقادیر…'));
+    if (state === 'error') section.append(node('p', 'دریافت مقادیر انجام نشد؛ دوباره تلاش کنید.'));
+    const values = [...catalogues.get(kind)!.values()];
+    if (values.length) {
+      const table = node('table');
+      const head = node('thead'),
+        heading = node('tr'),
+        th = node('th', 'عنوان');
+      th.scope = 'col';
+      heading.append(th);
+      head.append(heading);
+      table.append(head);
+      const body = node('tbody');
+      for (const value of values) {
+        const row = node('tr');
+        row.append(node('td', value.label));
+        body.append(row);
+      }
+      table.append(body);
+      section.append(table);
+    } else if (state === 'ready') section.append(node('p', 'مقداری ثبت نشده است.'));
+    if (catalogueCursors.has(kind))
+      section.append(node('p', 'مقادیر بیشتری موجود است؛ فهرست کامل نیست.'));
     if (catalogueCursors.has(kind)) {
       const button = node('button', `صفحهٔ بعد ${kindNames[kind]}`);
       button.type = 'button';
+      button.disabled = state === 'loading';
       button.addEventListener(
         'click',
         action(async () => {
@@ -3276,7 +3349,7 @@ on('catalogue-form', 'submit', async () => {
   await startCommand(
     '/purchasing/inbound-catalogues',
     commandBody('AddInboundCatalogueOption', 'inbound-catalogue-option', {
-      catalogue: input('catalogue-kind'),
+      catalogue: selectedCatalogue,
       label: input('catalogue-label'),
     }),
   );

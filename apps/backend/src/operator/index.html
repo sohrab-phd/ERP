@@ -150,19 +150,18 @@
         <section id="catalogue-panel" hidden aria-labelledby="catalogue-title">
           <h2 id="catalogue-title">کاتالوگ‌های مشترک</h2>
           <p>
-            افزودن گزینه مستقل از ثبت سفارش است و با شکست سفارش حذف نمی‌شود. عنوان‌ها دقیق هستند؛
-            هیچ طبقه‌بندی موجودی از عنوان جدید ساخته نمی‌شود.
+            گزینه‌ها مستقل از سفارش ثبت می‌شوند؛ عنوان دقیق است و طبقه‌بندی موجودی ایجاد نمی‌کند.
           </p>
+          <div id="catalogue-tabs" role="tablist" aria-label="کاتالوگ‌ها"></div>
+          <div class="catalogue-heading">
+            <h3>مقادیر ثبت‌شده</h3>
+            <button id="refresh-catalogues" type="button">تازه‌سازی</button>
+          </div>
+          <div id="catalogue-options" role="tabpanel" aria-live="polite"></div>
           <form id="catalogue-form" method="post">
             <fieldset id="catalogue-fields">
-              <legend>انتخاب و افزودن</legend>
+              <legend>افزودن مقدار</legend>
               <label
-                >کاتالوگ<select id="catalogue-kind">
-                  <option value="MATERIAL_TYPE">نوع کالا</option>
-                  <option value="QUALITY_GRADE">کیفیت</option>
-                  <option value="COLOR">رنگ</option>
-                </select></label
-              ><label
                 >عنوان دقیق گزینهٔ جدید<input
                   id="catalogue-label"
                   required
@@ -171,8 +170,6 @@
               ><button type="submit">افزودن گزینه</button>
             </fieldset>
           </form>
-          <button id="refresh-catalogues" type="button">تازه‌سازی گزینه‌ها</button>
-          <div id="catalogue-options"></div>
         </section>
         <section id="receiving-panel" hidden aria-label="ثبت و تأیید دریافت انبار"></section>
         <section id="inventory-panel" hidden aria-labelledby="inventory-title"></section>

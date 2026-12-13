@@ -1,5 +1,8 @@
 # UAT master tracker
 
+The Owner accepted the MAN-02.02A redesigned shared catalogues UI. Catalogue
+business functionality remains subject to manual UAT.
+
 The Owner accepted MAN-02.01A–B with 12/12 final manual UI checks passed.
 Procurement business workflows remain subject to manual UAT; outstanding issues
 and deferred requirements are unchanged.

@@ -1,5 +1,17 @@
 # Role-based workspace UI architecture
 
+## MAN-02.02A shared catalogues
+
+The procurement catalogue page presents product type, quality and color as
+keyboard-accessible tabs with a value table, selected-catalogue add form,
+refresh and explicit partial-page navigation. Existing services, exact-title
+validation and order-line selection remain in use. Isolated Chromium/PostgreSQL
+verification covered tab switching, 102-record pagination, independent additions,
+query failure/retry, focus preservation and 375px layout; evidence:
+`artifacts/tests/man01-verification/1797177276168-browser/browser.log`.
+The Owner accepted the redesigned UI. Catalogue business functionality remains
+subject to manual UAT. No development data was used for testing.
+
 The Owner accepted MAN-02.01A–B after 12/12 final manual UI checks passed.
 This acceptance covers the workspace UI; procurement business workflows remain
 subject to their manual UAT. Outstanding issues and deferred requirements remain.
