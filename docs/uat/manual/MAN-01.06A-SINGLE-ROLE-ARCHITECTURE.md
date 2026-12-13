@@ -9,7 +9,7 @@ MAN-01-BUG-003 passed Owner retesting and is closed. MAN-01.06A–D are complete
 for this accepted scope. Earlier automated results below remain separate from
 these Owner manual results. Manual production-workflow verification remains
 outstanding; MAN-01-BUG-002, backup ACL auditing and production-grade recovery
-remain deferred. Git checkpoint status is pending.
+remain deferred. The MAN-01.06 development checkpoint is commit `2290ae6`.
 
 Historical statements below that manual acceptance or BUG-003 retesting is
 pending are superseded by this Owner confirmation; they remain as dated evidence.
@@ -65,8 +65,8 @@ Final isolated Chromium role-management and 257-customer trace paging passed
 (`artifacts/tests/man01-verification/1797103793574-browser/browser.log`). Final
 identity/migration/paging PostgreSQL tests passed 2/2
 (`artifacts/tests/man01-verification/1797084418505-integration/integration.log`).
-Independent scoped reviews found no blocking issue. Manual acceptance and the
-required Git checkpoint remain pending; no commit or push was made.
+Independent scoped reviews found no blocking issue. This earlier pending status
+was superseded by Owner acceptance above and development checkpoint `2290ae6`.
 
 ## MAN-01.06C staff-only organizational authorization
 

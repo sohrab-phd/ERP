@@ -223,8 +223,25 @@ export function createAdministratorPortal(d: Dependencies) {
   const factoryTitle = node('summary', 'نظارت بر کارخانه');
   factoryTitle.prepend(icon('factory'));
   factory.append(factoryTitle);
-  for (const [key, label] of Object.entries(modules)) navButton(factory, key, label);
-  navButton(factory, 'genealogy', 'کاوش ردیابی پیشین و بعدی');
+  const supervisionGroups: { key: string; label: string; pages: string[] }[] = [
+    { key: 'procurement', label: 'خرید و اطلاعات پایه', pages: ['purchasing', 'purchase-evidence', 'proformas', 'customers', 'catalogues'] },
+    { key: 'warehouse', label: 'انبار و موجودی', pages: ['inventory'] },
+    { key: 'sales', label: 'فروش و سفارش‌ها', pages: ['sales', 'demand'] },
+    { key: 'production', label: 'برنامه‌ریزی و تولید', pages: ['production', 'stations', 'execution', 'residuals'] },
+    { key: 'shipping', label: 'ارسال و اسناد مالی', pages: ['weighing', 'shipping', 'packages', 'invoices'] },
+    { key: 'records', label: 'ردیابی و سوابق', pages: ['traceability', 'genealogy'] },
+  ];
+  const pageGroups = new Map<string, HTMLDetailsElement>();
+  for (const group of supervisionGroups) {
+    const section = node('details', '', 'admin-supervision-group');
+    section.id = `admin-group-${group.key}`;
+    section.append(node('summary', group.label));
+    for (const key of group.pages) {
+      navButton(section, key, key === 'genealogy' ? 'کاوش ردیابی پیشین و بعدی' : modules[key]!);
+      pageGroups.set(key, section);
+    }
+    factory.append(section);
+  }
   nav.append(factory);
   navButton(nav, 'maintenance', 'وضعیت و نگهداری', 'system');
   const account = node('div', '', 'admin-rail-account');
@@ -344,7 +361,7 @@ export function createAdministratorPortal(d: Dependencies) {
     const page = results[1].status === 'fulfilled' ? results[1].value : undefined;
     if (page) {
       const counts = page.counts;
-      const list = node('dl', '', 'admin-summary');
+      const list = node('dl', '', 'admin-summary admin-dashboard-metrics');
       for (const [label, value] of counts
         ? ([
             ['کل حساب‌ها', counts.total],
@@ -358,7 +375,10 @@ export function createAdministratorPortal(d: Dependencies) {
         cell.append(node('dt', label), node('dd', Number(value).toLocaleString('fa-IR')));
         list.append(cell);
       }
-      users.append(list);
+      const metrics = panel('حساب‌ها و نشست‌ها');
+      metrics.classList.add('admin-dashboard-kpis');
+      metrics.append(list);
+      overview.append(metrics);
       const pending = page.accounts.filter((user) => user.enrollmentPending).length;
       if (pending)
         users.append(
@@ -374,15 +394,29 @@ export function createAdministratorPortal(d: Dependencies) {
         .slice(0, 5);
       if (recent.length) {
         users.append(node('h4', 'آخرین ورودها در فهرست دریافتی'));
-        const activity = node('ul', '', 'admin-recent');
+        const tableWrap = node('div', '', 'admin-dashboard-table-wrap');
+        const activity = node('table', '', 'admin-dashboard-activity');
+        const header = node('thead');
+        const heading = node('tr');
+        for (const label of ['کاربر', 'زمان آخرین ورود']) {
+          const cell = node('th', label);
+          cell.scope = 'col';
+          heading.append(cell);
+        }
+        header.append(heading);
+        const rows = node('tbody');
         for (const user of recent) {
-          const entry = node('li'),
+          const entry = node('tr'),
+            nameCell = node('td'),
             name = node('bdi', user.displayName || user.username);
           name.dir = 'auto';
-          entry.append(name, document.createTextNode(' — ' + date(user.lastLoginAt)));
-          activity.append(entry);
+          nameCell.append(name);
+          entry.append(nameCell, node('td', date(user.lastLoginAt)));
+          rows.append(entry);
         }
-        users.append(activity);
+        activity.append(header, rows);
+        tableWrap.append(activity);
+        users.append(tableWrap);
       }
     } else
       users.append(
@@ -398,7 +432,7 @@ export function createAdministratorPortal(d: Dependencies) {
       node('p', health?.backup.message ?? 'وضعیت پشتیبان‌گیری دریافت نشد.', 'admin-unavailable'),
     );
     button(backup, 'راهنمای نگهداری', () => open('maintenance'));
-    overview.append(application, boundary, users, backup);
+    overview.append(application, backup, users, boundary);
     body.replaceChildren(overview);
   }
   async function users() {
@@ -851,6 +885,12 @@ export function createAdministratorPortal(d: Dependencies) {
     genealogyView?.clear();
     genealogyView = undefined;
     active = key;
+    const parentGroup = pageGroups.get(key);
+    if (parentGroup) {
+      factory.open = true;
+      parentGroup.open = true;
+    }
+    if (key === 'users' || key === 'create-user' || key === 'user-detail') userGroup.open = true;
     for (const [name, b] of buttons)
       b.setAttribute(
         'aria-current',

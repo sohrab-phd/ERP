@@ -1,5 +1,17 @@
 # UAT master tracker
 
+## Owner manual MAN-01.08 acceptance
+
+The Owner confirmed MAN-01.08 accepted with 50/50 manual checks passed
+(8 + 16 + 16 + 10). These are Owner-reported manual results. Password recovery
+remains operationally deferred to UAT-23.
+
+MAN-01.09A dashboard/sidebar refinements are accepted by the Owner: all 8/8
+manual UI checks passed. Separately, isolated Chrome 159 checked desktop and 375px
+layouts, five KPI cells, login table, all 18 destinations, active group expansion
+and independent desktop sidebar scrolling. Evidence:
+`artifacts/tests/man01-verification/1797153539918-browser/browser.log`.
+
 ## Owner manual MAN-01.07 acceptance
 
 MAN-01.07 account state management is accepted: 49/49 manual checks passed
@@ -17,7 +29,8 @@ The Owner previously confirmed MAN-01.04 manual checks 30/30 and MAN-01.05
 profile editing 12/12 and details design; these do not by themselves imply
 acceptance of every earlier portal capability. MAN-01-BUG-002, backup ACL audit
 and production-grade recovery remain deferred. Production workflow manual UAT
-remains outstanding; UAT-06 remains not started. Git checkpoint is pending.
+remains outstanding; UAT-06 remains not started. MAN-01.06 development work
+was checkpointed in commit `2290ae6`.
 
 Reviewer acceptance is separate from execution status.
 
@@ -39,7 +52,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 02 Master Data | PASS | ACCEPTED |
 | 03 Procurement | PASS | ACCEPTED |
 | 04 Inventory | PASS | ACCEPTED |
-| 05 Sales Order | PASS | PENDING |
+| 05 Sales Order | PASS | ACCEPTED (reviewer; no manual UAT acceptance implied) |
 | 06 Unfulfilled Demand | NOT STARTED | PENDING |
 | 07 Order Change and Cancellation | NOT STARTED | PENDING |
 | 08 Material Allocation | NOT STARTED | PENDING |

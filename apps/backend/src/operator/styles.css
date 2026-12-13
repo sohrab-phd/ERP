@@ -144,6 +144,19 @@ body.administrator {
   padding-inline-start: 26px;
   font-size: 0.85rem;
 }
+.admin-rail details.admin-supervision-group {
+  margin: 2px 0;
+  padding: 0;
+  border: 0;
+}
+.admin-rail .admin-supervision-group summary {
+  padding-inline-start: 26px;
+  font-size: 0.84rem;
+  color: #d6e1ea;
+}
+.admin-rail .admin-supervision-group button {
+  padding-inline-start: 40px;
+}
 .admin-rail summary::after {
   content: '−';
   margin-inline-start: auto;
@@ -247,6 +260,40 @@ body.administrator {
 }
 .admin-overview .admin-surface {
   margin: 0;
+}
+.admin-overview .admin-dashboard-kpis {
+  grid-column: 1 / -1;
+}
+.admin-overview .admin-dashboard-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.admin-overview .admin-dashboard-metrics > div {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #d4dfe7;
+  border-radius: 6px;
+  background: #f3f6f8;
+}
+.admin-dashboard-table-wrap {
+  overflow-x: auto;
+}
+.admin-dashboard-activity {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+.admin-dashboard-activity th,
+.admin-dashboard-activity td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #d4dfe7;
+  text-align: start;
+}
+.admin-dashboard-activity th {
+  color: #245c86;
+  font-weight: 600;
 }
 .admin-surface h3 {
   font-size: 1.1rem;

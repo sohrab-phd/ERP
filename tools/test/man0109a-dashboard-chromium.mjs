@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { withDatabase } from '../../apps/backend/dist/tests/support/database-fixture.js';
+import { browserHarness, browserTestPassword } from '../../apps/backend/dist/tests/support/browser-harness.js';
+import { validateTestDatabase } from '../db/reset-test.mjs';
+import { p5aActions, p5aUntil, startP5aBrowser } from './p5a-chromium.mjs';
+
+assert.equal(process.platform, 'win32');
+assert.equal(process.versions.node, '24.21.0');
+await validateTestDatabase();
+const output = resolve('artifacts/tests/man0109a-dashboard');
+mkdirSync(output, { recursive: true });
+await withDatabase(async (db) => {
+  const h = await browserHarness(db);
+  let browser;
+  try {
+    browser = await startP5aBrowser(h.origin, output, { attachOwnerBrowser: false });
+    const { cdp } = browser, a = p5aActions(cdp);
+    await a.wait('#username');
+    await a.value('#username', 'receipt.act-sec');
+    await a.value('#password', browserTestPassword);
+    await a.click('#login-form button');
+    await p5aUntil(() => cdp.evaluate("document.querySelectorAll('.admin-dashboard-metrics dt').length===5"), 'Five account metrics unavailable');
+    assert.equal(await cdp.evaluate("document.documentElement.dir"), 'rtl');
+    assert.equal(await cdp.evaluate("document.querySelectorAll('.admin-dashboard-activity thead th').length"), 2);
+    assert.equal(await cdp.evaluate("document.querySelector('.admin-page-body').textContent.includes('برنامه و ارتباط اطلاعاتی پاسخ می‌دهند')"), true);
+    assert.equal(await cdp.evaluate("document.querySelector('.admin-page-body').textContent.includes('پشتیبان')"), true);
+    writeFileSync(join(output,'desktop.png'), Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    const groups = ['procurement','warehouse','sales','production','shipping','records'];
+    const expected = ['purchasing','purchase-evidence','proformas','customers','catalogues','inventory','sales','demand','production','stations','execution','residuals','weighing','shipping','packages','invoices','traceability','genealogy'];
+    for (const group of groups) assert.equal(await cdp.evaluate(`!!document.querySelector('#admin-group-${group}')`),true);
+    for (const key of expected) assert.equal(await cdp.evaluate(`document.querySelectorAll('#admin-nav-${key}').length`),1, key);
+    await cdp.evaluate("document.querySelector('#admin-group-warehouse').open=true");
+    await a.click('#admin-nav-inventory');
+    await p5aUntil(() => cdp.evaluate("document.querySelector('#admin-nav-inventory')?.getAttribute('aria-current')==='true'"), 'Active inventory navigation missing');
+    assert.equal(await cdp.evaluate("document.querySelector('#admin-group-warehouse').open"),true);
+    await cdp.evaluate("document.querySelectorAll('.admin-supervision-group').forEach(x=>x.open=true)");
+    const rail = await cdp.evaluate(`(()=>{const e=document.querySelector('.admin-rail'),r=e.getBoundingClientRect();return {height:r.height,viewport:innerHeight,scroll:e.scrollHeight,overflow:getComputedStyle(e).overflowY}})()`);
+    assert.ok(rail.height <= rail.viewport+2, JSON.stringify(rail));
+    assert.ok(['auto','scroll'].includes(rail.overflow), JSON.stringify(rail));
+    assert.ok(rail.scroll>rail.height, JSON.stringify(rail));
+    const scrolled = await cdp.evaluate(`(()=>{const e=document.querySelector('.admin-rail');e.scrollTop=e.scrollHeight;return e.scrollTop})()`);
+    assert.ok(scrolled>0);
+    await cdp.call('Emulation.setDeviceMetricsOverride',{width:375,height:800,deviceScaleFactor:1,mobile:false});
+    await cdp.evaluate("document.querySelector('#admin-nav-dashboard').click()");
+    await p5aUntil(()=>cdp.evaluate("document.querySelectorAll('.admin-dashboard-metrics dt').length===5"),'Mobile dashboard unavailable');
+    assert.equal(await cdp.evaluate('document.documentElement.scrollWidth <= innerWidth+1'),true);
+    const mobileGrid = await cdp.evaluate(`(()=>{const e=[...document.querySelectorAll('.admin-dashboard-metrics > div')];return e.map(x=>{const r=x.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width}})})()`);
+    assert.equal(mobileGrid.length,5);
+    assert.ok(mobileGrid.every(r=>r.left>=0 && r.right<=375 && r.width>0),JSON.stringify(mobileGrid));
+    await cdp.evaluate("document.querySelector('.admin-dashboard-kpis').scrollIntoView()");
+    writeFileSync(join(output,'mobile.png'), Buffer.from((await cdp.call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    const report = { complete:true, browser: await cdp.call('Browser.getVersion'), checks:['five real metrics and activity table','18 unique destinations in six groups','active parent expanded','desktop rail independent scroll','375px reflow'] };
+    writeFileSync(join(output,'report.json'),JSON.stringify(report,null,2));
+    console.log(JSON.stringify({complete:true,checks:report.checks}));
+  } finally { await browser?.close(); await h.app.stop(); }
+});
