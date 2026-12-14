@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { withDatabase } from '../../apps/backend/dist/tests/support/database-fixture.js';
+import { browserHarness,browserTestPassword } from '../../apps/backend/dist/tests/support/browser-harness.js';
+import { validateTestDatabase } from '../db/reset-test.mjs';
+import { p5aActions,p5aUntil,startP5aBrowser } from './p5a-chromium.mjs';
+await validateTestDatabase();
+await withDatabase(async db=>{const h=await browserHarness(db);let browser;try{
+ browser=await startP5aBrowser(h.origin,resolve('artifacts/tests/man0201b-procurement'),{attachOwnerBrowser:false});
+ const {cdp}=browser,a=p5aActions(cdp);
+ await a.wait('#username');await a.value('#username','receipt.act-proc');await a.value('#password',browserTestPassword);await a.click('#login-form button');
+ await p5aUntil(()=>cdp.evaluate("!!document.querySelector('#procurement-rail')?.getClientRects().length"),'proc login');
+ await a.click('#procurement-rail button[data-panel="register-panel"]');
+ assert.equal(await cdp.evaluate("document.querySelector('#order-date').value"),'');
+ await cdp.evaluate("document.querySelector('#order-date').focus()");
+ await cdp.call('Input.insertText',{text:'1403-12-30'});
+ assert.equal(await cdp.evaluate("document.querySelector('#order-date').value"),'');
+ await cdp.evaluate("document.querySelector('#order-date').parentElement.querySelector('.jalali-calendar-trigger').click()");
+ await a.value('#order-date-jalali-calendar-year-select','1403','change');
+ await a.value('#order-date-jalali-calendar-month-select','12','change');
+ await a.click('#order-date-jalali-calendar .jalali-calendar-day[data-date="1403-12-30"]');
+ assert.equal(await cdp.evaluate("document.querySelector('#order-date').value"),'1403-12-30');
+ assert.equal(await cdp.evaluate("(()=>{const e=new Event('paste',{cancelable:true,bubbles:true});return !document.querySelector('#order-date').dispatchEvent(e)})()"),true);
+ await cdp.evaluate("document.querySelector('#order-date').parentElement.querySelector('.jalali-calendar-trigger').click()");
+ await cdp.evaluate("[...document.querySelectorAll('#order-date-jalali-calendar button')].find(e=>e.textContent==='امروز').click()");
+ assert.equal(await cdp.evaluate("/^1[2-4][0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(document.querySelector('#order-date').value)"),true);
+ console.log(JSON.stringify({complete:true,checks:['no default','typing and paste prevented','leap date selected','today selects date']}));
+}finally{await browser?.close();await h.app.stop()}});

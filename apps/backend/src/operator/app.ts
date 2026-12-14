@@ -1,5 +1,6 @@
 import { createExecution, validExecutionBody } from './execution.js';
 import { createDesktopWorkspace } from './desktop-workspace.js';
+import { attachJalaliPicker } from './jalali-picker.js';
 import {
   openExecutionIntent,
   sealExecutionIntent,
@@ -1615,14 +1616,14 @@ function navigate(panel: string, userNavigation = false) {
   }
 }
 const fieldDefinitions = [
-  ['itemNumber', 'شماره آیتم (اختیاری)', 'text'],
   ['materialTypeOptionId', 'نوع کالا', 'MATERIAL_TYPE'],
+  ['qualityGradeOptionId', 'کیفیت (اختیاری)', 'QUALITY_GRADE'],
+  ['itemNumber', 'شماره قلم (اختیاری)', 'text'],
   ['widthM', 'عرض (متر)', 'decimal'],
   ['thicknessMm', 'ضخامت (میلی‌متر)', 'decimal'],
   ['colorOptionId', 'رنگ (اختیاری)', 'COLOR'],
   ['ralColorNumber', 'شماره رئال رنگ (اختیاری)', 'text'],
   ['lengthM', 'طول (متر، اختیاری)', 'decimal'],
-  ['qualityGradeOptionId', 'کیفیت (اختیاری)', 'QUALITY_GRADE'],
   ['unitWeightKg', 'وزن هر واحد (کیلوگرم، W1)', 'integer'],
   ['orderedUnitCount', 'تعداد واحد سفارش', 'integer'],
 ] as const;
@@ -1650,20 +1651,26 @@ function addLine() {
   const fieldset = node('fieldset');
   const legend = node('legend');
   fieldset.append(legend);
-  const grid = node('div');
-  grid.className = 'grid';
-  fieldset.append(grid);
+  fieldset.className = 'order-item';
+  const groups = [
+    { title: 'مشخصات کالا', names: ['materialTypeOptionId', 'qualityGradeOptionId', 'itemNumber', 'colorOptionId', 'ralColorNumber'] },
+    { title: 'ابعاد', names: ['widthM', 'thicknessMm', 'lengthM'] },
+    { title: 'تعداد و وزن سفارش', names: ['unitWeightKg', 'orderedUnitCount'] },
+  ];
+  const grids = new Map<string, HTMLElement>();
+  for (const group of groups) {
+    fieldset.append(node('h4', group.title));
+    const grid = node('div');
+    grid.className = 'grid';
+    fieldset.append(grid);
+    for (const name of group.names) grids.set(name, grid);
+  }
   for (const [name, label, type] of fieldDefinitions) {
-    const l = node('label', label);
+    const optional = ['itemNumber', 'colorOptionId', 'ralColorNumber', 'lengthM', 'qualityGradeOptionId'].includes(name);
+    const l = node('label', optional ? label : `${label} *`);
     const control = kinds.includes(type as Kind) ? node('select') : node('input');
     control.name = name;
-    control.required = ![
-      'itemNumber',
-      'colorOptionId',
-      'ralColorNumber',
-      'lengthM',
-      'qualityGradeOptionId',
-    ].includes(name);
+    control.required = !optional;
     if (control instanceof HTMLSelectElement) control.dataset.catalogue = type;
     else {
       control.type = 'text';
@@ -1676,11 +1683,14 @@ function addLine() {
       }
     }
     l.append(control);
-    grid.append(l);
+    grids.get(name)!.append(l);
   }
-  const remove = node('button', 'حذف این خط پیش از ثبت');
+  const lineWeight = node('p');
+  lineWeight.className = 'order-line-weight';
+  fieldset.append(lineWeight);
+  const remove = node('button', 'حذف قلم سفارش');
   remove.type = 'button';
-  remove.className = 'secondary';
+  remove.className = 'secondary order-item-remove';
   remove.addEventListener('click', () => {
     if (el('lines').children.length <= 1) {
       message('سفارش باید دست‌کم یک خط داشته باشد.', 'error');
@@ -1689,16 +1699,48 @@ function addLine() {
     fieldset.remove();
     numberLines();
   });
-  fieldset.append(remove);
+  legend.append(remove);
   el('lines').append(fieldset);
   numberLines();
   refreshSelects();
 }
 function numberLines() {
   [...el('lines').children].forEach((f, i) => {
-    f.querySelector('legend')!.textContent = `خط ${i + 1}`;
+    const legend = f.querySelector('legend')!;
+    let title = legend.querySelector('span');
+    if (!title) { title = node('span'); legend.prepend(title); }
+    title.textContent = `قلم سفارش ${i + 1}`;
+    const remove = legend.querySelector<HTMLButtonElement>('button');
+    if (remove) remove.hidden = i === 0;
   });
+  updateOrderSummary();
 }
+function updateOrderSummary() {
+  const lines = [...el('lines').children];
+  const integer = (value: string) => /^[1-9][0-9]{0,19}$/u.test(value) ? BigInt(value) : undefined;
+  let totalCount = 0n, totalWeight = 0n, complete = lines.length > 0;
+  for (const line of lines) {
+    const weight = integer(line.querySelector<HTMLInputElement>('[name="unitWeightKg"]')!.value);
+    const count = integer(line.querySelector<HTMLInputElement>('[name="orderedUnitCount"]')!.value);
+    const result = line.querySelector<HTMLElement>('.order-line-weight');
+    if (result) result.textContent = weight !== undefined && count !== undefined ? `وزن سفارش این قلم: ${(weight * count).toString()} کیلوگرم` : 'وزن سفارش این قلم: اطلاعات کامل نیست';
+    if (weight === undefined || count === undefined) complete = false;
+    else { totalCount += count; totalWeight += weight * count; }
+  }
+  const summary = el('order-summary');
+  summary.replaceChildren();
+  for (const [label, value] of [
+    ['تعداد اقلام', String(lines.length)],
+    ['تعداد واحد سفارش', complete ? String(totalCount) : 'اطلاعات کامل نیست'],
+    ['وزن سفارش (کیلوگرم)', complete ? String(totalWeight) : 'اطلاعات کامل نیست'],
+  ]) {
+    const item = node('div');
+    item.append(node('span', label), node('strong', value));
+    summary.append(item);
+  }
+
+}
+el('lines').addEventListener('input', updateOrderSummary);
 async function loadCatalogue(kind: Kind, more = false) {
   if (role === 'ACT-SALES' || role === 'ACT-SHIP' || role === 'ACT-PLAN') return;
   catalogueState.set(kind, 'loading');
@@ -3345,6 +3387,9 @@ on('refresh-catalogues', 'click', async () => {
     b.disabled = false;
   }
 });
+const orderDateControl = el<HTMLInputElement>('order-date');
+attachJalaliPicker(orderDateControl, orderDateControl.parentElement!);
+
 on('catalogue-form', 'submit', async () => {
   await startCommand(
     '/purchasing/inbound-catalogues',

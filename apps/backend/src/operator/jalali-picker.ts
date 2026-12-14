@@ -110,10 +110,24 @@ function button(text: string) {
   return control;
 }
 
-export function attachJalaliPicker(input: HTMLInputElement, container: HTMLElement): void {
+export function attachJalaliPicker(input: HTMLInputElement, container: HTMLElement, options: { representation?: 'gregorian' } = {}): void {
   container.className = (container.className + ' jalali-calendar-field').trim();
   input.spellcheck = false;
-  const trigger = button('تقویم');
+  // Keep the input writable to native form validation while preventing text entry.
+  input.addEventListener('beforeinput', (event) => event.preventDefault());
+  input.addEventListener('paste', (event) => event.preventDefault());
+  input.addEventListener('drop', (event) => event.preventDefault());
+  const gregorian = options.representation === 'gregorian';
+  const base = Date.UTC(2026, 2, 21);
+  const encode = (value: JalaliDate) => gregorian ? new Date(base + (dayOrdinal(value) - anchor) * 86400000).toISOString().slice(0, 10) : formatJalaliDate(value);
+  const decode = (value: string): JalaliDate | undefined => {
+    if (!gregorian) return parseJalaliDate(value);
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return;
+    const time = Date.parse(value + 'T00:00:00.000Z');
+    if (!Number.isFinite(time) || new Date(time).toISOString().slice(0,10) !== value) return;
+    return dateAtOrdinal(anchor + (time - base) / 86400000);
+  };
+  const trigger = button('▦');
   trigger.className = 'jalali-calendar-trigger';
   trigger.setAttribute('aria-label', 'باز کردن تقویم جلالی');
   trigger.setAttribute('aria-haspopup', 'dialog');
@@ -121,11 +135,14 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
 
   const dialog = make('dialog');
   dialog.className = 'jalali-calendar';
-  dialog.id = 'arrival-jalali-calendar';
+  dialog.id =
+    input.id === 'receive-arrivalDateJalali'
+      ? 'arrival-jalali-calendar'
+      : `${input.id || 'date'}-jalali-calendar`;
   dialog.dir = 'rtl';
-  dialog.setAttribute('aria-labelledby', 'arrival-jalali-calendar-title');
+  dialog.setAttribute('aria-labelledby', `${dialog.id}-title`);
   trigger.setAttribute('aria-controls', dialog.id);
-  const heading = make('h3', 'انتخاب تاریخ ورود');
+  const heading = make('h3', 'انتخاب تاریخ');
   heading.id = dialog.id + '-title';
   const header = make('div');
   header.className = 'jalali-calendar-heading';
@@ -139,7 +156,8 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
   const next = button('‹');
   next.setAttribute('aria-label', 'ماه بعد');
   const month = make('select');
-  month.id = 'jalali-calendar-month';
+  month.id =
+    dialog.id === 'arrival-jalali-calendar' ? 'jalali-calendar-month' : `${dialog.id}-month-select`;
   month.setAttribute('aria-label', 'ماه جلالی');
   for (const [index, name] of monthNames.entries()) {
     const option = make('option', name);
@@ -147,7 +165,8 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
     month.append(option);
   }
   const year = make('select');
-  year.id = 'jalali-calendar-year';
+  year.id =
+    dialog.id === 'arrival-jalali-calendar' ? 'jalali-calendar-year' : `${dialog.id}-year-select`;
   year.setAttribute('aria-label', 'سال جلالی');
   for (let value = firstYear; value <= lastYear; value++) {
     const option = make('option', number.format(value));
@@ -182,8 +201,29 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
   const days = make('tbody');
   days.className = 'jalali-calendar-days';
   calendar.append(calendarHead, days);
-  dialog.append(header, navigation, currentMonth, calendar);
-  container.append(trigger, dialog);
+  const today = button('امروز');
+  today.addEventListener('click', () => {
+    input.value = encode(todayInTehran());
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    dialog.close();
+  });
+  dialog.append(header, navigation, currentMonth, calendar, today);
+  if (!input.required) {
+    const clear = button('پاک کردن تاریخ');
+    clear.addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      dialog.close();
+    });
+    dialog.append(clear);
+  }
+  const wrapper = make('span');
+  wrapper.className = 'jalali-calendar-control';
+  input.before(wrapper);
+  wrapper.append(input, trigger);
+  container.append(dialog);
 
   let focused: JalaliDate, opener: HTMLElement, focusedButton: HTMLButtonElement;
   const step = (months: number) => {
@@ -231,11 +271,11 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
           'aria-label',
           `${weekdayNames[index % 7]} ${number.format(day)} ${title}`,
         );
-        control.setAttribute('aria-pressed', String(input.value === date));
+        control.setAttribute('aria-pressed', String(input.value === encode({ year: activeYear, month: activeMonth, day })));
         control.tabIndex = day === activeDay ? 0 : -1;
         if (day === activeDay) focusedButton = control;
         control.addEventListener('click', () => {
-          input.value = date;
+          input.value = encode({ year: activeYear, month: activeMonth, day });
           input.dispatchEvent(new Event('input', { bubbles: true }));
           input.dispatchEvent(new Event('change', { bubbles: true }));
           dialog.close();
@@ -273,7 +313,7 @@ export function attachJalaliPicker(input: HTMLInputElement, container: HTMLEleme
   function open(target: HTMLElement) {
     if (dialog.open || input.matches(':disabled')) return;
     opener = target;
-    focused = parseJalaliDate(input.value) ?? todayInTehran();
+    focused = decode(input.value) ?? todayInTehran();
     render();
     trigger.setAttribute('aria-expanded', 'true');
     dialog.showModal();

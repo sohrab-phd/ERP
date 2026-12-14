@@ -2487,3 +2487,21 @@ footer {
 #catalogue-fields label {
   flex: 1 1 16rem;
 }
+/* Procurement order entry: compact groups; calculated weights are informational. */
+.order-item { margin-block: 0.75rem; }
+.order-item h4 { margin-block: 0.75rem 0.35rem; }
+.order-item legend { display: flex; align-items: center; gap: 1rem; }
+.order-item-remove { color: #a12e38; border-color: #a12e38; }
+.order-line-weight, #order-summary { font-weight: 600; }
+/* Compact purchase-order entry, with exact ordered-weight summaries. */
+#order-form .order-header-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; align-items:start; }
+#order-form .order-item { padding: .8rem 1rem; }
+#order-form .order-item h4 { margin:.6rem 0 .35rem; }
+#order-form .order-item .grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.65rem; }
+#order-form .order-item .grid > label { grid-column:span 2; }
+#order-form .order-item .grid > label:has([name="colorOptionId"]), #order-form .order-item .grid > label:has([name="ralColorNumber"]) { grid-column:span 3; }
+#order-form .order-line-weight { background:#edf4f6; border-inline-start:3px solid #146b65; padding:.55rem .75rem; }
+#order-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.6rem; margin-block:1rem; }
+#order-summary > div { background:#f3f6f8; padding:.65rem; display:grid; gap:.3rem; }
+#order-form #register, #order-form #confirm-order { background:#245c86; border-color:#245c86; }
+@media (max-width:760px) { #order-form .order-header-grid, #order-summary { grid-template-columns:1fr; } #order-form .order-item .grid > label, #order-form .order-item .grid > label:has([name="colorOptionId"]), #order-form .order-item .grid > label:has([name="ralColorNumber"]) { grid-column:span 6; } }

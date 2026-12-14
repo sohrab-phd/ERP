@@ -1,10 +1,9 @@
 .jalali-calendar-field {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 8px;
+  display: block;
   min-inline-size: 0;
 }
+.jalali-calendar-control { display: flex; position: relative; min-inline-size: 0; width: 100%; }
+.jalali-calendar-control input { width: 100%; min-width: 0; padding-right: 3rem; }
 .jalali-calendar-field label {
   min-inline-size: 0;
 }
@@ -12,9 +11,14 @@
   grid-column: 1 / -1;
 }
 .jalali-calendar-field .jalali-calendar-trigger {
+  position: absolute;
+  right: 0;
+  top: 0;
+  height: 100%;
+  min-width: 44px;
   margin: 0;
-  align-self: end;
-  background: var(--workspace-surface);
+  border: 0;
+  background: transparent;
   color: var(--workspace-action);
 }
 .jalali-calendar {

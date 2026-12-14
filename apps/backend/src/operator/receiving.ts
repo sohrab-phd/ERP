@@ -614,7 +614,7 @@ export function createReceiving(deps: Dependencies) {
     if (!parseJalaliDate(date.value))
       issues.set(
         date,
-        'تاریخ معتبر جلالی بین ۱۲۰۶ و ۱۴۹۸ را انتخاب کنید یا با قالب YYYY-MM-DD و رقم لاتین بنویسید.',
+        'تاریخ معتبر جلالی بین ۱۲۰۶ و ۱۴۹۸ را از تقویم انتخاب کنید.',
       );
     for (const [key, title] of [
       ['originNetKg', 'وزن W2'],

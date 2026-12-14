@@ -1,5 +1,6 @@
 import { commandBody } from './intent.js';
 import { formatBusinessTime } from './business-time.js';
+import { attachJalaliPicker } from './jalali-picker.js';
 
 interface Evidence {
   id: string;
@@ -257,11 +258,11 @@ export function createInvoiceEvidence(d: InvoiceEvidenceDependencies) {
   const issueDate = field(
     entryFields,
     'invoice-evidence-date',
-    'تاریخ صدور (میلادی YYYY-MM-DD)',
+    'تاریخ صدور',
     10,
     true,
   );
-  issueDate.placeholder = 'YYYY-MM-DD';
+  attachJalaliPicker(issueDate, issueDate.parentElement!, { representation: 'gregorian' });
   const orderId = field(entryFields, 'invoice-evidence-order', 'شناسهٔ سفارش فروش موجود', 36, true);
   const customerId = field(
     entryFields,
@@ -352,7 +353,7 @@ export function createInvoiceEvidence(d: InvoiceEvidenceDependencies) {
       node(
         'p',
         d.canWrite()
-          ? 'ثبت و بازیابی با مجوز سازمانی فروش انجام می‌شود. تاریخ صدور را مطابق سند اصلی به شکل میلادی YYYY-MM-DD وارد کنید.'
+          ? 'ثبت و بازیابی با مجوز سازمانی فروش انجام می‌شود. تاریخ صدور را مطابق سند اصلی از تقویم انتخاب کنید.'
           : 'دسترسی مالی در این بخش فقط برای بازیابی شاهد موجود است؛ ثبت شاهد مجاز نیست.',
       ),
       status,

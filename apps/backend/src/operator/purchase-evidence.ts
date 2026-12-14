@@ -1,5 +1,6 @@
 import { commandBody } from './intent.js';
 import { formatBusinessTime } from './business-time.js';
+import { attachJalaliPicker } from './jalali-picker.js';
 
 export type PurchaseEvidenceKind = 'purchases' | 'proformas';
 interface Attribution {
@@ -366,11 +367,11 @@ export function createPurchaseEvidence(d: PurchaseEvidenceDependencies) {
   const purchaseDate = field(
     purchaseFields,
     'purchase-evidence-date',
-    'تاریخ خرید (میلادی YYYY-MM-DD)',
+    'تاریخ خرید',
     10,
     true,
   );
-  purchaseDate.placeholder = 'YYYY-MM-DD';
+  attachJalaliPicker(purchaseDate, purchaseDate.parentElement!, { representation: 'gregorian' });
   const material = field(
     purchaseFields,
     'purchase-evidence-material',
@@ -412,11 +413,11 @@ export function createPurchaseEvidence(d: PurchaseEvidenceDependencies) {
   const sentDate = field(
     proformaFields,
     'purchase-evidence-sent-date',
-    'تاریخ ارسال (میلادی YYYY-MM-DD)',
+    'تاریخ ارسال',
     10,
     true,
   );
-  sentDate.placeholder = 'YYYY-MM-DD';
+  attachJalaliPicker(sentDate, sentDate.parentElement!, { representation: 'gregorian' });
   button(proformaFields, 'purchase-evidence-proforma-create', 'بررسی و تأیید شاهد ارسال');
   proformaForm.append(proformaFields);
   proformaForm.addEventListener('submit', (event) => {
@@ -457,7 +458,7 @@ export function createPurchaseEvidence(d: PurchaseEvidenceDependencies) {
       ),
       node(
         'p',
-        'تاریخ‌ها مطابق سند اصلی به شکل میلادی YYYY-MM-DD ثبت می‌شوند؛ هیچ تاریخ یا مبلغی خودکار محاسبه نمی‌شود.',
+        'تاریخ را مطابق سند اصلی از تقویم انتخاب کنید؛ مبلغی خودکار محاسبه نمی‌شود.',
       ),
       status,
       blocked,

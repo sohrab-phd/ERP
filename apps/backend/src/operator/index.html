@@ -109,16 +109,16 @@
           <form id="order-form" method="post">
             <fieldset id="order-fields">
               <legend>اطلاعات سفارش</legend>
-              <div class="grid">
+              <div class="grid order-header-grid">
                 <label
-                  >شماره سفارش<input
+                  >شماره سفارش *<input
                     name="orderReference"
                     id="order-reference"
                     required
                     maxlength="256"
                     dir="auto" /></label
                 ><label
-                  >تاریخ ثبت سفارش (جلالی)<input
+                  >تاریخ ثبت سفارش (جلالی) *<input
                     name="registrationDateJalali"
                     id="order-date"
                     required
@@ -129,16 +129,17 @@
                 /></label>
               </div>
               <p id="date-help">
-                قالب YYYY-MM-DD با رقم لاتین؛ دامنهٔ تقویم پذیرفته‌شده ۱۲۰۶ تا ۱۴۹۸. تاریخ به میلادی
-                تبدیل نمی‌شود.
+                تاریخ را از تقویم انتخاب کنید؛ دامنهٔ پذیرفته‌شده ۱۲۰۶ تا ۱۴۹۸ است.
               </p>
               <p>
                 ابعاد با رقم لاتین و ممیز نقطه؛ وزن هر واحد و تعداد، عدد صحیح مثبت. مقادیر عیناً ثبت
                 می‌شوند.
               </p>
+              <p>فیلدهای ستاره‌دار الزامی هستند.</p>
               <div id="lines"></div>
-              <button id="add-line" type="button" class="secondary">افزودن خط سفارش</button
-              ><button id="register" type="submit">بررسی و ثبت سفارش</button>
+              <button id="add-line" type="button" class="secondary">افزودن قلم سفارش</button>
+              <div id="order-summary" aria-live="polite"></div>
+              <button id="register" type="submit">بررسی و ثبت سفارش</button>
             </fieldset>
             <div id="order-confirm" hidden>
               <p>مشخصات همین فرم ثبت خواهد شد و پس از ثبت قابل ویرایش نیست.</p>

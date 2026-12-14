@@ -1,5 +1,25 @@
 # UAT master tracker
 
+MAN-03.01A–C is Owner-accepted with 24/24 final manual checks: purchase-order
+UI, shared Jalali calendar standard, order-line management and exact ordered-weight
+summaries. MAN-02.02E catalogue selection and independent-line behavior were
+demonstrated; remaining unverified assertions stay open. Outstanding work includes
+MAN-02.02F cross-module catalogue verification, case/whitespace normalization
+policy, optional date clearing in applicable evidence forms, and invoice and
+procurement business-workflow UAT. Earlier calendar convention blockers were
+resolved by the Owner's limited-range MAN-03.01C decision.
+
+MAN-03.01C supersedes the earlier full-range calendar convention question: the
+Owner approved restricting UI selections to the verified Jalali 1206–1498
+profile while preserving backend ranges and historical values. The five identified
+editable fields use the shared picker; focused evidence and limitations are in the
+workspace architecture record. Owner acceptance remains pending. MAN-02.02E
+remains pending full manual acceptance.
+
+The Owner confirmed MAN-02.02B 13/13, MAN-02.02C 9/9 and MAN-02.02D 6/6.
+Catalogue availability was observed for MAN-02.02E; full manual acceptance is
+pending. Deferred catalogue issues remain open.
+
 The Owner accepted the MAN-02.02A redesigned shared catalogues UI. Catalogue
 business functionality remains subject to manual UAT.
 

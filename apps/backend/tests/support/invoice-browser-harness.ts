@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { salesBrowserHarness } from './sales-browser-harness.js';
 import { browserTestPassword } from './browser-harness.js';
 import { salesCommand } from './sales-harness.js';
+import { hashPassword } from '../../src/modules/identity/index.js';
+import { installation } from './receipt-harness.js';
 import type { DatabaseFixture } from './database-fixture.js';
 
 export const invoiceBrowserPassword = 'synthetic invoice browser personal password';
@@ -30,13 +32,11 @@ export async function invoiceBrowserHarness(db: DatabaseFixture) {
       ['invoice.sales.only', 'ACT-SALES'],
       ['invoice.finance', 'ACT-FIN'],
     ] as const) {
-      const response = await admin.call('/identity/accounts', {
-        username: name,
-        personId: randomUUID(),
-        password: invoiceBrowserPassword,
-      });
-      assert.equal(response.status, 201);
-      const { accountId } = (await response.json()) as { accountId: string };
+      const accountId = randomUUID();
+      await db.owner.query(
+        'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) VALUES ($1,$2,$3,$4,$5)',
+        [installation, accountId, randomUUID(), name, await hashPassword(invoiceBrowserPassword)],
+      );
       accounts.set(name, accountId);
       assert.equal(
         (await admin.call('/identity/grants', { accountId, actorRole, enabled: true })).status,
