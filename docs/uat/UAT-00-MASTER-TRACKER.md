@@ -1,5 +1,17 @@
 # UAT master tracker
 
+UAT-08 is **BLOCKED**, with partial isolated PostgreSQL evidence: 12 targeted
+reservation/allocation cases and one operator/traceability case passed. The Owner
+accepted the partial evidence and test-maintenance scope only. Full specification
+compatibility and remaining isolation/authorization boundaries
+are not established. Follow-up checks passed operator denials, unissued release,
+no physical consumption and foreign material reference denials; reservation
+isolation past the eligibility guard remains unproven. UAT-06 and UAT-07 dependencies remain blocked. See
+[UAT-08](UAT-08-MATERIAL-ALLOCATION.md).
+
+UAT-23 carry-forward: verify reservation installation isolation beyond the
+eligibility guard; this gap also remains open in UAT-08.
+
 UAT-07 is **BLOCKED**: commercial order amendment and cancellation are not
 implemented and factory authority and downstream effects remain unresolved.
 The Owner accepted the corrective test-maintenance scope only.
@@ -129,7 +141,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 05 Sales Order | PASS | ACCEPTED (reviewer; no manual UAT acceptance implied) |
 | 06 Unfulfilled Demand | BLOCKED | PENDING |
 | 07 Order Change and Cancellation | BLOCKED | PENDING |
-| 08 Material Allocation | NOT STARTED | PENDING |
+| 08 Material Allocation | BLOCKED | PENDING |
 | 09 Production Planning | NOT STARTED | PENDING |
 | 10 General Operator | NOT STARTED | PENDING |
 | 11 Punch | NOT STARTED | PENDING |
