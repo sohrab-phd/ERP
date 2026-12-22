@@ -241,6 +241,12 @@ function clearBusiness() {
   orderRead++;
   receivingRead++;
   el('order-result').replaceChildren();
+  el('lookup-summary').replaceChildren();
+  show('lookup-summary', false);
+  show('order-result', true);
+  show('lookup-tabs', false);
+  for (const id of ['lookup-tab-details', 'lookup-tab-progress', 'lookup-tab-history'])
+    el(id).setAttribute('aria-selected', String(id === 'lookup-tab-details'));
   el('receiving-result').replaceChildren();
   el('arrival-result').replaceChildren();
   show('receiving', false);
@@ -1107,7 +1113,7 @@ async function session() {
 const procurementPages = [
   { label: 'نمای کلی', panel: 'procurement-dashboard' },
   { label: 'ثبت سفارش خرید', panel: 'register-panel' },
-  { label: 'بازیابی سفارش', panel: 'lookup-panel' },
+  { label: 'مشاهده و پیگیری سفارش خرید', panel: 'lookup-panel' },
   { label: 'کاتالوگ‌های مشترک', panel: 'catalogue-panel' },
   { label: 'اسناد خرید و پیش‌فاکتور', panel: 'purchase-evidence-panel' },
   { label: 'ردیابی مواد و محصول', panel: 'genealogy-panel' },
@@ -1876,7 +1882,7 @@ const labels: Record<string, string> = {
   ralColorNumber: 'شماره رئال رنگ',
   lengthM: 'طول (متر)',
   qualityGrade: 'کیفیت',
-  unitWeightKg: 'وزن هر واحد (کیلوگرم، W1)',
+  unitWeightKg: 'وزن سفارش هر واحد (کیلوگرم)',
   orderedUnitCount: 'تعداد سفارش',
   acceptedUnitCount: 'تعداد دریافت‌شده',
   remainingUnitCount: 'تعداد مانده',
@@ -1991,7 +1997,6 @@ function table(rows: Record<string, unknown>[], columns: string[]) {
 }
 const originalColumns = [
   'position',
-  'lineId',
   'itemNumber',
   'materialType',
   'widthM',
@@ -2013,17 +2018,46 @@ async function readOrder(path: string, body?: object) {
   const root = el('order-result');
   root.append(
     node('h3', 'اصل ثبت‌شدهٔ سفارش (فقط خواندنی)'),
-    details({
-      orderId: result.data.orderId,
-      orderReference: result.data.orderReference,
-      registrationDateJalali: result.data.registrationDateJalali,
-    }),
     table(result.data.lines, originalColumns),
   );
-  show('receiving', true);
+  const technical = node('details');
+  technical.append(node('summary', 'شناسه‌های فنی'), details({ orderId: result.data.orderId }), table(result.data.lines, ['position', 'lineId']));
+  root.append(technical);
+  const total = result.data.lines.reduce((sum, line) => {
+    const value = String(line.orderedUnitCount ?? '');
+    return /^\d+$/u.test(value) ? sum + BigInt(value) : sum;
+  }, 0n);
+  const valid = result.data.lines.every(line => /^\d+$/u.test(String(line.orderedUnitCount ?? '')) && /^\d+$/u.test(String(line.unitWeightKg ?? '')));
+  const weight = valid ? result.data.lines.reduce((sum,line)=>sum+BigInt(String(line.orderedUnitCount))*BigInt(String(line.unitWeightKg)),0n) : undefined;
+  const summary = el('lookup-summary');
+  const heading = node('div');
+  heading.className = 'lookup-order-heading';
+  const date = node('bdi', String(result.data.registrationDateJalali).replace(/-/gu, '/'));
+  date.dir = 'ltr';
+  const dateLabel = node('p', 'تاریخ ثبت: ');
+  dateLabel.append(date);
+  heading.append(node('h3', `سفارش ${result.data.orderReference}`), dateLabel);
+  const metrics = node('div');
+  metrics.className = 'lookup-metrics';
+  for (const [label, value] of [
+    ['تعداد اقلام سفارش', result.data.lines.length.toLocaleString('fa-IR')],
+    ['تعداد واحد سفارش', valid ? total.toLocaleString('fa-IR') : 'ناموجود'],
+    ['وزن کل سفارش', weight === undefined ? 'ناموجود' : `${weight.toLocaleString('fa-IR')} کیلوگرم`],
+  ]) {
+    const card = node('div');
+    card.append(node('span', label), node('strong', value));
+    metrics.append(card);
+  }
+  summary.replaceChildren(heading, metrics, node('p', 'جمع دریافت‌شده و ماندهٔ کل در دسترس نیست؛ صفحه‌ها زمان مشاهدهٔ جداگانه دارند. وزن سفارش با وزن واقعی دریافت و موجودی متفاوت است.'));
+  show('lookup-summary', true);
+  show('receiving', false);
+  show('lookup-tabs', true);
+  for (const id of ['lookup-tab-details', 'lookup-tab-progress', 'lookup-tab-history']) {
+    el(id).setAttribute('aria-selected', String(id === 'lookup-tab-details'));
+    el<HTMLButtonElement>(id).tabIndex = id === 'lookup-tab-details' ? 0 : -1;
+  }
   navigate('lookup-panel');
   message('اصل سفارش از سرور بازیابی شد.', 'success');
-  await loadReceiving(false);
 }
 async function loadReceiving(more: boolean) {
   if (!currentOrder) return;
@@ -2052,16 +2086,18 @@ async function loadReceiving(more: boolean) {
     if (read !== receivingRead) throw new Stale();
     const section = node('section');
     receivingPage++;
-    section.append(
+    if (page.data.items.length || page.data.nextAfterId || more) section.append(
       node(
         'h4',
-        `${view === 'LINES' ? 'خطوط و ماندهٔ سفارش' : 'واحدهای دریافت‌شده و مغایرت‌ها'} · صفحهٔ ${receivingPage} · زمان این صفحه: ${page.data.snapshotAt ?? 'از سرور ارائه نشده است'}`,
+        `${view === 'LINES' ? 'اقلام و ماندهٔ سفارش' : 'واحدهای دریافت‌شده و مغایرت‌ها'} · صفحهٔ ${receivingPage} · ${page.data.snapshotAt ? new Date(page.data.snapshotAt).toLocaleString('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran'}) : 'زمان دریافت ناموجود'}`,
       ),
     );
+    else section.append(node('p', `زمان مشاهده: ${page.data.snapshotAt ? new Date(page.data.snapshotAt).toLocaleString('fa-IR-u-ca-persian', {timeZone:'Asia/Tehran'}) : 'ناموجود'}`));
     if (view === 'LINES')
       section.append(
         table(page.data.items, [
-          ...originalColumns,
+          'position', 'itemNumber', 'materialType',
+          'orderedUnitCount',
           'acceptedUnitCount',
           'remainingUnitCount',
           'excessUnitCount',
@@ -2096,12 +2132,13 @@ async function loadReceiving(more: boolean) {
     show('more-receiving', !!receivingCursor);
     el('receiving-status').textContent = receivingCount
       ? `${receivingCount} مورد نمایش داده شد. ${receivingCursor ? 'صفحهٔ بعد موجود است.' : 'پایان نتایج.'} هر صفحه وضعیت زمان بازیابی خود را دارد.`
-      : 'دریافتی برای این سفارش ثبت نشده است.';
+      : view === 'LINES' ? 'پیشرفتی برای نمایش وجود ندارد.' : 'دریافتی برای این سفارش ثبت نشده است.';
   } catch (error) {
     if (read === receivingRead)
       el('receiving-status').textContent =
         'دریافت صفحه کامل نشد. برای ادامه دوباره همین صفحه را بگیرید.';
-    throw error;
+    if (error instanceof Stale) return;
+    if (read === receivingRead) message('دریافت اطلاعات انجام نشد؛ برای تلاش دوباره تازه‌سازی را انتخاب کنید.', 'error');
   } finally {
     if (read === receivingRead) {
       button.disabled = false;
@@ -3483,15 +3520,48 @@ el('confirm-discard').addEventListener('click', () => {
   updateControls();
   message('پیگیری بسته شد؛ این کار هیچ سفارش ثبت‌شده‌ای را لغو نمی‌کند.');
 });
+for (const [tabId, view] of [['lookup-tab-details', 'DETAILS'], ['lookup-tab-progress', 'LINES'], ['lookup-tab-history', 'RECEIVED_UNITS']] as const) {
+  el(tabId).addEventListener('click', () => {
+    for (const id of ['lookup-tab-details', 'lookup-tab-progress', 'lookup-tab-history']) {
+      el(id).setAttribute('aria-selected', String(id === tabId));
+      el<HTMLButtonElement>(id).tabIndex = id === tabId ? 0 : -1;
+    }
+    show('order-result', view === 'DETAILS');
+    show('receiving', view !== 'DETAILS');
+    if (view !== 'DETAILS') el('receiving').setAttribute('aria-labelledby', tabId);
+    el('receiving-title').textContent = view === 'LINES' ? 'پیشرفت دریافت سفارش' : 'سوابق دریافت سفارش';
+    if (view !== 'DETAILS') {
+      el<HTMLSelectElement>('receiving-view').value = view;
+      void loadReceiving(false).catch(() => {});
+    } else {
+      receivingRead++;
+      el<HTMLButtonElement>('more-receiving').disabled = false;
+      el<HTMLButtonElement>('refresh-receiving').disabled = false;
+      el<HTMLSelectElement>('receiving-view').disabled = false;
+    }
+  });
+}
+el('lookup-tabs').addEventListener('keydown', (event) => {
+  const tabs = ['lookup-tab-details', 'lookup-tab-progress', 'lookup-tab-history'];
+  const index = tabs.indexOf((event.target as HTMLElement).id);
+  if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowLeft' ? 1 : -1) + tabs.length) % tabs.length;
+  const target = tabs[next];
+  if (!target) return;
+  el<HTMLButtonElement>(target).focus();
+  el<HTMLButtonElement>(target).click();
+});
 on('lookup-form', 'submit', async () => {
   const value = input('lookup-value');
-  if (input('lookup-kind') === 'id') {
+  try { if (input('lookup-kind') === 'id') {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)) {
       message('شناسه باید UUID معتبر با رقم لاتین باشد.', 'error');
       return;
     }
     await readOrder('/purchasing/operational-orders/' + value);
   } else await readOrder('/purchasing/operational-orders/lookup', { orderReference: value });
+  } catch (error) { if (!(error instanceof Stale)) message('دریافت سفارش انجام نشد؛ شماره را بررسی و دوباره جست‌وجو کنید.', 'error'); }
 });
 on('refresh-receiving', 'click', () => loadReceiving(false));
 on('arrival-lookup-form', 'submit', () => readArrival(input('arrival-lookup-id')));

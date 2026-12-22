@@ -1,5 +1,23 @@
 # UAT master tracker
 
+MAN-03.02 is Owner-accepted: 8/8 final manual checks passed. This manual
+acceptance is separate from successful isolated Chromium verification;
+independent engineering review remains pending. The cause of the original
+observed read failure remains unconfirmed, and authoritative whole-order
+received/remaining totals remain unavailable. UAT-PO-001 remains reserved.
+The Owner confirmed sidebar displacement and clipped order
+details were screenshot artifacts; these accepted areas were not retested.
+Focused isolated Chromium verification passed metric cards, date isolation,
+keyboard tabs, empty history, ordered quantity and stale receiving responses.
+Independent review was unavailable due to reviewer usage limits and remains
+pending. Whole-order received/remaining totals remain unavailable; UAT-PO-001
+and all deferred cross-module verification remain open.
+
+MAN-03.02 lookup follow-up: read failures now have
+read-specific feedback; isolated tests cover paginated discrepancy data and
+retry. Whole-order receiving totals remain unavailable across separate snapshots.
+UAT-PO-001 remains reserved for subsequent cross-module manual UAT.
+
 MAN-03.01A–C is Owner-accepted with 24/24 final manual checks: purchase-order
 UI, shared Jalali calendar standard, order-line management and exact ordered-weight
 summaries. MAN-02.02E catalogue selection and independent-line behavior were

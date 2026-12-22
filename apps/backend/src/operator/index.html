@@ -192,8 +192,8 @@
           <div id="arrival-result"></div>
         </section>
         <section id="lookup-panel" aria-labelledby="lookup-title">
-          <h2 id="lookup-title">بازیابی اصل سفارش و دریافت‌ها</h2>
-          <form id="lookup-form" method="post">
+          <h2 id="lookup-title">مشاهده و پیگیری سفارش خرید</h2>
+          <form id="lookup-form" class="order-lookup-form" method="post">
             <label
               >روش بازیابی<select id="lookup-kind">
                 <option value="reference">شماره سفارش</option>
@@ -205,7 +205,7 @@
                 required
                 dir="auto"
                 maxlength="256" /></label
-            ><button type="submit">بازیابی</button>
+            ><button type="submit">جست‌وجو</button>
           </form>
           <form id="arrival-lookup-form" hidden method="post">
             <label
@@ -218,15 +218,21 @@
             /></label>
             <button type="submit">بازیابی دریافت تأییدشده</button>
           </form>
-          <div id="order-result"></div>
-          <section id="receiving" hidden aria-labelledby="receiving-title">
+          <div id="lookup-summary" hidden></div>
+          <div id="lookup-tabs" class="lookup-tabs" role="tablist" aria-label="اطلاعات سفارش" hidden>
+            <button type="button" role="tab" id="lookup-tab-details" aria-selected="true" aria-controls="order-result">جزئیات سفارش</button>
+            <button type="button" role="tab" id="lookup-tab-progress" aria-selected="false" aria-controls="receiving" tabindex="-1">پیشرفت دریافت</button>
+            <button type="button" role="tab" id="lookup-tab-history" aria-selected="false" aria-controls="receiving" tabindex="-1">سوابق دریافت</button>
+          </div>
+          <div id="order-result" role="tabpanel" aria-labelledby="lookup-tab-details"></div>
+          <section id="receiving" role="tabpanel" hidden aria-labelledby="lookup-tab-progress">
             <h3 id="receiving-title">پیشرفت و مغایرت دریافت</h3>
             <p>
               وزن‌های گزارش مبدأ و باسکول مقصد مربوط به کل محموله‌اند؛ مجموع سفارش یا وزن هر واحد
               نیستند و بین خطوط تقسیم نمی‌شوند.
             </p>
             <div class="actions">
-              <label
+              <label hidden
                 >نمای دریافت<select id="receiving-view">
                   <option value="LINES">خطوط و ماندهٔ سفارش</option>
                   <option value="RECEIVED_UNITS">واحدهای دریافت‌شده و مغایرت‌ها</option>

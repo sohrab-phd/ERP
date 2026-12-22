@@ -1,5 +1,73 @@
 # Role-based workspace UI architecture
 
+MAN-03.02 received Owner manual acceptance with 8/8 final checks passed.
+This is distinct from the successful isolated verification recorded below;
+independent engineering review remains pending. Authoritative whole-order
+received and remaining totals remain unavailable across separate snapshots.
+The cause of the original observed read failure remains unconfirmed: the
+read-error propagation path was identified and corrected, but the triggering
+failure was not established. UAT-PO-001 remains reserved for later UAT.
+
+MAN-03.02 latest Owner-directed refinement: the order reference and isolated
+YYYY/MM/DD Jalali date persist above three exact original-order metric cards.
+Keyboard-operable tabs have distinct headings; progress again includes ordered
+units, and a successful empty history has no empty-page numbering. Receiving
+reads are invalidated when returning to order details. An isolated Chromium /
+PostgreSQL 18.6 check passed metrics, date isolation, tabs and keyboard,
+empty history, ordered count, and delayed stale responses across both history
+and details navigation. Build and UI skill integrity verification passed. The
+Owner confirmed the apparent sidebar displacement and clipped order-details
+table were screenshot artifacts; those accepted areas were not modified or
+retested. Independent review could not run because the reviewer service reached
+its usage limit and remains pending. The later 8/8 Owner acceptance is above.
+The standard development launcher was restarted after preflight confirmed the
+target, migration checksums and demo credential file; HTTP readiness returned
+200. No development business data was used for testing. Whole-order received
+and remaining totals remain unavailable across independent page snapshots;
+consignment weights retain their existing meaning. UAT-PO-001 remains reserved.
+
+MAN-03.02 Owner follow-up: a receiving read failure could propagate into
+the generic action handler's uncertain-write message; the cause of the original
+observed failure remains unconfirmed. Lookup reads now report
+read failure and retry locally; write recovery remains separate. The order summary
+persists across tabs and calculates ordered count/weight from original lines using
+integer arithmetic. Whole-order received/remaining totals remain unavailable
+because pages have separate snapshots. Isolated Chromium checked a 21-line order,
+21 actual receiving discrepancies over two pages, exact summary, tabs, loading,
+failure/retry, and desktop/mobile workspace. The standard development launcher
+was restarted after target, migration history and demo-provisioning preflight.
+At that time manual review remained pending; no development business data was used for testing.
+
+MAN-03.02 follow-up: an isolated Chromium/PostgreSQL test created 21 actual
+receiving records with accepted weight discrepancies and verified both paginated
+history pages display ordered and actual weights and the difference indicator.
+The standard development launcher was restarted with the updated UI after
+verifying its target, migration checksums, demo account presence and unchanged
+credential file. Manual review was made available at http://127.0.0.1:56310/.
+Earlier statements below that discrepancy verification and deployment were
+pending are historical. Whole-order receiving totals remain unavailable because
+the paginated views have separate snapshots.
+
+## MAN-03.02 purchase order lookup
+
+The following paragraph records an earlier verification stage; its pending
+discrepancy, deployment and manual-review statements were superseded by the
+later evidence and Owner acceptance above.
+
+The lookup view groups original order, receiving progress and received-unit
+history into tabs. The ordered-unit count is calculated exactly from the complete
+original order; whole-order received/remaining totals are explicitly unavailable
+because the existing paginated receiving reads have separate snapshots. Reported
+source/destination weights remain whole-consignment evidence, not order or unit
+weight. Isolated Chromium covered navigation, tabs, empty receipt history,
+technical-details presence and desktop/mobile workspace reflow; multi-page
+discrepancies, loading/error injection and long-page sidebar scrolling were not
+verified in this focused run. A later isolated 21-line browser check passed
+two-page line progress, loading/error/retry and a long-page sidebar viewport
+check. It did not create received units with discrepancies, so multi-page
+received-unit discrepancy verification remains open. Manual review and complete
+verification remain open; the new build has not been deployed to development.
+
 ## MAN-03.01A–C Owner acceptance
 
 The Owner accepted the purchase-order UI, shared Jalali calendar standard,
