@@ -1,5 +1,16 @@
 # UAT master tracker
 
+UAT-06 is **BLOCKED**, not accepted: the unfulfilled-demand lifecycle and
+authoritative report are not implemented; related procedure/authority remains
+unresolved. The Owner accepted the corrective maintenance scope only. The
+corrected Sales authorization case passed in isolated PostgreSQL;
+the earlier full run passed 22 and failed 1 during ACT-CUST fixture setup.
+The corrected administrator label and projection passed isolated Chromium smoke
+verification. Independent database and QA review of the correction found no
+blocking issue; the former legacy customer-session denial remains unexercised.
+See [UAT-06](UAT-06-UNFULFILLED-DEMAND.md). Historical
+statements below that UAT-06 was not started describe earlier checkpoints.
+
 MAN-03.02 is Owner-accepted: 8/8 final manual checks passed. This manual
 acceptance is separate from successful isolated Chromium verification;
 independent engineering review remains pending. The cause of the original
@@ -108,7 +119,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 03 Procurement | PASS | ACCEPTED |
 | 04 Inventory | PASS | ACCEPTED |
 | 05 Sales Order | PASS | ACCEPTED (reviewer; no manual UAT acceptance implied) |
-| 06 Unfulfilled Demand | NOT STARTED | PENDING |
+| 06 Unfulfilled Demand | BLOCKED | PENDING |
 | 07 Order Change and Cancellation | NOT STARTED | PENDING |
 | 08 Material Allocation | NOT STARTED | PENDING |
 | 09 Production Planning | NOT STARTED | PENDING |

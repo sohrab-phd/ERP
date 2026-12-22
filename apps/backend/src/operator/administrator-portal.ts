@@ -57,7 +57,7 @@ const modules: Record<string, string> = {
   catalogues: 'اطلاعات پایه',
   inventory: 'انبار و موجودی',
   sales: 'سفارش‌های فروش',
-  demand: 'تقاضای تأمین‌نشده',
+  demand: 'تقاضای تولید و بررسی تأمین',
   production: 'برنامه‌ریزی تولید',
   stations: 'ایستگاه‌ها',
   execution: 'اجرای تولید',

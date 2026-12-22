@@ -18,6 +18,7 @@ import { withDatabase, type DatabaseFixture } from '../support/database-fixture.
 import { lostCommitProxy } from '../support/crash-child.js';
 import {
   operators,
+  authority,
   receiptCommand,
   receiptHarness,
   completed,
@@ -156,8 +157,23 @@ void test('Sales role and exact customer isolation deny foreign reads/commands a
       salesRead(db, warehouse, input, (ctx) => h.service.getOrder(ctx, input.target.id)),
       guard('GUARD_ACTOR'),
     );
-    const customer = await p.person('portal', 'ACT-CUST');
-    assert.equal((await h.run(salesCommand(p.customerId), customer)).status, 'admission-denied');
+    const finance = await p.person('finance', 'ACT-FIN');
+    assert.equal((await h.run(salesCommand(p.customerId), finance)).status, 'admission-denied');
+    const legacyAccount = randomUUID();
+    await db.owner.query(
+      `INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash)
+       SELECT installation_id,$1,$2,'sales.legacy-denied',password_hash FROM identity.account
+       WHERE username='sales.warehouse' LIMIT 1`,
+      [legacyAccount, randomUUID()],
+    );
+    await assert.rejects(
+      db.owner.query(
+        `INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope)
+         SELECT installation_id,account_id,$2,'ACT-CUST',$3 FROM identity.account WHERE account_id=$1`,
+        [legacyAccount, authority, p.customerId],
+      ),
+      (error: unknown) => (error as { constraint?: string }).constraint === 'role_grant_staff_organization_check',
+    );
   });
 });
 void test('a current customer-scoped grant does not fabricate a missing customer master', async () => {
