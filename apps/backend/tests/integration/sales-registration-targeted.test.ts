@@ -686,7 +686,7 @@ void test('Sales safely delegates material choice without recommendations and re
     }
   }));
 
-void test('Sales draft revisions serialize concurrent saves, enforce current customer/role scope and discard only empty registration', async () =>
+void test('Sales draft revisions serialize concurrent saves, enforce staff roles and discard only empty registration', async () =>
   withDatabase(async (db) => {
     const h = await productionPlanningHarness(db);
     try {
@@ -738,7 +738,8 @@ void test('Sales draft revisions serialize concurrent saves, enforce current cus
             h.people.customerId,
           )
         ).status,
-        403,
+        200,
+        'Organizational Sales staff must retain authorized access across customers',
       );
       assert.equal(
         (

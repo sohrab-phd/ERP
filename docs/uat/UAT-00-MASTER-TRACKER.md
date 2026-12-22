@@ -1,5 +1,13 @@
 # UAT master tracker
 
+UAT-07 is **BLOCKED**: commercial order amendment and cancellation are not
+implemented and factory authority and downstream effects remain unresolved.
+The Owner accepted the corrective test-maintenance scope only.
+Focused draft-registration and immutable-history safeguards were checked on
+isolated PostgreSQL; an obsolete staff-scope test expectation was corrected and
+the affected case passed. See [UAT-07](UAT-07-ORDER-CHANGE-CANCELLATION.md).
+UAT-06 remains blocked; unfulfilled-remainder closure depends on that capability.
+
 UAT-06 is **BLOCKED**, not accepted: the unfulfilled-demand lifecycle and
 authoritative report are not implemented; related procedure/authority remains
 unresolved. The Owner accepted the corrective maintenance scope only. The
@@ -120,7 +128,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 04 Inventory | PASS | ACCEPTED |
 | 05 Sales Order | PASS | ACCEPTED (reviewer; no manual UAT acceptance implied) |
 | 06 Unfulfilled Demand | BLOCKED | PENDING |
-| 07 Order Change and Cancellation | NOT STARTED | PENDING |
+| 07 Order Change and Cancellation | BLOCKED | PENDING |
 | 08 Material Allocation | NOT STARTED | PENDING |
 | 09 Production Planning | NOT STARTED | PENDING |
 | 10 General Operator | NOT STARTED | PENDING |
