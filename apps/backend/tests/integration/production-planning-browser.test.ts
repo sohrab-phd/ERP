@@ -709,11 +709,8 @@ void test('PLAN-only cookie journey discovers MAKE demand, revises route, releas
       const roster = await planningResponse(
         await client.call('/production/v1/customers/query', {}),
       );
-      assert.deepEqual(
-        planningRows(roster.items).map((r) => r.customerId),
-        [h.people.customerId],
-      );
-      const customer = planningRows(roster.items)[0]!;
+      assert.ok(planningRows(roster.items).some((r) => r.customerId === h.people.customerId));
+      const customer = planningRows(roster.items).find((r) => r.customerId === h.people.customerId)!;
       const customerName = customer.displayName;
       assert.equal(typeof customerName, 'string');
       const searched = await planningResponse(
@@ -721,7 +718,8 @@ void test('PLAN-only cookie journey discovers MAKE demand, revises route, releas
           filters: { customerSearch: customerName },
         }),
       );
-      assert.deepEqual(searched.items, roster.items);
+      assert.ok(planningRows(searched.items).some((r) => r.customerId === h.people.customerId));
+      assert.ok(planningRows(searched.items).every((r) => String(r.displayName).includes(String(customerName))));
       assert.deepEqual(
         (
           await planningResponse(

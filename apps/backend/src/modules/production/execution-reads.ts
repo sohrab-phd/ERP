@@ -50,6 +50,7 @@ export interface ExecutionWork {
   state: string;
   orderState: string;
   predecessorComplete: boolean;
+  dispatchAuthorized?: boolean;
   instruction?: JsonObject;
   blocked?: boolean;
   inputReady?: boolean;
@@ -77,6 +78,7 @@ export interface ExecutionStationEvidence {
   arrivalRecorded: boolean;
 }
 export interface ExecutionReadStore {
+  dispatches?(ctx: ExecutionReadContext, orderId: string, routeVersion: number): Promise<readonly { targetId: string; predecessorId: string; branchId: string | null }[]>;
   stationEvidence?(
     ctx: ExecutionReadContext,
     orderId: string,
@@ -336,6 +338,7 @@ export class ExecutionBrowserReads {
         row,
       ]),
     );
+    const dispatches = (await this.store.dispatches?.(ctx, id, order.routeVersion)) ?? [];
     const operations = route.map((r, index) => {
       const op = rows.find((v) => v.id === r.id);
       if (
@@ -359,6 +362,10 @@ export class ExecutionBrowserReads {
         predecessorComplete: rows
           .filter((p) => p.index < index && route[p.index]?.branchId === r.branchId)
           .every((p) => p.state === 'COMPLETED'),
+        dispatchAuthorized: (() => {
+          const previous = routePredecessor(order, op.id);
+          return !previous || dispatches.some((d) => d.targetId === op.id && d.predecessorId === previous.id && d.branchId === (r.branchId ?? null));
+        })(),
         ...(hasInstruction ? { instruction: proof.instruction! } : {}),
         ...(proof
           ? {
@@ -436,7 +443,7 @@ export class ExecutionBrowserReads {
       let authorizedIds: readonly string[] | undefined;
       if (ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations) {
         const operation = detail.operations[0];
-        if (!operation?.instruction || !operation.predecessorComplete || !this.store.stationSources)
+        if (!operation?.instruction || !operation.predecessorComplete || !operation.dispatchAuthorized || !this.store.stationSources)
           return [];
         const raw = operation.instruction.input;
         if (
@@ -494,7 +501,8 @@ export class ExecutionBrowserReads {
         row.index > 15 ||
         !operationStates.includes(row.state) ||
         !orderStates.includes(row.orderState) ||
-        typeof row.predecessorComplete !== 'boolean'
+        typeof row.predecessorComplete !== 'boolean' ||
+        (row.dispatchAuthorized !== undefined && typeof row.dispatchAuthorized !== 'boolean')
       )
         unavailable();
     if (ctx.actor.actorRole === 'ACT-OP')
@@ -504,6 +512,7 @@ export class ExecutionBrowserReads {
     return Promise.all(
       rows.map(async ({ instruction, branchId, ...r }) => ({
         ...r,
+        dispatchAuthorized: r.dispatchAuthorized === true,
         ...(branchId ? { branchId } : {}),
         ...(await this.ports.reference?.(ctx, r.salesOrderId, r.itemId)),
         ...(instruction ? { instruction } : {}),

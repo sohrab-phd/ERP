@@ -1,5 +1,20 @@
 # UAT master tracker
 
+UAT-09 is **BLOCKED**: focused tests reproduced premature coordination referral
+and successive station execution without manager referral; the Owner accepted the
+dispatch correction within its verified scope, not unrestricted UAT-09. Remaining isolation
+and lifecycle coverage also remains open. Focused Planning tests
+and Chromium evidence, including corrected organizational-scope test expectations,
+are in [UAT-09](UAT-09-PRODUCTION-PLANNING.md). UAT-06–08 remain blocked.
+The Owner confirmed task-specific manager dispatch for independent parallel paths.
+Existing parallel material-custody regression passed, but the dispatch gate and
+actionable queue correction is accepted within the verified scope; the Owner-approved
+manager resumption record is implemented and tested against simulated in-progress
+state. An isolated reconstructed pre-0036 upgrade and a legacy owner-command
+queue test passed; a genuine old installation upgrade remains unverified.
+UAT-23 carries forward installation-isolation and trusted-runtime authentication
+checks. Maximum-page performance benchmarking is deferred.
+
 UAT-08 is **BLOCKED**, with partial isolated PostgreSQL evidence: 12 targeted
 reservation/allocation cases and one operator/traceability case passed. The Owner
 accepted the partial evidence and test-maintenance scope only. Full specification
@@ -142,7 +157,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 06 Unfulfilled Demand | BLOCKED | PENDING |
 | 07 Order Change and Cancellation | BLOCKED | PENDING |
 | 08 Material Allocation | BLOCKED | PENDING |
-| 09 Production Planning | NOT STARTED | PENDING |
+| 09 Production Planning | BLOCKED | PENDING |
 | 10 General Operator | NOT STARTED | PENDING |
 | 11 Punch | NOT STARTED | PENDING |
 | 12 Guillotine | NOT STARTED | PENDING |

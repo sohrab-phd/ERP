@@ -13,6 +13,8 @@ import type {
   ProductionReferralRead,
 } from '../../modules/production/index.js';
 import { transactionClient } from './transaction.js';
+import type { TransactionContext } from '@navard/shared-kernel';
+import type { PlanningBrowserPrincipal } from '../../modules/identity/index.js';
 const scope = (ctx: ProductionReadContext) => [
   ctx.actor.installationId,
   ctx.actor.authorityScopeId,
@@ -20,6 +22,59 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
+  async pendingDispatches(principal: PlanningBrowserPrincipal, tx: TransactionContext, afterId: string | undefined, take: number) {
+    const rows = await transactionClient(tx).query<{
+      id: string; productionOrderId: string; customerId: string; routeVersion: number;
+      branchId: string | null; branchName: string | null; predecessorId: string;
+      predecessorStation: string; destinationStation: string; completedAt: Date; authorizationKind: string;
+      salesOrderId: string; predecessorDescription: string | null; destinationDescription: string | null;
+    }>(`SELECT dest.operation_id AS id,p.order_id AS "productionOrderId",p.customer_id AS "customerId",
+       (p.record->>'routeVersion')::int AS "routeVersion", edge.target->>'branchId' AS "branchId",
+       (SELECT b->>'name' FROM jsonb_array_elements(coalesce(p.record->'branches','[]'::jsonb)) b
+        WHERE b->>'id'=edge.target->>'branchId' LIMIT 1) AS "branchName",
+       prev.operation_id AS "predecessorId",prev.record->>'station' AS "predecessorStation",dest.record->>'station' AS "destinationStation",
+       ev.occurred_at AS "completedAt", CASE WHEN dest.state='IN_PROGRESS' THEN 'RESUMPTION' ELSE 'DISPATCH' END AS "authorizationKind",
+       p.sales_order_id AS "salesOrderId",
+       (SELECT i.instruction->>'description' FROM production.station_instruction i WHERE (i.installation_id,i.authority_scope,i.customer_id,i.order_id,i.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,prev.operation_id) ORDER BY i.revision DESC LIMIT 1) AS "predecessorDescription",
+       (SELECT i.instruction->>'description' FROM production.station_instruction i WHERE (i.installation_id,i.authority_scope,i.customer_id,i.order_id,i.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,dest.operation_id) ORDER BY i.revision DESC LIMIT 1) AS "destinationDescription"
+     FROM production.production_order p
+     CROSS JOIN LATERAL jsonb_array_elements(p.record->'route') WITH ORDINALITY AS edge(target,position)
+     JOIN LATERAL (SELECT r.value AS predecessor FROM jsonb_array_elements(p.record->'route') WITH ORDINALITY r(value,position)
+       WHERE r.position<edge.position AND r.value->>'branchId' IS NOT DISTINCT FROM edge.target->>'branchId'
+       ORDER BY r.position DESC LIMIT 1) prior ON true
+     JOIN production.operation dest ON (dest.installation_id,dest.authority_scope,dest.customer_id,dest.order_id,dest.operation_id)=
+       (p.installation_id,p.authority_scope,p.customer_id,p.order_id,(edge.target->>'id')::uuid)
+     JOIN production.operation prev ON (prev.installation_id,prev.authority_scope,prev.customer_id,prev.order_id,prev.operation_id)=
+       (p.installation_id,p.authority_scope,p.customer_id,p.order_id,(prior.predecessor->>'id')::uuid)
+     JOIN LATERAL (SELECT coalesce(
+       (SELECT e.occurred_at FROM production.station_event e
+        WHERE (e.installation_id,e.authority_scope,e.customer_id,e.order_id,e.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,prev.operation_id)
+        AND e.kind='RESULT' ORDER BY e.event_no DESC LIMIT 1),
+       (SELECT min(k.completed_at) FROM kernel.command_outcome k
+        WHERE NOT (p.record ? 'branches') AND k.installation_id=p.installation_id
+         AND k.authority_scope_id=p.authority_scope AND k.command='CompleteProductionOperation'
+         AND k.target_kind='production-operation' AND k.target_id=prev.operation_id::text
+         AND k.outcome_kind='ACCEPTED' AND k.result->>'event'='ProductionOperationCompleted'
+         AND k.result->'data'->>'id'=prev.operation_id::text
+         AND k.result->'data'->>'productionOrderId'=p.order_id::text
+         AND k.result->'data'->>'customerId'=p.customer_id::text
+        HAVING count(*)=1)
+       ) AS occurred_at) ev ON ev.occurred_at IS NOT NULL
+     WHERE p.installation_id=$1 AND p.authority_scope=$2 AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED')
+       AND prev.state='COMPLETED' AND dest.state IN ('PLANNED','IN_PROGRESS') AND ($6::uuid IS NULL OR dest.operation_id>$6)
+       AND EXISTS (SELECT 1 FROM identity.role_grant g JOIN identity.account a USING(installation_id,account_id)
+         JOIN identity.session s USING(installation_id,account_id)
+         WHERE g.installation_id=p.installation_id AND g.authority_scope_id=p.authority_scope AND g.customer_scope=''
+           AND g.actor_role='ACT-PLAN' AND g.account_id=$3 AND a.person_id=$4 AND s.token_digest=$5
+           AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes')
+       AND NOT EXISTS (SELECT 1 FROM production.task_dispatch d WHERE
+         (d.installation_id,d.authority_scope,d.customer_id,d.order_id,d.route_version,d.predecessor_id,d.target_id)=
+         (p.installation_id,p.authority_scope,p.customer_id,p.order_id,(p.record->>'routeVersion')::int,prev.operation_id,dest.operation_id))
+     ORDER BY dest.operation_id LIMIT $7`, [principal.installationId, principal.authorityScopeId, principal.accountId, principal.personId, principal.sessionDigest, afterId ?? null, take]);
+    return rows.rows.map(({ completedAt, branchId, branchName, ...row }) => ({
+      ...row, ...(branchId ? { branchId } : {}), ...(branchName ? { branchName } : {}), completedAt: completedAt.toISOString(),
+    }));
+  }
   async salesOrders(ctx: ProductionReadContext, ids: readonly string[]) {
     return (
       await transactionClient(ctx.transaction).query<{

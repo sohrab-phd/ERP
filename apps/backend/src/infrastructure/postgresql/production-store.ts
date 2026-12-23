@@ -21,6 +21,19 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
+  async hasTaskDispatch(c: ProductionContext, order: ProductionOrder, predecessor: Operation, target: Operation) {
+    const result = await transactionClient(c.transaction).query<{ found: boolean }>(
+      `SELECT EXISTS(SELECT 1 FROM production.task_dispatch WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND route_version=$5 AND predecessor_id=$6 AND target_id=$7 AND branch_id IS NOT DISTINCT FROM $8::uuid) AS found`,
+      [...scope(c), order.id, order.routeVersion, predecessor.id, target.id, order.route[target.index]?.branchId ?? null],
+    );
+    return result.rows[0]?.found === true;
+  }
+  async saveTaskDispatch(c: ProductionContext, order: ProductionOrder, predecessor: Operation, target: Operation, kind: 'DISPATCH' | 'RESUMPTION') {
+    await transactionClient(c.transaction).query(
+      `INSERT INTO production.task_dispatch(installation_id,authority_scope,customer_id,order_id,route_version,predecessor_id,target_id,branch_id,issuer,subject,authorization_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [...scope(c), order.id, order.routeVersion, predecessor.id, target.id, order.route[target.index]?.branchId ?? null, c.actor.principal.issuer, c.actor.principal.subject, kind],
+    );
+  }
   async stationInstruction(c: ProductionContext, op: Operation) {
     const result = await transactionClient(c.transaction).query<{
       value: StationInstructionRevision;

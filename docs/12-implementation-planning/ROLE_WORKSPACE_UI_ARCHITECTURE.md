@@ -1,5 +1,13 @@
 # Role-based workspace UI architecture
 
+UAT-09 dispatch correction is Owner-accepted within its verified scope, not yet deployed: operator
+task completion remains explicit and the manager workspace has a task-specific
+pending-dispatch view. Its legacy completion fallback passed a focused owner-command
+test; maximum-page performance benchmarking is deferred. Installation isolation
+and trusted-runtime authentication checks carry forward to UAT-23;
+see [UAT-09](../uat/UAT-09-PRODUCTION-PLANNING.md)
+for the transition, security review and verification limitations.
+
 MAN-03.02 received Owner manual acceptance with 8/8 final checks passed.
 This is distinct from the successful isolated verification recorded below;
 independent engineering review remains pending. Authoritative whole-order

@@ -516,7 +516,7 @@ void test('initial review requires material choice and advances directly with an
     const tabs = all(h.root).filter((entry) => entry.dataset.action?.startsWith('p5a-tab-'));
     assert.deepEqual(
       tabs.map((entry) => entry.textContent),
-      ['سفارش‌های جدید', 'در حال برنامه‌ریزی', 'در حال تولید', 'سوابق سفارش‌ها'],
+      ['سفارش‌های جدید', 'در حال برنامه‌ریزی', 'در حال تولید', 'در انتظار اعزام', 'سوابق سفارش‌ها'],
     );
     assert.equal(h.root.textContent.includes('ارجاع فنی سفارش فروش'), false);
     await h.click('p5a-select-demand');

@@ -19,6 +19,7 @@ export const productionReadKinds = [
   'sales-reviews/detail',
   'orders/query',
   'orders/detail',
+  'dispatches/query',
   'materials/query',
 ] as const;
 export type ProductionReadKind = (typeof productionReadKinds)[number];
@@ -398,6 +399,8 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     v,
     kind === 'sales-reviews/detail'
       ? ['orderId', 'reviewId']
+      : kind === 'dispatches/query'
+        ? ['limit', 'cursor']
       : kind === 'sales-reviews/query'
         ? ['limit', 'cursor']
         : kind === 'demand/detail'

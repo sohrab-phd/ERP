@@ -41,6 +41,7 @@ const inventory = [
   '0033_identity_username_ascii.sql',
   '0034_identity_single_role.sql',
   '0035_identity_staff_organization.sql',
+  '0036_production_task_dispatch.sql',
 ];
 export async function loadMigrations(
   directory = fileURLToPath(new URL('../../database/migrations/', import.meta.url)),

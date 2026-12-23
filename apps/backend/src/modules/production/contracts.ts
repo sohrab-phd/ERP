@@ -146,6 +146,8 @@ export interface ProductionFact {
   occurredAt?: string;
 }
 export interface ProductionStore {
+  hasTaskDispatch?(ctx: ProductionContext, order: ProductionOrder, predecessor: ProductionOperation, target: ProductionOperation): Promise<boolean>;
+  saveTaskDispatch?(ctx: ProductionContext, order: ProductionOrder, predecessor: ProductionOperation, target: ProductionOperation, kind: 'DISPATCH' | 'RESUMPTION'): Promise<void>;
   stationInstruction?(
     ctx: ProductionContext,
     operation: ProductionOperation,

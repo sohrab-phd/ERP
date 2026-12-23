@@ -31,6 +31,8 @@ export type PlanningCommand =
   | 'IssueAllocatedMaterial'
   | 'ReleaseMaterialAllocation'
   | 'RecordStationReferral'
+  | 'DispatchStationTask'
+  | 'AuthorizeStationTaskResumption'
   | 'RejectPlanningOrder'
   | 'ResolveSalesOrderReview';
 const commandTargets: Record<PlanningCommand, string> = {
@@ -44,6 +46,8 @@ const commandTargets: Record<PlanningCommand, string> = {
   IssueAllocatedMaterial: 'material-allocation',
   ReleaseMaterialAllocation: 'material-allocation',
   RecordStationReferral: 'production-operation',
+  DispatchStationTask: 'production-operation',
+  AuthorizeStationTaskResumption: 'production-operation',
   RejectPlanningOrder: 'sales-order',
   ResolveSalesOrderReview: 'sales-order',
 };
@@ -179,6 +183,9 @@ export function validProductionBody(serialized: string): boolean {
       );
     if (b.command === 'RecordStationReferral')
       return fields(p, 'nextOperationId') && ids('nextOperationId');
+    if (b.command === 'DispatchStationTask' || b.command === 'AuthorizeStationTaskResumption')
+      return fields(p, 'expectedRouteVersion,nextOperationId') && ids('nextOperationId') &&
+        Number.isSafeInteger(p.expectedRouteVersion) && (p.expectedRouteVersion as number) >= 0;
     if (b.command === 'RejectPlanningOrder')
       return (
         fields(p, 'reason') && typeof p.reason === 'string' && validSalesReviewReason(p.reason)
@@ -455,6 +462,8 @@ const actionNames: Record<PlanningCommand, string> = {
   IssueAllocatedMaterial: 'تحویل کل واحد به تولید',
   ReleaseMaterialAllocation: 'آزادکردن تخصیص تحویل‌نشده',
   RecordStationReferral: 'ثبت ارجاع مدیریتی',
+  DispatchStationTask: 'اعزام کار به ایستگاه بعدی',
+  AuthorizeStationTaskResumption: 'اجازه ادامه کار در حال اجرا',
   RejectPlanningOrder: 'رد سفارش',
   ResolveSalesOrderReview: 'ثبت نتیجه امکان‌سنجی فروش',
 };
@@ -469,6 +478,7 @@ type PlanningPage =
   | 'planning'
   | 'released'
   | 'execution'
+  | 'dispatches'
   | 'history'
   | 'demand'
   | 'route'
@@ -521,6 +531,7 @@ export function createProduction(deps: ProductionDependencies) {
   let allocationsWhole = false;
   let nextScopePage: PlanningPage = 'demands';
   let filterIncoming = false;
+  let dispatchReview = '';
   const tickets = new Map<string, number>(),
     writes = new Set<HTMLButtonElement>();
   let navigation: HTMLElement,
@@ -651,7 +662,7 @@ export function createProduction(deps: ProductionDependencies) {
       reply = await deps.api<Reply<T>>(
         '/production/v1/' + suffix,
         body,
-        suffix === 'customers/query' || (suffix === 'demand/query' && !filterIncoming)
+        suffix === 'customers/query' || suffix === 'dispatches/query' || (suffix === 'demand/query' && !filterIncoming)
           ? undefined
           : c,
         controller.signal,
@@ -757,7 +768,7 @@ export function createProduction(deps: ProductionDependencies) {
             : 'آماده‌سازی و ارجاع به تولید';
     customers.hidden = next !== 'customers';
     demands.hidden = next !== 'demands' && next !== 'history';
-    documents.hidden = !['planning', 'released', 'execution', 'history'].includes(next);
+    documents.hidden = !['planning', 'released', 'execution', 'history', 'dispatches'].includes(next);
     demandRegion.hidden = next !== 'demand';
     detailRegion.hidden = stage < 1;
     materialRegion.hidden = next !== 'material';
@@ -809,6 +820,7 @@ export function createProduction(deps: ProductionDependencies) {
         ['demands', 'سفارش‌های جدید'],
         ['planning', 'در حال برنامه‌ریزی'],
         ['execution', 'در حال تولید'],
+        ['dispatches', 'در انتظار اعزام'],
         ['history', 'سوابق سفارش‌ها'],
       ] as const) {
         const tab = button(label, 'p5a-tab-' + id, () => openWorkbench(id));
@@ -912,11 +924,11 @@ export function createProduction(deps: ProductionDependencies) {
     detailRegion.focus();
     if (id === 'material') await loadMaterials();
   }
-  async function openWorkbench(id: 'demands' | 'planning' | 'released' | 'execution' | 'history') {
+  async function openWorkbench(id: 'demands' | 'planning' | 'released' | 'execution' | 'history' | 'dispatches') {
     if (!leaveEdits()) return;
     fenceReads();
     if (id === 'history') filterIncoming = true;
-    if (id !== 'demands' && !customer) {
+    if (id !== 'demands' && id !== 'dispatches' && !customer) {
       nextScopePage = id;
       showPage('customers');
       await loadCustomers();
@@ -924,6 +936,7 @@ export function createProduction(deps: ProductionDependencies) {
     }
     showPage(id);
     if (id === 'demands') await loadDemand();
+    else if (id === 'dispatches') await loadDispatches();
     else if (id === 'history') {
       await loadDemand(undefined, undefined, true);
       await loadOrders(undefined, undefined, undefined, 'history');
@@ -1662,6 +1675,44 @@ export function createProduction(deps: ProductionDependencies) {
     );
     area.append(create);
     demandRegion.append(area);
+  }
+  async function loadDispatches(cursor?: string) {
+    type DispatchItem = {
+      id: string; productionOrderId: string; customerId: string; routeVersion: number;
+      branchName?: string; predecessorId: string; predecessorStation: PlanningStation;
+      completedAt: string; destinationStation: PlanningStation;
+      authorizationKind?: 'DISPATCH' | 'RESUMPTION';
+      orderNumber?: string | null; predecessorDescription?: string | null; destinationDescription?: string | null;
+    };
+    documents.replaceChildren(node('h3', 'کارهای تکمیل‌شده در انتظار اعزام'));
+    const result = await read<Page<DispatchItem>>('dispatches/query', {
+      limit: 25, ...(cursor ? { cursor } : {}),
+    });
+    if (!result.data.items.length) documents.append(node('p', 'کاری در انتظار اعزام نیست.'));
+    for (const item of result.data.items) {
+      const card = node('article');
+      card.className = 'planning-row';
+      card.append(node('strong', item.branchName || 'مسیر تولید'));
+      card.append(node('p', 'شماره سفارش: ' + (item.orderNumber || 'در دسترس نیست')));
+      card.append(technical('شناسه فنی سفارش تولید', item.productionOrderId));
+      card.append(node('p', 'کار تکمیل‌شده: ' + (stationNames[item.predecessorStation] ?? item.predecessorStation)));
+      if (item.predecessorDescription) card.append(node('p', item.predecessorDescription));
+      card.append(node('p', 'زمان تکمیل: ' + localTime(item.completedAt)));
+      card.append(node('p', 'کار مقصد: ' + (item.destinationDescription || 'شرح در دسترس نیست')));
+      card.append(node('p', 'ایستگاه مقصد: ' + (stationNames[item.destinationStation] ?? item.destinationStation)));
+      card.append(button(item.authorizationKind === 'RESUMPTION' ? 'بررسی و اجازه ادامه' : 'بررسی و اعزام', 'p5a-dispatch-task', (trigger) => {
+        if (deps.customerChanged(item.customerId) === false) return;
+        customer = { customerId: item.customerId };
+        visibleOrderId = item.productionOrderId;
+        dispatchReview = `${item.branchName || 'مسیر تولید'}: ${stationNames[item.predecessorStation] ?? item.predecessorStation} ← ${stationNames[item.destinationStation] ?? item.destinationStation}`;
+        prepare(item.authorizationKind === 'RESUMPTION' ? 'AuthorizeStationTaskResumption' : 'DispatchStationTask', item.predecessorId, {
+          nextOperationId: item.id, expectedRouteVersion: item.routeVersion,
+        }, trigger);
+      }, true, true, item.id));
+      documents.append(card);
+    }
+    if (result.data.nextCursor)
+      documents.append(button('صفحه بعد کارهای در انتظار', 'p5a-more-dispatches', () => loadDispatches(result.data.nextCursor)));
   }
   async function loadOrders(
     cursor?: string,
@@ -3088,6 +3139,8 @@ export function createProduction(deps: ProductionDependencies) {
         'IssueAllocatedMaterial',
         'ReleaseMaterialAllocation',
         'RecordStationReferral',
+        'DispatchStationTask',
+        'AuthorizeStationTaskResumption',
         'ResolveSalesOrderReview',
         'RejectPlanningOrder',
       ].includes(command)
@@ -3134,6 +3187,10 @@ export function createProduction(deps: ProductionDependencies) {
           'سابقهٔ ارجاع به عملیات مجاور ثبت می‌شود. این ثبت جابه‌جایی فیزیکی ایجاد نمی‌کند.',
         ),
       );
+    if (command === 'DispatchStationTask')
+      confirmRegion.append(node('p', dispatchReview), node('p', 'این کار پس از ثبت اعزام و بررسی شرایط لازم در ایستگاه مقصد قابل اجرا می‌شود.'));
+    if (command === 'AuthorizeStationTaskResumption')
+      confirmRegion.append(node('p', dispatchReview), node('p', 'اجازه ادامه این کار اکنون ثبت می‌شود و زمان اعزام گذشته ایجاد نمی‌شود.'));
     if (command === 'RejectPlanningOrder')
       confirmRegion.append(
         node('p', 'با رد سفارش، شروع تولید مجاز نخواهد بود. دلیل برای فروش ثبت می‌شود.'),
@@ -3273,6 +3330,12 @@ export function createProduction(deps: ProductionDependencies) {
     if (b.command === 'SetStationInstruction') instructionDrafts.delete(b.target.id);
     confirmation = undefined;
     confirmRegion.hidden = true;
+    if (b.command === 'DispatchStationTask' || b.command === 'AuthorizeStationTaskResumption') {
+      showPage('dispatches');
+      await loadDispatches();
+      note(b.command === 'AuthorizeStationTaskResumption' ? 'اجازه ادامه کار ثبت شد.' : 'اعزام به ایستگاه بعدی ثبت شد.');
+      return;
+    }
     if (b.command === 'ResolveSalesOrderReview' || b.command === 'RejectPlanningOrder') {
       await selectDemand(b.target.id);
       note(

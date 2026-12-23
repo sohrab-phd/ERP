@@ -18,6 +18,12 @@ const scope = (c: ExecutionReadContext) => [
 ];
 /** Production-owned SELECTs. Filtering is applied before bounded keyset paging. */
 export class PostgresProductionExecutionReadStore implements ExecutionReadStore {
+  async dispatches(ctx: ExecutionReadContext, orderId: string, routeVersion: number) {
+    return (await transactionClient(ctx.transaction).query<{ targetId: string; predecessorId: string; branchId: string | null }>(
+      'SELECT target_id AS "targetId",predecessor_id AS "predecessorId",branch_id AS "branchId" FROM production.task_dispatch WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND route_version=$5',
+      [...scope(ctx), orderId, routeVersion],
+    )).rows;
+  }
   async stationEvidence(
     ctx: ExecutionReadContext,
     orderId: string,
@@ -113,7 +119,7 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
       await transactionClient(tx).query<ExecutionWork & { customerId: string }>(
         `WITH tasks AS(SELECT op.operation_id AS "operationId",p.order_id AS "productionOrderId",p.sales_order_id AS "salesOrderId",p.item_id AS "itemId",p.customer_id AS "customerId",
        op.record->>'station' AS station,(op.record->>'index')::int AS index,op.state,p.state AS "orderState",
-       p.record->'route'->((op.record->>'index')::int)->>'branchId' AS "branchId",
+       p.record->'route'->((op.record->>'index')::int)->>'branchId' AS "branchId",(p.record->>'routeVersion')::int AS "routeVersion",
        (SELECT prior.operation_id FROM production.operation prior
         WHERE (prior.installation_id,prior.authority_scope,prior.customer_id,prior.order_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id)
         AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',prior.operation_id::text))
@@ -141,6 +147,10 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
        AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',op.operation_id::text,'station',op.record->>'station'))
        AND ($4::text IS NULL OR op.record->>'station'=$4) AND ($5::text IS NULL OR op.state=$5) AND ($6::uuid IS NULL OR p.order_id=$6)
        AND ($15::uuid IS NULL OR op.operation_id=$15) AND ($7::uuid IS NULL OR op.operation_id>$7)), readiness AS(SELECT tasks.*,
+       ("predecessorId" IS NULL OR EXISTS (SELECT 1 FROM production.task_dispatch d WHERE
+         (d.installation_id,d.authority_scope,d.customer_id,d.order_id,d.route_version,d.predecessor_id,d.target_id)=
+         ($1,$2,tasks."customerId",tasks."productionOrderId",tasks."routeVersion",tasks."predecessorId",tasks."operationId")
+         AND d.branch_id::text IS NOT DISTINCT FROM tasks."branchId")) AS "dispatchAuthorized",
        CASE WHEN instruction->'input'->>'kind'='ISSUED' THEN EXISTS(SELECT 1 FROM production.allocation a
          WHERE a.installation_id=$1 AND a.authority_scope=$2 AND a.customer_id=tasks."customerId" AND a.order_id=tasks."productionOrderId" AND a.state='ISSUED'
          AND (instruction->'input'->'unitIds' IS NULL OR instruction->'input'->'unitIds' ? (a.record->>'unitId')))
@@ -153,11 +163,11 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
            (prior.installation_id,prior.authority_scope,prior.customer_id,prior.order_id,prior.operation_id) AND f.kind='OUTPUT' AND f.data->>'disposition'='WIP')))
        ELSE false END AS "inputReady" FROM tasks)
        SELECT "operationId","productionOrderId","salesOrderId","itemId","customerId",station,index,state,"orderState",
-       "branchId",instruction,blocked,"predecessorComplete","inputReady" FROM readiness WHERE $14::text IS NULL OR CASE $14
-       WHEN 'READY' THEN state='PLANNED' AND NOT blocked AND instruction IS NOT NULL AND "predecessorComplete" AND "inputReady"
-       WHEN 'ACTIVE' THEN state='IN_PROGRESS' AND NOT blocked
+       "branchId",instruction,blocked,"predecessorComplete","dispatchAuthorized","inputReady" FROM readiness WHERE $14::text IS NULL OR CASE $14
+       WHEN 'READY' THEN state='PLANNED' AND NOT blocked AND instruction IS NOT NULL AND "predecessorComplete" AND "dispatchAuthorized" AND "inputReady"
+       WHEN 'ACTIVE' THEN state='IN_PROGRESS' AND NOT blocked AND "dispatchAuthorized"
        WHEN 'BLOCKED' THEN blocked
-       WHEN 'WAITING' THEN state<>'COMPLETED' AND NOT blocked AND (instruction IS NULL OR NOT "predecessorComplete" OR NOT "inputReady")
+       WHEN 'WAITING' THEN state<>'COMPLETED' AND NOT blocked AND (instruction IS NULL OR NOT "predecessorComplete" OR NOT "dispatchAuthorized" OR NOT "inputReady")
        WHEN 'DONE' THEN state='COMPLETED' ELSE false END ORDER BY "operationId" LIMIT $8`,
         [
           ...scopeValues,

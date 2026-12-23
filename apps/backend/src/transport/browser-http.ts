@@ -207,6 +207,7 @@ export function createBrowserHandler(
         [
           '/production/v1/customers/query',
           '/production/v1/demand/query',
+          '/production/v1/dispatches/query',
           '/production/v1/demand/detail',
           '/production/v1/sales-reviews/query',
           '/production/v1/sales-reviews/detail',

@@ -79,6 +79,8 @@ const operationCommands = [
   'CompleteProductionOperation',
   'RecordStationEntry',
   'RecordStationReferral',
+  'DispatchStationTask',
+  'AuthorizeStationTaskResumption',
   'DeclareStationCompletion',
   ...instructionCommands,
 ];
@@ -370,6 +372,8 @@ export class ProductionService {
       AssignMaterialAllocation: { unitId: scalar },
       IssueAllocatedMaterial: { expectedUnitId: scalar, expectedPhysicalKg: scalar },
       RecordStationReferral: { nextOperationId: scalar },
+      DispatchStationTask: { nextOperationId: scalar, expectedRouteVersion: scalar },
+      AuthorizeStationTaskResumption: { nextOperationId: scalar, expectedRouteVersion: scalar },
       SetStationInstruction: {
         expectedRevision: scalar,
         instruction: fields({
@@ -550,10 +554,11 @@ export class ProductionService {
     )
       reject('GUARD_INVARIANT', 'Invalid Production command');
     if (instructionCommands.includes(r.command)) return this.stationCommand(ctx);
-    if (actor.actorRole === 'ACT-OP' && this.policy.canOperateStation)
+    if (actor.actorRole === 'ACT-OP' && this.policy.canOperateStation && r.command !== 'RecordStationEntry')
       reject('GUARD_ACTOR', 'Use the assigned workstation instruction');
     await this.authorize(ctx);
     if (r.command === 'DraftProductionOrder') return this.draft(ctx);
+    if (r.command === 'DispatchStationTask' || r.command === 'AuthorizeStationTaskResumption') return this.dispatchTask(ctx);
     if (r.command === 'AllocateProductionMaterial') return this.allocateMaterial(ctx);
     if (r.command === 'PlanMaterialAllocation') return this.planAllocation(ctx);
     if (allocationCommands.includes(r.command)) return this.allocation(ctx);
@@ -1015,18 +1020,59 @@ export class ProductionService {
       value.state,
     );
   }
+  private async requireDispatch(ctx: ProductionContext, order: ProductionOrder, target: ProductionOperation, operations: readonly ProductionOperation[]) {
+    const predecessor = routePredecessor(order, target.id);
+    if (!predecessor) return;
+    const previous = operations.find((op) => op.id === predecessor.id);
+    if (!previous || previous.state !== 'COMPLETED') reject('GUARD_STATE', 'Predecessor task must complete');
+    if (!this.store.hasTaskDispatch) throw new TechnicalError('incompatible');
+    if (!(await this.store.hasTaskDispatch(ctx, order, previous, target)))
+      reject('GUARD_STATE', 'Manager dispatch is required for this task');
+  }
+  private async dispatchTask(ctx: ProductionContext): Promise<CommandDecision> {
+    await this.authorize(ctx, 'ACT-PLAN');
+    exact(ctx.request.payload, ['nextOperationId', 'expectedRouteVersion']);
+    const next = ctx.request.payload.nextOperationId;
+    id(next);
+    if (ctx.request.payload.expectedRouteVersion === undefined) reject('GUARD_INVARIANT', 'Route revision required');
+    const initial = await this.store.operation(ctx, ctx.request.target.id);
+    if (!initial) reject('GUARD_ACTOR', 'Task unavailable');
+    const order = await this.lock(ctx, await this.order(ctx, initial.productionOrderId));
+    checkRouteVersion(ctx.request.payload.expectedRouteVersion, order.routeVersion);
+    if (!['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state)) reject('GUARD_STATE', 'Released order required');
+    const operations = await this.store.operations(ctx, order.id);
+    const predecessor = operations.find((op) => op.id === initial.id);
+    const target = operations.find((op) => op.id === next);
+    if (!predecessor || !target || routePredecessor(order, target.id)?.id !== predecessor.id)
+      reject('GUARD_INVARIANT', 'Target must be the next task in the same branch');
+    const resumption = ctx.request.command === 'AuthorizeStationTaskResumption';
+    if (predecessor.state !== 'COMPLETED' || target.state !== (resumption ? 'IN_PROGRESS' : 'PLANNED'))
+      reject('GUARD_STATE', 'Completed predecessor and matching target state required');
+    if (order.branches) {
+      if (!this.store.stationEvent) throw new TechnicalError('incompatible');
+      if ((await this.store.stationEvent(ctx, predecessor))?.kind !== 'RESULT')
+        reject('GUARD_STATE', 'Operator task completion must be reported');
+    }
+    if (!this.store.hasTaskDispatch || !this.store.saveTaskDispatch) throw new TechnicalError('incompatible');
+    if (await this.store.hasTaskDispatch(ctx, order, predecessor, target)) reject('GUARD_IDEMPOTENT_DUP', 'Task already dispatched');
+    await this.store.saveTaskDispatch(ctx, order, predecessor, target, resumption ? 'RESUMPTION' : 'DISPATCH');
+    return this.result(ctx, predecessor, resumption ? 'StationTaskResumptionAuthorized' : 'StationTaskDispatched');
+  }
   private async operation(ctx: ProductionContext): Promise<CommandDecision> {
     const c = ctx.request.command;
     await this.authorize(ctx, c === 'RecordStationReferral' ? 'ACT-PLAN' : 'ACT-OP');
     const initial = await this.store.operation(ctx, ctx.request.target.id);
     if (!initial) reject('GUARD_ACTOR', 'Operation unavailable');
     const order = await this.lock(ctx, await this.order(ctx, initial.productionOrderId));
-    if (order.branches)
+    if (order.branches && c !== 'RecordStationEntry')
       reject('GUARD_STATE', 'Independent branches require approved workstation instructions');
     const value = await this.store.operation(ctx, initial.id);
     if (!value || !order.route.some((row) => row.id === value.id))
       reject('GUARD_STATE', 'Operation is not in current route');
+    if (ctx.actor.actorRole === 'ACT-OP' && this.policy.canOperateStation)
+      await this.authorizeStation(ctx, value);
     const operations = await this.store.operations(ctx, order.id);
+    if (c !== 'RecordStationReferral') await this.requireDispatch(ctx, order, value, operations);
     if (['RecordStationEntry', 'RecordStationReferral', 'DeclareStationCompletion'].includes(c)) {
       if (
         !['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state) ||
@@ -1172,6 +1218,7 @@ export class ProductionService {
       )
     )
       reject('GUARD_STATE', 'Prior workstation result must be completed first');
+    if (role === 'ACT-OP') await this.requireDispatch(ctx, order, op, operations);
     if (event?.kind === 'BLOCKED')
       reject('GUARD_STATE', 'Blocked instruction requires Production Planning resolution');
     if (command === 'BlockStationInstruction') {

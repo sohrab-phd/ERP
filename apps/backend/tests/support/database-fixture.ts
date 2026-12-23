@@ -100,11 +100,11 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     );
     await owner.query(`GRANT SELECT,INSERT ON identity.security_event TO ${quotedRole}`);
     await owner.query(
-      'TRUNCATE production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
+      'TRUNCATE production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
     );
     await owner.query(`GRANT USAGE ON SCHEMA production TO ${quotedRole}`);
     await owner.query(
-      `GRANT SELECT,INSERT ON production.station_instruction,production.station_event TO ${quotedRole}`,
+      `GRANT SELECT,INSERT ON production.task_dispatch,production.station_instruction,production.station_event TO ${quotedRole}`,
     );
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON production.production_order,production.operation,production.allocation TO ${quotedRole}`,

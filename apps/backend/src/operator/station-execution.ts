@@ -23,6 +23,7 @@ interface Work {
   state: string;
   orderState: string;
   predecessorComplete: boolean;
+  dispatchAuthorized: boolean;
   instruction?: StationInstruction;
   block?: StationBlock;
   blocked?: boolean;
@@ -36,6 +37,7 @@ interface Operation {
   branchId?: string;
   state: string;
   predecessorComplete: boolean;
+  dispatchAuthorized: boolean;
   instruction?: StationInstruction;
   block?: StationBlock;
   blocked?: boolean;
@@ -236,13 +238,15 @@ export function createExecution(deps: ExecutionDependencies) {
   function operationStatus(
     row: Pick<
       Work,
-      'state' | 'block' | 'blocked' | 'instruction' | 'predecessorComplete' | 'inputReady'
+      'state' | 'block' | 'blocked' | 'instruction' | 'predecessorComplete' | 'inputReady' | 'dispatchAuthorized'
     >,
   ) {
     if (row.blocked || row.block) return 'نیازمند بررسی';
+    if (row.state === 'IN_PROGRESS' && !row.dispatchAuthorized) return 'در انتظار اجازه ادامه مدیر تولید';
     if (row.state === 'PLANNED') {
       if (!row.instruction) return 'در انتظار دستور کار';
       if (!row.predecessorComplete) return 'در انتظار ایستگاه پیشین';
+      if (!row.dispatchAuthorized) return 'در انتظار اعزام مدیر تولید';
       if (row.inputReady === false) return 'در انتظار مادهٔ مجاز';
       return 'در انتظار شروع';
     }
@@ -420,14 +424,14 @@ export function createExecution(deps: ExecutionDependencies) {
       if (category === 'done') return row.state === 'COMPLETED';
       if (category === 'blocked') return !!row.block || row.blocked;
       if (category === 'waiting')
-        return !row.instruction || !row.predecessorComplete || row.inputReady === false;
-      if (category === 'active') return row.state === 'IN_PROGRESS' && !row.block && !row.blocked;
+        return !row.instruction || !row.predecessorComplete || !row.dispatchAuthorized || row.inputReady === false;
+      if (category === 'active') return row.state === 'IN_PROGRESS' && row.dispatchAuthorized && !row.block && !row.blocked;
       return (
         row.state === 'PLANNED' &&
         !!row.instruction &&
         !row.block &&
         !row.blocked &&
-        row.predecessorComplete &&
+        row.predecessorComplete && row.dispatchAuthorized &&
         row.inputReady !== false
       );
     });
@@ -661,10 +665,11 @@ export function createExecution(deps: ExecutionDependencies) {
       const enabled =
         instruction &&
         !op.block &&
-        op.predecessorComplete &&
+        op.predecessorComplete && op.dispatchAuthorized &&
         materials.length > 0 &&
         ['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(detail.order.state);
       if (!op.predecessorComplete) body.append(node('p', 'تکمیل معتبر ایستگاه پیشین لازم است.'));
+      else if (!op.dispatchAuthorized) body.append(node('p', 'اعزام مدیر تولید برای این کار لازم است.'));
       if (op.state === 'PLANNED' && enabled)
         operatorActions.append(
           button(
@@ -686,7 +691,7 @@ export function createExecution(deps: ExecutionDependencies) {
             true,
           ),
         );
-      if (instruction && op.state !== 'COMPLETED' && !op.block) {
+      if (instruction && op.state !== 'COMPLETED' && !op.block && op.dispatchAuthorized) {
         const reject = button(
           op.state === 'PLANNED' ? 'رد دستور' : 'اعلام عدم امکان تکمیل',
           'p5b-block',
@@ -700,7 +705,7 @@ export function createExecution(deps: ExecutionDependencies) {
         operatorActions.append(
           node(
             'p',
-            'دستور انجام شد. ایستگاه بعدی پس از بررسی پیش‌نیازها در کارتابل مسئول آن در دسترس است.',
+            'تکمیل کار به مدیر تولید گزارش شد. کار بعدی پس از اعزام مدیر و بررسی پیش‌نیازها در دسترس خواهد بود.',
           ),
         );
     } else {
@@ -743,7 +748,7 @@ export function createExecution(deps: ExecutionDependencies) {
             ? 'completed'
             : row.blocked
               ? 'blocked'
-              : row.state === 'IN_PROGRESS' || row.predecessorComplete
+              : row.state === 'IN_PROGRESS' || (row.predecessorComplete && row.dispatchAuthorized)
                 ? 'current'
                 : 'upcoming',
         );
@@ -1181,7 +1186,7 @@ export function createExecution(deps: ExecutionDependencies) {
       node(
         'p',
         command === 'ConfirmStationInstruction'
-          ? 'نتیجهٔ این ایستگاه ثبت و کار بعدی مجاز فعال می‌شود. وزن‌های ثبت‌شده مبنای مصرف، محصول و باقیمانده خواهند بود.'
+          ? 'نتیجهٔ این کار ثبت و به مدیر تولید گزارش می‌شود. وزن‌های ثبت‌شده مبنای مصرف، محصول و باقیمانده خواهند بود.'
           : command === 'CloseProductionOrder'
             ? 'دستور تولید بسته می‌شود و امکان ثبت عملیات جدید برای آن وجود نخواهد داشت. این اقدام ارسال کالا نیست.'
             : 'پایان اجرای همهٔ ایستگاه‌ها برای بازبینی نهایی مدیر ثبت می‌شود.',
@@ -1218,7 +1223,9 @@ export function createExecution(deps: ExecutionDependencies) {
         outputPieces = '';
         if (orderId && operationId) await loadDetail(orderId, operationId);
         else await queue();
-        note('عملیات با تأیید سرور ثبت شد.');
+        note(command === 'ConfirmStationInstruction'
+          ? 'تکمیل کار ثبت و به مدیر تولید گزارش شد.'
+          : 'عملیات با تأیید سرور ثبت شد.');
       } else
         note(
           outcome === 'uncertain'

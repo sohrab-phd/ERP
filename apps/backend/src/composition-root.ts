@@ -1837,8 +1837,9 @@ export function compose(config: Readonly<Config>) {
     (ctx, id) => planningBrowserReads.materialReadAllowed(ctx, id),
     config.browser?.receivingLocation,
   );
+  const planningReadStore = new PostgresProductionReadStore();
   const planningBrowserReads: ProductionBrowserReads = new ProductionBrowserReads(
-    new PostgresProductionReadStore(),
+    planningReadStore,
     {
       demand: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'order', id),
       orderSummary: (ctx, id) => sales.planningRead(planningSalesContext(ctx, id), 'reference', id),
@@ -1878,7 +1879,7 @@ export function compose(config: Readonly<Config>) {
   ) => {
     const input = parseProductionRead(kind, raw),
       roster = kind === 'customers/query',
-      workQueue = kind === 'demand/query' && customerId === undefined;
+      workQueue = (kind === 'demand/query' || kind === 'dispatches/query') && customerId === undefined;
     if ((roster && customerId !== undefined) || (!roster && !workQueue && !validUuid(customerId)))
       throw new ProductionReadError(400, 'invalid');
     const binding = planningCursors.binding({
@@ -1912,6 +1913,19 @@ export function compose(config: Readonly<Config>) {
         );
         freshCustomers = candidates.map((r) => r.customerId);
         result = candidates;
+      } else if (kind === 'dispatches/query') {
+        const rows = await planningReadStore.pendingDispatches(principal, tx.context, cursor.afterId, input.limit + 1);
+        freshCustomers = [...new Set(rows.map((row) => row.customerId))];
+        const dispatchRows = [];
+        for (const { salesOrderId, ...row } of rows) {
+          const member = await identity.planningContext(principal, row.customerId, signal, tx.context);
+          planningReadAdmissions.set(tx.context, member);
+          const reference = await sales.planningRead(planningSalesContext({ actor: member, transaction: tx.context }, salesOrderId), 'reference', salesOrderId) as { customerId: string; orderId: string; orderNumber?: string } | undefined;
+          if (!reference || reference.customerId !== row.customerId || reference.orderId !== salesOrderId)
+            throw new ProductionReadError(503, 'unavailable');
+          dispatchRows.push({ ...row, ...(reference.orderNumber ? { orderNumber: reference.orderNumber } : {}) });
+        }
+        result = dispatchRows;
       } else if (workQueue) {
         const rows: Awaited<ReturnType<ProductionBrowserReads['demandSummaries']>> = [];
         const customers = new Set<string>();
