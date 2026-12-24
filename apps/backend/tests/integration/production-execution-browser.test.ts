@@ -27,6 +27,26 @@ void test('personal station instructions complete a fully measured 110 kg route 
       await punch.login();
       await angle.login();
       await manager.login();
+      for (const [station, username] of [
+        ['PUNCH', 'sales.' + mesAccounts[0]],
+        ['ANGLE_SHEAR', 'sales.' + mesAccounts[2]],
+      ] as const) {
+        const accountId = (
+          await db.owner.query<{ account_id: string }>(
+            'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+            [installation, username],
+          )
+        ).rows[0]!.account_id;
+        const assigned = await manager.call(
+          '/production/v1/commands',
+          productionCommand('SetStationResponsibility', randomUUID(), {
+            station,
+            operatorAccountId: accountId,
+            expectedAssignmentId: null,
+          }),
+        );
+        assert.equal(assigned.status, 200);
+      }
       async function execute(
         client: typeof punch,
         role: string,
@@ -54,6 +74,39 @@ void test('personal station instructions complete a fully measured 110 kg route 
       );
       assert.equal(duplicate.status, 422);
       await execute(punch, 'ACT-OP', 'ConfirmStationInstruction', first.id, { revision: 1 });
+      const beforeDispatch = await angle.call(
+        '/production-execution/v1/commands',
+        productionCommand('ConfirmStationInstruction', last.id, {
+          revision: 1,
+          inputs: [{ unitId: f.source.unitId, kg: '110' }],
+          output: { kg: '110' },
+        }),
+        h.people.customerId,
+        { 'x-erp-execution-role': 'ACT-OP' },
+      );
+      assert.equal(beforeDispatch.status, 422);
+      assert.equal(
+        planningObject(planningObject(await beforeDispatch.json()).result).family,
+        'GUARD_STATE',
+      );
+      assert.equal(
+        (
+          await db.owner.query<{ state: string }>(
+            'SELECT state FROM production.operation WHERE operation_id=$1',
+            [last.id],
+          )
+        ).rows[0]?.state,
+        'PLANNED',
+      );
+      const dispatch = await manager.call(
+        '/production/v1/commands',
+        productionCommand('DispatchStationTask', first.id, {
+          nextOperationId: last.id,
+          expectedRouteVersion: 1,
+        }),
+        h.people.customerId,
+      );
+      assert.equal(dispatch.status, 200);
       await execute(angle, 'ACT-OP', 'ConfirmStationInstruction', last.id, {
         revision: 1,
         inputs: [{ unitId: f.source.unitId, kg: '110' }],
@@ -112,6 +165,17 @@ void test('execution binds cursors to the station/customer/role context and revo
         second = await h.released(['PUNCH'], 'MES-CURSOR-B');
       const client = h.client('sales.' + mesAccounts[0]);
       const self = await client.login();
+      const manager = h.client();
+      await manager.login();
+      const assigned = await manager.call(
+        '/production/v1/commands',
+        productionCommand('SetStationResponsibility', randomUUID(), {
+          station: 'PUNCH',
+          operatorAccountId: self.accountId,
+          expectedAssignmentId: null,
+        }),
+      );
+      assert.equal(assigned.status, 200);
       const call = (
         suffix: string,
         input: unknown = {},
@@ -141,7 +205,7 @@ void test('execution binds cursors to the station/customer/role context and revo
             h.people.otherCustomerId,
           )
         ).status,
-        403,
+        404,
       );
       assert.equal(
         (await call('work/detail', { productionOrderId: randomUUID(), operationId: randomUUID() }))

@@ -146,8 +146,27 @@ export interface ProductionFact {
   occurredAt?: string;
 }
 export interface ProductionStore {
-  hasTaskDispatch?(ctx: ProductionContext, order: ProductionOrder, predecessor: ProductionOperation, target: ProductionOperation): Promise<boolean>;
-  saveTaskDispatch?(ctx: ProductionContext, order: ProductionOrder, predecessor: ProductionOperation, target: ProductionOperation, kind: 'DISPATCH' | 'RESUMPTION'): Promise<void>;
+  manageStationResponsibility?(ctx: ProductionContext): Promise<{
+    assignmentId: string;
+    station: string;
+    accountId: string;
+    assignedAt: string;
+    endedAt?: string;
+  }>;
+  holdsStationResponsibility?(ctx: ProductionContext, station: Station): Promise<boolean>;
+  hasTaskDispatch?(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    predecessor: ProductionOperation,
+    target: ProductionOperation,
+  ): Promise<boolean>;
+  saveTaskDispatch?(
+    ctx: ProductionContext,
+    order: ProductionOrder,
+    predecessor: ProductionOperation,
+    target: ProductionOperation,
+    kind: 'DISPATCH' | 'RESUMPTION',
+  ): Promise<void>;
   stationInstruction?(
     ctx: ProductionContext,
     operation: ProductionOperation,

@@ -1,6 +1,26 @@
 # Role-based workspace UI architecture
 
-UAT-09 dispatch correction is Owner-accepted within its verified scope, not yet deployed: operator
+## Owner-approved operational station responsibility (UAT-10)
+
+Administrator station grants define eligibility. The Production Manager defines
+the persistent current operational station; each station has at most one
+responsible operator and each operator at most one station. Operators do not
+select that station. Tasks stay station-owned, independent of login state.
+Session presence is an observation, never physical presence or a responsibility
+lease. Routine changes involving in-progress tasks are rejected; security
+revocation and deactivation remain immediately effective. Scheduling, shifts,
+automatic takeover and specialized mid-operation handover are excluded.
+Employee-specific task assignment is not required. Implementation and evidence
+are recorded in [UAT-10](../uat/UAT-10-GENERAL-OPERATOR.md). The manager now has a
+dedicated station-management page and real compact summary; the operator opens
+the assigned station automatically and receives manager guidance if unassigned.
+Actual isolated Chromium verified assignment, task completion to the pending
+dispatch queue, end-assignment and no-assignment feedback. Independent review is
+pending; migration 0037 is not deployed. The Owner accepted the implementation
+within its verified scope; disposable historical tasks require no recovery mechanism.
+
+UAT-09 dispatch correction is Owner-accepted within its verified scope; migration
+0036 was applied to development before UAT-10. Operator
 task completion remains explicit and the manager workspace has a task-specific
 pending-dispatch view. Its legacy completion fallback passed a focused owner-command
 test; maximum-page performance benchmarking is deferred. Installation isolation

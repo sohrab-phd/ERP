@@ -24,6 +24,7 @@ const kinds: readonly ProductionReadKind[] = [
   'orders/query',
   'orders/detail',
   'dispatches/query',
+  'stations/query',
   'materials/query',
 ];
 const commands = [
@@ -39,6 +40,8 @@ const commands = [
   'RecordStationReferral',
   'DispatchStationTask',
   'AuthorizeStationTaskResumption',
+  'SetStationResponsibility',
+  'EndStationResponsibility',
   'ResolveSalesOrderReview',
   'RejectPlanningOrder',
 ];
@@ -142,9 +145,17 @@ export function createProductionBrowserHandler(ports: {
         respond(response, 405, { error: 'method-not-allowed' });
         return;
       }
-      if (kind === 'customers/query' || kind === 'dispatches/query') {
+      if (
+        kind === 'customers/query' ||
+        kind === 'dispatches/query' ||
+        kind === 'stations/query' ||
+        (kind === 'commands' && request.headers['x-customer-id'] === undefined)
+      ) {
         if (request.headers['x-customer-id'] !== undefined) throw new IdentityError('forbidden');
-      } else if ((kind !== 'demand/query' && kind !== 'dispatches/query') || request.headers['x-customer-id'] !== undefined) {
+      } else if (
+        (kind !== 'demand/query' && kind !== 'dispatches/query') ||
+        request.headers['x-customer-id'] !== undefined
+      ) {
         if (!uniqueHeader(request, 'x-customer-id') || !validUuid(request.headers['x-customer-id']))
           throw new IdentityError('forbidden');
         customer = request.headers['x-customer-id'];
@@ -162,11 +173,18 @@ export function createProductionBrowserHandler(ports: {
         const input = await requestJson(request);
         if (typeof input.command !== 'string' || !commands.includes(input.command))
           throw new IdentityError('invalid');
-        const actor = await ports.identity.planningContext(principal, customer!, controller.signal);
+        const stationCommand = ['SetStationResponsibility', 'EndStationResponsibility'].includes(
+          input.command,
+        );
+        if (!customer && !stationCommand) throw new IdentityError('forbidden');
+        if (stationCommand && customer) throw new IdentityError('forbidden');
+        const actor = stationCommand
+          ? await ports.identity.context(sessionToken(request), 'ACT-PLAN')
+          : await ports.identity.planningContext(principal, customer!, controller.signal);
         const result = await ports.command(JSON.stringify(input), actor);
         await ports.identity.authorizePlanningReader(
           principal,
-          [customer!],
+          customer ? [customer] : [],
           undefined,
           controller.signal,
         );

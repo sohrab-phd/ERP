@@ -15,9 +15,10 @@ import { browserRequest, uniqueHeader } from './browser-session.js';
 import { requestJson, sessionToken } from './identity-http.js';
 import { respond } from './http-errors.js';
 
-export type ExecutionBrowserReadKind = ExecutionReadKind | 'customers/query';
+export type ExecutionBrowserReadKind = ExecutionReadKind | 'customers/query' | 'current-station';
 const kinds: readonly ExecutionBrowserReadKind[] = [
   'customers/query',
+  'current-station',
   'work/query',
   'work/detail',
   'materials/query',
@@ -136,6 +137,7 @@ export function createProductionExecutionBrowserHandler(ports: {
       }
       if (
         kind === 'customers/query' ||
+        kind === 'current-station' ||
         (kind === 'work/query' && request.headers['x-customer-id'] === undefined)
       ) {
         if (request.headers['x-customer-id'] !== undefined) throw new IdentityError('forbidden');

@@ -13,6 +13,19 @@ supersedes: null
 
 # Implementation capability backlog
 
+UAT-10 Owner decision: persistent operational station responsibility is controlled
+by the Production Manager within administrator-granted station eligibility, unique
+per operator and station. Tasks remain station-owned; individual task assignment
+is not required. Routine in-progress reassignment is rejected, with security
+revocation immediately effective. This supersedes older station-filter-only UI
+assumptions for the affected workflow; it does not authorize scheduling or handover.
+See [station responsibility architecture](ROLE_WORKSPACE_UI_ARCHITECTURE.md).
+Implementation and focused PostgreSQL/Chromium evidence are recorded in
+[UAT-10](../uat/UAT-10-GENERAL-OPERATOR.md); migration 0037 is not deployed.
+Independent review and development reset/deployment remain open; the Owner accepted
+the implementation within its verified scope and requires no historical recovery mechanism.
+Do not treat this partial verification as acceptance of UAT-06–08 or unrestricted UAT-09/10.
+
 ## Post-demo continuation — 2026-12-02
 
 The Owner confirms demo completion and authorizes P5c implementation under the

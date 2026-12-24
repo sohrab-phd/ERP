@@ -18,11 +18,40 @@ const scope = (c: ExecutionReadContext) => [
 ];
 /** Production-owned SELECTs. Filtering is applied before bounded keyset paging. */
 export class PostgresProductionExecutionReadStore implements ExecutionReadStore {
+  async currentStation(
+    principal: { installationId: string; authorityScopeId: string; accountId: string },
+    tx: TransactionContext,
+  ) {
+    return (
+      await transactionClient(tx).query<{
+        station: string;
+        assignmentId: string;
+        assignedAt: Date;
+      }>(
+        `SELECT r.station,r.assignment_id AS "assignmentId",r.assigned_at AS "assignedAt" FROM production.station_responsibility r JOIN identity.account a USING(installation_id,account_id) JOIN identity.role_grant g USING(installation_id,account_id) JOIN identity.operator_station_grant sg USING(installation_id,account_id) WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.account_id=$3 AND r.ended_at IS NULL AND g.authority_scope_id=$2 AND g.actor_role='ACT-OP' AND g.customer_scope='' AND sg.authority_scope_id=$2 AND sg.station_key=r.station AND a.enabled AND NOT a.locked AND NOT a.enrollment_pending AND NOT a.password_change_required`,
+        [principal.installationId, principal.authorityScopeId, principal.accountId],
+      )
+    ).rows[0];
+  }
+  async operationalStations(ctx: ExecutionReadContext) {
+    return (
+      await transactionClient(ctx.transaction).query<{ station: string }>(
+        `SELECT r.station FROM production.station_responsibility r JOIN identity.account a USING(installation_id,account_id) JOIN identity.operator_station_grant sg USING(installation_id,account_id) WHERE r.installation_id=$1 AND r.authority_scope=$2 AND a.person_id::text=$3 AND r.ended_at IS NULL AND sg.authority_scope_id=$2 AND sg.station_key=r.station AND a.enabled AND NOT a.locked`,
+        [ctx.actor.installationId, ctx.actor.authorityScopeId, ctx.actor.principal.subject],
+      )
+    ).rows.map((r) => r.station);
+  }
   async dispatches(ctx: ExecutionReadContext, orderId: string, routeVersion: number) {
-    return (await transactionClient(ctx.transaction).query<{ targetId: string; predecessorId: string; branchId: string | null }>(
-      'SELECT target_id AS "targetId",predecessor_id AS "predecessorId",branch_id AS "branchId" FROM production.task_dispatch WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND route_version=$5',
-      [...scope(ctx), orderId, routeVersion],
-    )).rows;
+    return (
+      await transactionClient(ctx.transaction).query<{
+        targetId: string;
+        predecessorId: string;
+        branchId: string | null;
+      }>(
+        'SELECT target_id AS "targetId",predecessor_id AS "predecessorId",branch_id AS "branchId" FROM production.task_dispatch WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND route_version=$5',
+        [...scope(ctx), orderId, routeVersion],
+      )
+    ).rows;
   }
   async stationEvidence(
     ctx: ExecutionReadContext,
@@ -142,7 +171,7 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
          AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND s.last_seen_at>clock_timestamp()-interval '30 minutes'))
        AND ($9<>'ACT-OP' OR ($3::uuid IS NOT NULL AND op.record->>'station'=ANY($10::text[])) OR ($3::uuid IS NULL AND EXISTS(
          SELECT 1 FROM identity.operator_station_grant sg WHERE sg.installation_id=p.installation_id AND sg.authority_scope_id=p.authority_scope
-         AND sg.account_id=$11 AND sg.station_key=op.record->>'station')))
+         AND sg.account_id=$11 AND sg.station_key=op.record->>'station' AND EXISTS (SELECT 1 FROM production.station_responsibility r WHERE r.installation_id=p.installation_id AND r.authority_scope=p.authority_scope AND r.account_id=$11 AND r.station=sg.station_key AND r.ended_at IS NULL))))
        AND (p.state IN('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED','COMPLETED') OR ($9='ACT-PLAN' AND p.state='CLOSED'))
        AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',op.operation_id::text,'station',op.record->>'station'))
        AND ($4::text IS NULL OR op.record->>'station'=$4) AND ($5::text IS NULL OR op.state=$5) AND ($6::uuid IS NULL OR p.order_id=$6)

@@ -33,6 +33,8 @@ export type PlanningCommand =
   | 'RecordStationReferral'
   | 'DispatchStationTask'
   | 'AuthorizeStationTaskResumption'
+  | 'SetStationResponsibility'
+  | 'EndStationResponsibility'
   | 'RejectPlanningOrder'
   | 'ResolveSalesOrderReview';
 const commandTargets: Record<PlanningCommand, string> = {
@@ -48,6 +50,8 @@ const commandTargets: Record<PlanningCommand, string> = {
   RecordStationReferral: 'production-operation',
   DispatchStationTask: 'production-operation',
   AuthorizeStationTaskResumption: 'production-operation',
+  SetStationResponsibility: 'station-assignment',
+  EndStationResponsibility: 'station-assignment',
   RejectPlanningOrder: 'sales-order',
   ResolveSalesOrderReview: 'sales-order',
 };
@@ -94,6 +98,16 @@ export function validProductionBody(serialized: string): boolean {
     )
       return false;
     const p = b.payload;
+    if (b.command === 'EndStationResponsibility') return fields(p, '');
+    if (b.command === 'SetStationResponsibility')
+      return (
+        fields(p, 'expectedAssignmentId,operatorAccountId,station') &&
+        productionStations.includes(p.station as PlanningStation) &&
+        typeof p.operatorAccountId === 'string' &&
+        uuid.test(p.operatorAccountId) &&
+        (p.expectedAssignmentId === null ||
+          (typeof p.expectedAssignmentId === 'string' && uuid.test(p.expectedAssignmentId)))
+      );
     if (b.command === 'SetStationInstruction')
       return (
         fields(p, 'expectedRevision,instruction') &&
@@ -184,8 +198,12 @@ export function validProductionBody(serialized: string): boolean {
     if (b.command === 'RecordStationReferral')
       return fields(p, 'nextOperationId') && ids('nextOperationId');
     if (b.command === 'DispatchStationTask' || b.command === 'AuthorizeStationTaskResumption')
-      return fields(p, 'expectedRouteVersion,nextOperationId') && ids('nextOperationId') &&
-        Number.isSafeInteger(p.expectedRouteVersion) && (p.expectedRouteVersion as number) >= 0;
+      return (
+        fields(p, 'expectedRouteVersion,nextOperationId') &&
+        ids('nextOperationId') &&
+        Number.isSafeInteger(p.expectedRouteVersion) &&
+        (p.expectedRouteVersion as number) >= 0
+      );
     if (b.command === 'RejectPlanningOrder')
       return (
         fields(p, 'reason') && typeof p.reason === 'string' && validSalesReviewReason(p.reason)
@@ -464,6 +482,8 @@ const actionNames: Record<PlanningCommand, string> = {
   RecordStationReferral: 'ثبت ارجاع مدیریتی',
   DispatchStationTask: 'اعزام کار به ایستگاه بعدی',
   AuthorizeStationTaskResumption: 'اجازه ادامه کار در حال اجرا',
+  SetStationResponsibility: 'تعیین مسئول ایستگاه',
+  EndStationResponsibility: 'پایان مسئولیت ایستگاه',
   RejectPlanningOrder: 'رد سفارش',
   ResolveSalesOrderReview: 'ثبت نتیجه امکان‌سنجی فروش',
 };
@@ -479,6 +499,7 @@ type PlanningPage =
   | 'released'
   | 'execution'
   | 'dispatches'
+  | 'stations'
   | 'history'
   | 'demand'
   | 'route'
@@ -662,7 +683,10 @@ export function createProduction(deps: ProductionDependencies) {
       reply = await deps.api<Reply<T>>(
         '/production/v1/' + suffix,
         body,
-        suffix === 'customers/query' || suffix === 'dispatches/query' || (suffix === 'demand/query' && !filterIncoming)
+        suffix === 'customers/query' ||
+          suffix === 'dispatches/query' ||
+          suffix === 'stations/query' ||
+          (suffix === 'demand/query' && !filterIncoming)
           ? undefined
           : c,
         controller.signal,
@@ -768,7 +792,14 @@ export function createProduction(deps: ProductionDependencies) {
             : 'آماده‌سازی و ارجاع به تولید';
     customers.hidden = next !== 'customers';
     demands.hidden = next !== 'demands' && next !== 'history';
-    documents.hidden = !['planning', 'released', 'execution', 'history', 'dispatches'].includes(next);
+    documents.hidden = ![
+      'planning',
+      'released',
+      'execution',
+      'history',
+      'dispatches',
+      'stations',
+    ].includes(next);
     demandRegion.hidden = next !== 'demand';
     detailRegion.hidden = stage < 1;
     materialRegion.hidden = next !== 'material';
@@ -821,6 +852,7 @@ export function createProduction(deps: ProductionDependencies) {
         ['planning', 'در حال برنامه‌ریزی'],
         ['execution', 'در حال تولید'],
         ['dispatches', 'در انتظار اعزام'],
+        ['stations', 'مدیریت ایستگاه‌ها'],
         ['history', 'سوابق سفارش‌ها'],
       ] as const) {
         const tab = button(label, 'p5a-tab-' + id, () => openWorkbench(id));
@@ -863,6 +895,23 @@ export function createProduction(deps: ProductionDependencies) {
         } else entry.append(node('span', label));
         stepper.append(entry);
       }
+    if (workbench && next !== 'stations') void stationSummary(next);
+  }
+  async function stationSummary(view: PlanningPage) {
+    const summary = node('p', 'در حال دریافت وضعیت ایستگاه‌ها…');
+    stateHeader.append(summary);
+    try {
+      const response = await read<Page<{ assignmentId?: string; pendingTaskCount: number }>>(
+        'stations/query',
+        { limit: 25 },
+      );
+      if (page !== view) return;
+      summary.textContent = `مسئول فعال: ${response.data.items.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه · کارهای در انتظار: ${response.data.items.reduce((n, r) => n + r.pendingTaskCount, 0).toLocaleString('fa-IR')}`;
+    } catch {
+      if (page === view)
+        summary.textContent =
+          'وضعیت ایستگاه‌ها در دسترس نیست؛ مدیریت ایستگاه‌ها را تازه‌سازی کنید.';
+    }
   }
   function preparationReady() {
     if (
@@ -924,11 +973,13 @@ export function createProduction(deps: ProductionDependencies) {
     detailRegion.focus();
     if (id === 'material') await loadMaterials();
   }
-  async function openWorkbench(id: 'demands' | 'planning' | 'released' | 'execution' | 'history' | 'dispatches') {
+  async function openWorkbench(
+    id: 'demands' | 'planning' | 'released' | 'execution' | 'history' | 'dispatches' | 'stations',
+  ) {
     if (!leaveEdits()) return;
     fenceReads();
     if (id === 'history') filterIncoming = true;
-    if (id !== 'demands' && id !== 'dispatches' && !customer) {
+    if (id !== 'demands' && id !== 'dispatches' && id !== 'stations' && !customer) {
       nextScopePage = id;
       showPage('customers');
       await loadCustomers();
@@ -937,6 +988,7 @@ export function createProduction(deps: ProductionDependencies) {
     showPage(id);
     if (id === 'demands') await loadDemand();
     else if (id === 'dispatches') await loadDispatches();
+    else if (id === 'stations') await loadStations();
     else if (id === 'history') {
       await loadDemand(undefined, undefined, true);
       await loadOrders(undefined, undefined, undefined, 'history');
@@ -1676,17 +1728,174 @@ export function createProduction(deps: ProductionDependencies) {
     area.append(create);
     demandRegion.append(area);
   }
+  async function loadStations() {
+    type StationRow = {
+      station: PlanningStation;
+      assignmentId?: string;
+      operatorUsername?: string;
+      operatorDisplayName?: string;
+      assignedAt?: string;
+      observedSessionActive: boolean;
+      stationEntryAt?: string;
+      pendingTaskCount: number;
+      eligibleOperators: { accountId: string; username: string; displayName?: string }[];
+    };
+    documents.replaceChildren(node('h3', 'مدیریت مسئولیت ایستگاه‌ها'));
+    const reply = await read<Page<StationRow>>('stations/query', { limit: 25 });
+    const summary = node(
+      'p',
+      `${reply.data.items.length.toLocaleString('fa-IR')} ایستگاه · ${reply.data.items.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه دارای مسئول`,
+    );
+    documents.append(
+      summary,
+      node('p', 'نشست فعال فقط وضعیت ورود به سامانه است و حضور فیزیکی را تأیید نمی‌کند.'),
+    );
+    for (const row of reply.data.items) {
+      const card = node('article');
+      card.className = 'planning-row';
+      card.append(
+        node('h4', stationNames[row.station]),
+        node(
+          'p',
+          row.assignmentId
+            ? `مسئول: ${row.operatorDisplayName || row.operatorUsername}`
+            : 'بدون مسئول',
+        ),
+      );
+      card.append(
+        node(
+          'p',
+          !row.assignmentId
+            ? 'تعیین مسئول لازم است'
+            : row.observedSessionActive
+              ? 'نشست فعال در سامانه'
+              : 'مسئول تعیین‌شده؛ بدون نشست فعال',
+        ),
+      );
+      if (row.assignedAt) card.append(node('p', 'زمان تعیین مسئول: ' + localTime(row.assignedAt)));
+      card.append(
+        node(
+          'p',
+          'آخرین ورود ثبت‌شده به ایستگاه: ' +
+            (row.stationEntryAt ? localTime(row.stationEntryAt) : 'ثبت نشده'),
+        ),
+      );
+      card.append(node('p', 'کارهای در انتظار: ' + row.pendingTaskCount.toLocaleString('fa-IR')));
+      const label = node('label', 'اپراتور واجد شرایط'),
+        select = node('select');
+      select.id = 'p5a-station-operator-' + row.station;
+      const empty = node('option', 'انتخاب اپراتور');
+      empty.value = '';
+      select.append(empty);
+      for (const person of row.eligibleOperators) {
+        const option = node('option', person.displayName || person.username);
+        option.value = person.accountId;
+        select.append(option);
+      }
+      label.append(select);
+      card.append(label);
+      const change = button(
+        row.assignmentId ? 'تغییر مسئول' : 'تعیین مسئول',
+        'p5a-station-assign',
+        async () => {
+          if (
+            !select.value ||
+            !window.confirm(
+              `مسئول ایستگاه «${stationNames[row.station]}» تغییر کند؟ تغییر هنگام کار در حال اجرا مجاز نیست.`,
+            )
+          )
+            return;
+          await stationWrite('SetStationResponsibility', crypto.randomUUID(), {
+            station: row.station,
+            operatorAccountId: select.value,
+            expectedAssignmentId: row.assignmentId ?? null,
+          });
+        },
+        true,
+        false,
+        row.station,
+      );
+      select.addEventListener('change', () => {
+        change.dataset.enabled = String(!!select.value);
+        update();
+      });
+      card.append(change);
+      if (row.assignmentId)
+        card.append(
+          button(
+            'پایان مسئولیت',
+            'p5a-station-end',
+            async () => {
+              if (
+                window.confirm('مسئولیت این ایستگاه پایان یابد؟ کارها و سوابق ایستگاه حفظ می‌شوند.')
+              )
+                await stationWrite('EndStationResponsibility', row.assignmentId!, {});
+            },
+            true,
+            true,
+            row.station,
+          ),
+        );
+      if (!row.eligibleOperators.length)
+        card.append(node('p', 'اپراتور واجد شرایط برای انتخاب موجود نیست.'));
+      documents.append(card);
+    }
+  }
+  async function stationWrite(
+    command: 'SetStationResponsibility' | 'EndStationResponsibility',
+    id: string,
+    payload: Record<string, unknown>,
+  ) {
+    if (sending || deps.writeBlocked()) return;
+    sending = true;
+    update();
+    let accepted = false,
+      uncertain = false;
+    try {
+      const result = await deps.api<{ status: string; result?: { outcome: string } }>(
+        '/production/v1/commands',
+        JSON.parse(productionCommandBody(command, id, payload)) as object,
+        undefined,
+        controller.signal,
+      );
+      accepted = result.status === 'completed' && result.result?.outcome === 'accepted';
+    } catch (error) {
+      uncertain = true;
+      note(deps.error(error), true);
+    } finally {
+      sending = false;
+      update();
+    }
+    await loadStations();
+    note(
+      accepted
+        ? 'مسئولیت ایستگاه ثبت شد.'
+        : uncertain
+          ? 'نتیجه درخواست قطعی نیست؛ وضعیت فعلی مسئولیت را بررسی کنید.'
+          : 'ثبت تأیید نشد؛ وضعیت جاری ایستگاه را بررسی کنید.',
+      !accepted,
+    );
+  }
   async function loadDispatches(cursor?: string) {
     type DispatchItem = {
-      id: string; productionOrderId: string; customerId: string; routeVersion: number;
-      branchName?: string; predecessorId: string; predecessorStation: PlanningStation;
-      completedAt: string; destinationStation: PlanningStation;
+      id: string;
+      productionOrderId: string;
+      customerId: string;
+      routeVersion: number;
+      branchName?: string;
+      predecessorId: string;
+      predecessorStation: PlanningStation;
+      completedAt: string;
+      destinationStation: PlanningStation;
       authorizationKind?: 'DISPATCH' | 'RESUMPTION';
-      orderNumber?: string | null; predecessorDescription?: string | null; destinationDescription?: string | null;
+      orderNumber?: string | null;
+      predecessorDescription?: string | null;
+      destinationDescription?: string | null;
     };
     documents.replaceChildren(node('h3', 'کارهای تکمیل‌شده در انتظار اعزام'));
     const result = await read<Page<DispatchItem>>('dispatches/query', {
-      limit: 25, ...(cursor ? { cursor } : {}),
+      limit: 25,
+      ...(cursor ? { cursor } : {}),
     });
     if (!result.data.items.length) documents.append(node('p', 'کاری در انتظار اعزام نیست.'));
     for (const item of result.data.items) {
@@ -1695,24 +1904,55 @@ export function createProduction(deps: ProductionDependencies) {
       card.append(node('strong', item.branchName || 'مسیر تولید'));
       card.append(node('p', 'شماره سفارش: ' + (item.orderNumber || 'در دسترس نیست')));
       card.append(technical('شناسه فنی سفارش تولید', item.productionOrderId));
-      card.append(node('p', 'کار تکمیل‌شده: ' + (stationNames[item.predecessorStation] ?? item.predecessorStation)));
+      card.append(
+        node(
+          'p',
+          'کار تکمیل‌شده: ' + (stationNames[item.predecessorStation] ?? item.predecessorStation),
+        ),
+      );
       if (item.predecessorDescription) card.append(node('p', item.predecessorDescription));
       card.append(node('p', 'زمان تکمیل: ' + localTime(item.completedAt)));
       card.append(node('p', 'کار مقصد: ' + (item.destinationDescription || 'شرح در دسترس نیست')));
-      card.append(node('p', 'ایستگاه مقصد: ' + (stationNames[item.destinationStation] ?? item.destinationStation)));
-      card.append(button(item.authorizationKind === 'RESUMPTION' ? 'بررسی و اجازه ادامه' : 'بررسی و اعزام', 'p5a-dispatch-task', (trigger) => {
-        if (deps.customerChanged(item.customerId) === false) return;
-        customer = { customerId: item.customerId };
-        visibleOrderId = item.productionOrderId;
-        dispatchReview = `${item.branchName || 'مسیر تولید'}: ${stationNames[item.predecessorStation] ?? item.predecessorStation} ← ${stationNames[item.destinationStation] ?? item.destinationStation}`;
-        prepare(item.authorizationKind === 'RESUMPTION' ? 'AuthorizeStationTaskResumption' : 'DispatchStationTask', item.predecessorId, {
-          nextOperationId: item.id, expectedRouteVersion: item.routeVersion,
-        }, trigger);
-      }, true, true, item.id));
+      card.append(
+        node(
+          'p',
+          'ایستگاه مقصد: ' + (stationNames[item.destinationStation] ?? item.destinationStation),
+        ),
+      );
+      card.append(
+        button(
+          item.authorizationKind === 'RESUMPTION' ? 'بررسی و اجازه ادامه' : 'بررسی و اعزام',
+          'p5a-dispatch-task',
+          (trigger) => {
+            if (deps.customerChanged(item.customerId) === false) return;
+            customer = { customerId: item.customerId };
+            visibleOrderId = item.productionOrderId;
+            dispatchReview = `${item.branchName || 'مسیر تولید'}: ${stationNames[item.predecessorStation] ?? item.predecessorStation} ← ${stationNames[item.destinationStation] ?? item.destinationStation}`;
+            return prepare(
+              item.authorizationKind === 'RESUMPTION'
+                ? 'AuthorizeStationTaskResumption'
+                : 'DispatchStationTask',
+              item.predecessorId,
+              {
+                nextOperationId: item.id,
+                expectedRouteVersion: item.routeVersion,
+              },
+              trigger,
+            );
+          },
+          true,
+          true,
+          item.id,
+        ),
+      );
       documents.append(card);
     }
     if (result.data.nextCursor)
-      documents.append(button('صفحه بعد کارهای در انتظار', 'p5a-more-dispatches', () => loadDispatches(result.data.nextCursor)));
+      documents.append(
+        button('صفحه بعد کارهای در انتظار', 'p5a-more-dispatches', () =>
+          loadDispatches(result.data.nextCursor),
+        ),
+      );
   }
   async function loadOrders(
     cursor?: string,
@@ -3188,9 +3428,15 @@ export function createProduction(deps: ProductionDependencies) {
         ),
       );
     if (command === 'DispatchStationTask')
-      confirmRegion.append(node('p', dispatchReview), node('p', 'این کار پس از ثبت اعزام و بررسی شرایط لازم در ایستگاه مقصد قابل اجرا می‌شود.'));
+      confirmRegion.append(
+        node('p', dispatchReview),
+        node('p', 'این کار پس از ثبت اعزام و بررسی شرایط لازم در ایستگاه مقصد قابل اجرا می‌شود.'),
+      );
     if (command === 'AuthorizeStationTaskResumption')
-      confirmRegion.append(node('p', dispatchReview), node('p', 'اجازه ادامه این کار اکنون ثبت می‌شود و زمان اعزام گذشته ایجاد نمی‌شود.'));
+      confirmRegion.append(
+        node('p', dispatchReview),
+        node('p', 'اجازه ادامه این کار اکنون ثبت می‌شود و زمان اعزام گذشته ایجاد نمی‌شود.'),
+      );
     if (command === 'RejectPlanningOrder')
       confirmRegion.append(
         node('p', 'با رد سفارش، شروع تولید مجاز نخواهد بود. دلیل برای فروش ثبت می‌شود.'),
@@ -3333,7 +3579,11 @@ export function createProduction(deps: ProductionDependencies) {
     if (b.command === 'DispatchStationTask' || b.command === 'AuthorizeStationTaskResumption') {
       showPage('dispatches');
       await loadDispatches();
-      note(b.command === 'AuthorizeStationTaskResumption' ? 'اجازه ادامه کار ثبت شد.' : 'اعزام به ایستگاه بعدی ثبت شد.');
+      note(
+        b.command === 'AuthorizeStationTaskResumption'
+          ? 'اجازه ادامه کار ثبت شد.'
+          : 'اعزام به ایستگاه بعدی ثبت شد.',
+      );
       return;
     }
     if (b.command === 'ResolveSalesOrderReview' || b.command === 'RejectPlanningOrder') {

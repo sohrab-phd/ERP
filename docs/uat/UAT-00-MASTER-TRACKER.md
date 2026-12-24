@@ -1,5 +1,22 @@
 # UAT master tracker
 
+UAT-10 deployment preflight: the Owner declared current development database
+contents disposable. Read-only inspection found one in-progress PUNCH operation
+that prevents initial station responsibility, while migration history through
+0036 matches. Backup and dependency-safe cleanup remain outstanding; 0037 was
+not applied. See [UAT-10](UAT-10-GENERAL-OPERATOR.md#development-preflight--revised-owner-data-policy).
+
+UAT-10 remains **BLOCKED** for unrestricted acceptance. The Owner accepted the
+station responsibility implementation within its verified scope, with
+and focused isolated verification completed: seven PostgreSQL cases across the
+affected runs, UI tests with an affected-case rerun, and actual Chromium completion
+to the manager queue without auto-dispatch. Migration 0037 is isolated-only and
+not applied to development. Independent engineering/security/database/QA review
+was unavailable (agent usage limit); the development reset and migration remain
+separate pending work. Disposable historical tasks require no recovery mechanism. Employee-specific task
+assignment is not required. See [UAT-10](UAT-10-GENERAL-OPERATOR.md) for precise
+run results, preserved historical evidence and remaining limits. UAT-06–08 remain blocked.
+
 UAT-09 is **BLOCKED**: focused tests reproduced premature coordination referral
 and successive station execution without manager referral; the Owner accepted the
 dispatch correction within its verified scope, not unrestricted UAT-09. Remaining isolation
@@ -158,7 +175,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 07 Order Change and Cancellation | BLOCKED | PENDING |
 | 08 Material Allocation | BLOCKED | PENDING |
 | 09 Production Planning | BLOCKED | PENDING |
-| 10 General Operator | NOT STARTED | PENDING |
+| 10 General Operator | BLOCKED | PENDING |
 | 11 Punch | NOT STARTED | PENDING |
 | 12 Guillotine | NOT STARTED | PENDING |
 | 13 Angle Cutting | NOT STARTED | PENDING |

@@ -174,6 +174,12 @@ consume is not an independent posting point (OQ-003 / INV-006).
 
 ## Production (`BC-PRODUCTION`)
 
+UAT-10 implements ACT-PLAN `SetStationResponsibility` and
+`EndStationResponsibility`, target `station-assignment`, through the existing
+audited command envelope. They manage persistent operational responsibility within
+administrator station eligibility, not permission grants or employee task ownership.
+See [current contracts and transition limits](../uat/UAT-10-GENERAL-OPERATOR.md#current-implementation-and-verification).
+
 The targeted Planning review adds optional `initialMaterials:[{allocationId,unitId,kg}]`
 (1–16 distinct units) to `DraftProductionOrder`; the single `initialMaterial`
 representation is also accepted, mutually exclusive with the array. Draft creation

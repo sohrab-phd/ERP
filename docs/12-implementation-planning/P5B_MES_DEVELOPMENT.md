@@ -1,5 +1,33 @@
 # Production Execution (MES): development round
 
+## UAT-10 current station responsibility supplement
+
+The [Owner-approved responsibility decision](../00-governance/registers/DECISIONS.md#uat-10--persistent-operational-station-responsibility)
+supersedes older station-filter and customer-specific operator descriptions below.
+Administrator grants define eligibility; persistent manager responsibility selects
+one current station. Tasks stay station-owned. The manager sets/changes/ends
+responsibility; operators cannot choose it. Organizational staff authorization,
+current role/grants/responsibility, installation boundaries and task-specific
+manager dispatch intersect before execution or replay. No automatic successor
+dispatch or employee-specific task assignment exists.
+
+Production owns migration 0037 `station_responsibility`; active uniqueness in both
+directions and immutable historical rows supplement atomic audited owner commands.
+Assignment uses a current-assignment comparison and rejects routine change during
+in-progress execution. Logout does not end responsibility; security revocation
+does block execution. Read projections distinguish authenticated session activity
+from physical presence, and unfinished station tasks persist without an assignee.
+The manager's Station Management and summary and operator's automatically selected
+station use the established Persian RTL tablet shell without new dependencies.
+
+The [UAT-10 report](../uat/UAT-10-GENERAL-OPERATOR.md) owns actual tests, API shapes,
+review limits and deployment prerequisites. Migration 0037 is verified only in
+an isolated representative upgrade and **not applied to development**. No
+responsibility is backfilled. Under the Owner's disposable development-data policy,
+no historical task recovery mechanism is needed; reset and deployment are separate
+future work. UAT-09 resumption authorization is preserved. The Owner accepted this
+implementation within its verified scope; independent review remains unavailable.
+
 ## Targeted Sales registration remediation — 2026-11-28
 
 Authority: the Owner's manual-acceptance corrections for `demo.sales`, from

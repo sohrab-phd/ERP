@@ -351,7 +351,9 @@ export function compose(config: Readonly<Config>) {
     (await identity.isCurrent(ctx.actor, ctx.transaction));
   const productionCurrent = async (ctx: ProductionContext) =>
     ['ACT-PLAN', 'ACT-OP'].includes(ctx.actor.actorRole) &&
-    validUuid(ctx.actor.customerScope) &&
+    (validUuid(ctx.actor.customerScope) ||
+      (ctx.actor.actorRole === 'ACT-PLAN' &&
+        ['SetStationResponsibility', 'EndStationResponsibility'].includes(ctx.request.command))) &&
     ctx.actor.temporary !== true &&
     (await identity.isCurrent(ctx.actor, ctx.transaction));
   const productionStore = new PostgresProductionStore();
@@ -779,11 +781,14 @@ export function compose(config: Readonly<Config>) {
         (actor.actorRole !== productionRole(request.command) &&
           !(request.command === 'CompleteProductionOrder' && actor.actorRole === 'ACT-PLAN')) ||
         actor.temporary === true ||
-        !validUuid(actor.customerScope) ||
+        (!validUuid(actor.customerScope) &&
+          !['SetStationResponsibility', 'EndStationResponsibility'].includes(request.command)) ||
         !validUuid(request.target.id) ||
         request.target.kind !== productionTarget(request.command)
       )
         return false;
+      if (['SetStationResponsibility', 'EndStationResponsibility'].includes(request.command))
+        return actor.actorRole === 'ACT-PLAN';
       if (
         !tx ||
         ['DraftProductionOrder', 'PlanMaterialAllocation', 'AllocateProductionMaterial'].includes(
@@ -796,7 +801,9 @@ export function compose(config: Readonly<Config>) {
         if (request.target.kind !== 'production-operation') return false;
         const operation = await productionStore.operation(ctx, request.target.id);
         return (
-          operation !== undefined && identity.operatorStationAllowed(actor, operation.station, tx)
+          operation !== undefined &&
+          (await identity.operatorStationAllowed(actor, operation.station, tx)) &&
+          (await productionStore.holdsStationResponsibility(ctx, operation.station))
         );
       }
       return (
@@ -809,7 +816,10 @@ export function compose(config: Readonly<Config>) {
     },
     canDisclose: (actor: ExecutionContext, _request: CommandRequest, result: StableResult) =>
       Promise.resolve(
-        result.outcome === 'rejected' || result.data?.customerId === actor.customerScope,
+        result.outcome === 'rejected' ||
+          result.data?.customerId === actor.customerScope ||
+          (actor.actorRole === 'ACT-PLAN' &&
+            ['SetStationResponsibility', 'EndStationResponsibility'].includes(_request.command)),
       ),
   }));
   const ports: ExecutionPorts = {
@@ -1879,7 +1889,9 @@ export function compose(config: Readonly<Config>) {
   ) => {
     const input = parseProductionRead(kind, raw),
       roster = kind === 'customers/query',
-      workQueue = (kind === 'demand/query' || kind === 'dispatches/query') && customerId === undefined;
+      workQueue =
+        (kind === 'demand/query' || kind === 'dispatches/query' || kind === 'stations/query') &&
+        customerId === undefined;
     if ((roster && customerId !== undefined) || (!roster && !workQueue && !validUuid(customerId)))
       throw new ProductionReadError(400, 'invalid');
     const binding = planningCursors.binding({
@@ -1913,17 +1925,40 @@ export function compose(config: Readonly<Config>) {
         );
         freshCustomers = candidates.map((r) => r.customerId);
         result = candidates;
+      } else if (kind === 'stations/query') {
+        result = { items: await planningReadStore.stationResponsibilities(principal, tx.context) };
       } else if (kind === 'dispatches/query') {
-        const rows = await planningReadStore.pendingDispatches(principal, tx.context, cursor.afterId, input.limit + 1);
+        const rows = await planningReadStore.pendingDispatches(
+          principal,
+          tx.context,
+          cursor.afterId,
+          input.limit + 1,
+        );
         freshCustomers = [...new Set(rows.map((row) => row.customerId))];
         const dispatchRows = [];
         for (const { salesOrderId, ...row } of rows) {
-          const member = await identity.planningContext(principal, row.customerId, signal, tx.context);
+          const member = await identity.planningContext(
+            principal,
+            row.customerId,
+            signal,
+            tx.context,
+          );
           planningReadAdmissions.set(tx.context, member);
-          const reference = await sales.planningRead(planningSalesContext({ actor: member, transaction: tx.context }, salesOrderId), 'reference', salesOrderId) as { customerId: string; orderId: string; orderNumber?: string } | undefined;
-          if (!reference || reference.customerId !== row.customerId || reference.orderId !== salesOrderId)
+          const reference = (await sales.planningRead(
+            planningSalesContext({ actor: member, transaction: tx.context }, salesOrderId),
+            'reference',
+            salesOrderId,
+          )) as { customerId: string; orderId: string; orderNumber?: string } | undefined;
+          if (
+            !reference ||
+            reference.customerId !== row.customerId ||
+            reference.orderId !== salesOrderId
+          )
             throw new ProductionReadError(503, 'unavailable');
-          dispatchRows.push({ ...row, ...(reference.orderNumber ? { orderNumber: reference.orderNumber } : {}) });
+          dispatchRows.push({
+            ...row,
+            ...(reference.orderNumber ? { orderNumber: reference.orderNumber } : {}),
+          });
         }
         result = dispatchRows;
       } else if (workQueue) {
@@ -2035,7 +2070,7 @@ export function compose(config: Readonly<Config>) {
       };
     };
     let data: unknown = result;
-    if (kind.endsWith('/query'))
+    if (kind.endsWith('/query') && kind !== 'stations/query')
       data = page(
         result,
         roster
@@ -2089,7 +2124,12 @@ export function compose(config: Readonly<Config>) {
   const executionReads: ExecutionBrowserReads = new ExecutionBrowserReads(
     executionReadStore,
     {
-      operatorStations: (ctx) => identity.operatorStations(ctx.actor, ctx.transaction),
+      operatorStations: async (ctx) => {
+        const permitted = await identity.operatorStations(ctx.actor, ctx.transaction);
+        return (await executionReadStore.operationalStations(ctx)).filter((s) =>
+          permitted.includes(s),
+        );
+      },
       reference: async (ctx, orderId, itemId) => {
         let cache = executionReferences.get(ctx.transaction);
         if (!cache) {
@@ -2139,10 +2179,18 @@ export function compose(config: Readonly<Config>) {
     signal: AbortSignal,
   ) => {
     const roster = kind === 'customers/query';
-    const aggregateWork = kind === 'work/query' && customerId === undefined;
-    const input = roster
-      ? parseProductionRead('customers/query', raw)
-      : parseExecutionRead(kind, raw);
+    const currentStation = kind === 'current-station';
+    const aggregateWork = (kind === 'work/query' || currentStation) && customerId === undefined;
+    if (
+      currentStation &&
+      (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length)
+    )
+      throw new ProductionReadError(400, 'invalid');
+    const input = currentStation
+      ? { limit: 25, filters: {} }
+      : roster
+        ? parseProductionRead('customers/query', raw)
+        : parseExecutionRead(kind, raw);
     if (
       (roster && customerId !== undefined) ||
       (!roster && !aggregateWork && !validUuid(customerId))
@@ -2167,7 +2215,10 @@ export function compose(config: Readonly<Config>) {
     try {
       snapshotAt = (await tx.decisionTime()).toISOString();
       await identity.authorizeExecutionReader(principal, freshCustomers, tx.context, signal);
-      if (roster) {
+      if (currentStation) {
+        if (principal.actorRole !== 'ACT-OP') throw new ProductionReadError(404, 'not-found');
+        result = (await executionReadStore.currentStation(principal, tx.context)) ?? {};
+      } else if (roster) {
         result = await identity.executionCustomers(
           principal,
           cursor.afterId,
@@ -2195,7 +2246,7 @@ export function compose(config: Readonly<Config>) {
           executionAdmissions.set(tx.context, context);
           const allowed =
             principal.actorRole === 'ACT-OP'
-              ? await identity.operatorStations(context, tx.context)
+              ? await executionReadStore.operationalStations(scoped)
               : undefined;
           projected.push(
             ...(await executionReads.projectWork(scoped, [row], input.limit, allowed)),
@@ -2234,6 +2285,25 @@ export function compose(config: Readonly<Config>) {
       executionReads.stationsRead(tx.context),
       signal,
     );
+    if (principal.actorRole === 'ACT-OP') {
+      const fresh = await planningReadTransactions.begin('read-snapshot', signal);
+      try {
+        const assignment = await executionReadStore.currentStation(principal, fresh.context);
+        const seen = executionReads.stationsRead(tx.context);
+        if (
+          seen.some((station) => station !== assignment?.station) ||
+          (currentStation &&
+            (result as { assignmentId?: string })?.assignmentId !== assignment?.assignmentId)
+        )
+          throw new ProductionReadError(404, 'not-found');
+        await fresh.commit();
+      } catch (error) {
+        await fresh.rollback();
+        throw error;
+      } finally {
+        await fresh.release();
+      }
+    }
     signal.throwIfAborted();
     if (failure !== undefined) {
       if (failure instanceof IdentityError || failure instanceof ProductionReadError) throw failure;
@@ -2455,8 +2525,8 @@ export function compose(config: Readonly<Config>) {
           tx.context,
           actor.installationId,
           actor.authorityScopeId,
-          input.afterId as string | undefined,
-          (input.search as string | undefined)?.trim() ?? '',
+          input.afterId,
+          input.search?.trim() ?? '',
         );
         await tx.commit();
       } catch (e) {

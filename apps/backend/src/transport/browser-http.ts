@@ -196,6 +196,7 @@ export function createBrowserHandler(
         handlers.execution !== undefined &&
         [
           '/production-execution/v1/customers/query',
+          '/production-execution/v1/current-station',
           '/production-execution/v1/work/query',
           '/production-execution/v1/work/detail',
           '/production-execution/v1/materials/query',
@@ -208,6 +209,7 @@ export function createBrowserHandler(
           '/production/v1/customers/query',
           '/production/v1/demand/query',
           '/production/v1/dispatches/query',
+          '/production/v1/stations/query',
           '/production/v1/demand/detail',
           '/production/v1/sales-reviews/query',
           '/production/v1/sales-reviews/detail',

@@ -20,6 +20,7 @@ export const productionReadKinds = [
   'orders/query',
   'orders/detail',
   'dispatches/query',
+  'stations/query',
   'materials/query',
 ] as const;
 export type ProductionReadKind = (typeof productionReadKinds)[number];
@@ -399,17 +400,17 @@ export function parseProductionRead(kind: ProductionReadKind, raw: unknown): Pro
     v,
     kind === 'sales-reviews/detail'
       ? ['orderId', 'reviewId']
-      : kind === 'dispatches/query'
+      : kind === 'dispatches/query' || kind === 'stations/query'
         ? ['limit', 'cursor']
-      : kind === 'sales-reviews/query'
-        ? ['limit', 'cursor']
-        : kind === 'demand/detail'
-          ? ['orderId']
-          : kind === 'orders/detail'
-            ? ['productionOrderId', 'limit', 'cursor']
-            : kind === 'materials/query'
-              ? ['productionOrderId', 'orderId', 'limit', 'cursor', 'filters']
-              : ['limit', 'cursor', 'filters'],
+        : kind === 'sales-reviews/query'
+          ? ['limit', 'cursor']
+          : kind === 'demand/detail'
+            ? ['orderId']
+            : kind === 'orders/detail'
+              ? ['productionOrderId', 'limit', 'cursor']
+              : kind === 'materials/query'
+                ? ['productionOrderId', 'orderId', 'limit', 'cursor', 'filters']
+                : ['limit', 'cursor', 'filters'],
   );
   if (v.limit !== undefined) {
     if (![10, 25, 50].includes(v.limit as number)) throw new ProductionReadError(400, 'invalid');

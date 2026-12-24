@@ -11,10 +11,12 @@ import type {
   StationInstructionRevision,
   MaterialAllocation,
   ProductionReferralRead,
+  Station,
 } from '../../modules/production/index.js';
 import { transactionClient } from './transaction.js';
 import type { TransactionContext } from '@navard/shared-kernel';
 import type { PlanningBrowserPrincipal } from '../../modules/identity/index.js';
+import { stations } from '../../modules/production/index.js';
 const scope = (ctx: ProductionReadContext) => [
   ctx.actor.installationId,
   ctx.actor.authorityScopeId,
@@ -22,13 +24,65 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
-  async pendingDispatches(principal: PlanningBrowserPrincipal, tx: TransactionContext, afterId: string | undefined, take: number) {
+  async stationResponsibilities(principal: PlanningBrowserPrincipal, tx: TransactionContext) {
+    const client = transactionClient(tx);
+    const rows = await client.query<{
+      station: Station;
+      assignmentId: string | null;
+      operatorAccountId: string | null;
+      operatorUsername: string | null;
+      operatorDisplayName: string | null;
+      assignedAt: Date | null;
+      observedSessionActive: boolean;
+      stationEntryAt: Date | null;
+      pendingTaskCount: number;
+    }>(
+      `SELECT s.station,r.assignment_id AS "assignmentId",r.account_id AS "operatorAccountId",a.username AS "operatorUsername",a.display_name AS "operatorDisplayName",r.assigned_at AS "assignedAt",
+      EXISTS(SELECT 1 FROM identity.session se WHERE se.installation_id=$1 AND se.account_id=r.account_id AND se.revoked_at IS NULL AND se.expires_at>clock_timestamp() AND se.last_seen_at>clock_timestamp()-interval '30 minutes') AS "observedSessionActive",
+      (SELECT max(f.occurred_at) FROM production.source_fact f JOIN production.operation o ON (o.installation_id,o.authority_scope,o.operation_id)=(f.installation_id,f.authority_scope,f.operation_id) WHERE f.installation_id=$1 AND f.authority_scope=$2 AND f.subject=a.person_id::text AND f.kind='ENTRY' AND o.record->>'station'=s.station AND f.occurred_at>=r.assigned_at) AS "stationEntryAt",
+      (SELECT count(*)::int FROM production.operation o JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id) WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.record->>'station'=s.station AND o.state<>'COMPLETED' AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED') AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',o.operation_id::text))) AS "pendingTaskCount"
+      FROM unnest($3::text[]) s(station) LEFT JOIN production.station_responsibility r ON r.installation_id=$1 AND r.authority_scope=$2 AND r.station=s.station AND r.ended_at IS NULL LEFT JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id ORDER BY s.station`,
+      [principal.installationId, principal.authorityScopeId, stations],
+    );
+    const items = [];
+    for (const row of rows.rows) {
+      const eligible = await client.query<{
+        accountId: string;
+        username: string;
+        displayName: string | null;
+      }>(
+        `SELECT a.account_id AS "accountId",a.username,a.display_name AS "displayName" FROM identity.account a JOIN identity.role_grant g USING(installation_id,account_id) JOIN identity.operator_station_grant sg USING(installation_id,account_id) WHERE a.installation_id=$1 AND g.authority_scope_id=$2 AND sg.authority_scope_id=$2 AND sg.station_key=$3 AND g.actor_role='ACT-OP' AND g.customer_scope='' AND a.enabled AND NOT a.locked AND NOT a.enrollment_pending AND NOT a.password_change_required AND NOT EXISTS (SELECT 1 FROM production.station_responsibility other WHERE other.installation_id=$1 AND other.authority_scope=$2 AND other.account_id=a.account_id AND other.ended_at IS NULL AND other.station<>$3) ORDER BY a.username LIMIT 201`,
+        [principal.installationId, principal.authorityScopeId, row.station],
+      );
+      if (eligible.rows.length > 200)
+        throw new Error('Station eligible operator list exceeds bound');
+      items.push({ ...row, eligibleOperators: eligible.rows });
+    }
+    return items;
+  }
+  async pendingDispatches(
+    principal: PlanningBrowserPrincipal,
+    tx: TransactionContext,
+    afterId: string | undefined,
+    take: number,
+  ) {
     const rows = await transactionClient(tx).query<{
-      id: string; productionOrderId: string; customerId: string; routeVersion: number;
-      branchId: string | null; branchName: string | null; predecessorId: string;
-      predecessorStation: string; destinationStation: string; completedAt: Date; authorizationKind: string;
-      salesOrderId: string; predecessorDescription: string | null; destinationDescription: string | null;
-    }>(`SELECT dest.operation_id AS id,p.order_id AS "productionOrderId",p.customer_id AS "customerId",
+      id: string;
+      productionOrderId: string;
+      customerId: string;
+      routeVersion: number;
+      branchId: string | null;
+      branchName: string | null;
+      predecessorId: string;
+      predecessorStation: string;
+      destinationStation: string;
+      completedAt: Date;
+      authorizationKind: string;
+      salesOrderId: string;
+      predecessorDescription: string | null;
+      destinationDescription: string | null;
+    }>(
+      `SELECT dest.operation_id AS id,p.order_id AS "productionOrderId",p.customer_id AS "customerId",
        (p.record->>'routeVersion')::int AS "routeVersion", edge.target->>'branchId' AS "branchId",
        (SELECT b->>'name' FROM jsonb_array_elements(coalesce(p.record->'branches','[]'::jsonb)) b
         WHERE b->>'id'=edge.target->>'branchId' LIMIT 1) AS "branchName",
@@ -70,9 +124,22 @@ export class PostgresProductionReadStore implements ProductionReadStore {
        AND NOT EXISTS (SELECT 1 FROM production.task_dispatch d WHERE
          (d.installation_id,d.authority_scope,d.customer_id,d.order_id,d.route_version,d.predecessor_id,d.target_id)=
          (p.installation_id,p.authority_scope,p.customer_id,p.order_id,(p.record->>'routeVersion')::int,prev.operation_id,dest.operation_id))
-     ORDER BY dest.operation_id LIMIT $7`, [principal.installationId, principal.authorityScopeId, principal.accountId, principal.personId, principal.sessionDigest, afterId ?? null, take]);
+     ORDER BY dest.operation_id LIMIT $7`,
+      [
+        principal.installationId,
+        principal.authorityScopeId,
+        principal.accountId,
+        principal.personId,
+        principal.sessionDigest,
+        afterId ?? null,
+        take,
+      ],
+    );
     return rows.rows.map(({ completedAt, branchId, branchName, ...row }) => ({
-      ...row, ...(branchId ? { branchId } : {}), ...(branchName ? { branchName } : {}), completedAt: completedAt.toISOString(),
+      ...row,
+      ...(branchId ? { branchId } : {}),
+      ...(branchName ? { branchName } : {}),
+      completedAt: completedAt.toISOString(),
     }));
   }
   async salesOrders(ctx: ProductionReadContext, ids: readonly string[]) {

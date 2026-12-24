@@ -13,6 +13,35 @@ supersedes: null
 
 # Decision Register
 
+## UAT-10 — Disposable development database policy
+
+The Owner revised the development-data policy for the 0037 preflight: all current
+development database records, including accounts, grants, master and operational
+data and history, are disposable test data and need not be migrated to the factory.
+Keep data unchanged when it does not obstruct the approved architecture. Where
+cleanup is necessary, use dependency-safe cleanup or a controlled rebuild only if
+genuinely necessary, after creating a readable backup. Preserve source, migration
+chain, constraints, security controls, documentation and verification evidence;
+maintain or recreate necessary demo accounts and development configuration. This
+decision does not authorize applying migration 0037 during the preflight.
+
+## UAT-10 — Persistent operational station responsibility
+
+Authority: actual Owner instruction to implement station responsibility during
+UAT-10. ACT-SEC defines permitted stations; ACT-PLAN chooses and ends current
+operational responsibility from eligible ACT-OP accounts. At most one current
+operator per station and one station per operator, persisting across logout and
+disconnection. Tasks belong to stations, not employees. Employee-specific task
+assignment is not required. Routine changes involving in-progress tasks are
+rejected; security revocation and deactivation remain immediate. No shifts,
+automatic takeover, presence lease or specialized handover is approved.
+Explicit operator completion and task-specific manager dispatch still apply to
+independent parallel branches. [UAT-10](../../uat/UAT-10-GENERAL-OPERATOR.md)
+records implementation and isolated migration evidence. The Owner accepted the
+implementation within its verified scope; independent review remains unavailable
+and development deployment of migration 0037 remains pending. Disposable historical
+tasks do not require a recovery mechanism.
+
 ## MAN-01.04 — Initial credentials and username policy
 
 Authority: reviewer-approved assignment and explicit Owner clarification,

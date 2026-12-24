@@ -238,11 +238,18 @@ export function createExecution(deps: ExecutionDependencies) {
   function operationStatus(
     row: Pick<
       Work,
-      'state' | 'block' | 'blocked' | 'instruction' | 'predecessorComplete' | 'inputReady' | 'dispatchAuthorized'
+      | 'state'
+      | 'block'
+      | 'blocked'
+      | 'instruction'
+      | 'predecessorComplete'
+      | 'inputReady'
+      | 'dispatchAuthorized'
     >,
   ) {
     if (row.blocked || row.block) return 'نیازمند بررسی';
-    if (row.state === 'IN_PROGRESS' && !row.dispatchAuthorized) return 'در انتظار اجازه ادامه مدیر تولید';
+    if (row.state === 'IN_PROGRESS' && !row.dispatchAuthorized)
+      return 'در انتظار اجازه ادامه مدیر تولید';
     if (row.state === 'PLANNED') {
       if (!row.instruction) return 'در انتظار دستور کار';
       if (!row.predecessorComplete) return 'در انتظار ایستگاه پیشین';
@@ -303,7 +310,7 @@ export function createExecution(deps: ExecutionDependencies) {
       reply = await deps.api<{ data: T; observation: { snapshotAt: string } }>(
         '/production-execution/v1/' + route,
         request,
-        route === 'work/query' ? undefined : scope,
+        route === 'work/query' || route === 'current-station' ? undefined : scope,
         controller.signal,
       );
     } catch (error) {
@@ -337,8 +344,20 @@ export function createExecution(deps: ExecutionDependencies) {
     heading.textContent =
       deps.role() === 'ACT-PLAN' ? 'پایش اجرای تولید' : 'کارتابل عملیات ایستگاه';
     body.replaceChildren();
+    if (deps.role() === 'ACT-OP') {
+      const current = await read<{ station?: string }>('current-station', {}, undefined);
+      station = current.station ?? '';
+      if (!station) {
+        body.append(node('p', 'ایستگاه کاری برای شما تعیین نشده است. با مدیر تولید تماس بگیرید.'));
+        body.append(button('تازه‌سازی ایستگاه کاری', 'p5b-refresh-assignment', () => queue()));
+        return;
+      }
+      body.append(node('strong', 'ایستگاه کاری: ' + (labels[station] ?? station)));
+    }
     if (deps.role() === 'ACT-OP' && (deps.stations?.() ?? []).length === 0) {
-      body.append(node('p', 'برای این حساب ایستگاه مجازی ثبت نشده است. با مسئول دسترسی تماس بگیرید.'));
+      body.append(
+        node('p', 'برای این حساب ایستگاه مجازی ثبت نشده است. با مسئول دسترسی تماس بگیرید.'),
+      );
       note('');
       return;
     }
@@ -374,7 +393,7 @@ export function createExecution(deps: ExecutionDependencies) {
     form.append(label, refresh);
     const assigned = deps.role() === 'ACT-PLAN' ? productionStations : (deps.stations?.() ?? []);
     if (station && !assigned.includes(station)) station = '';
-    if (assigned.length > 1) {
+    if (deps.role() === 'ACT-PLAN' && assigned.length > 1) {
       const filterLabel = node('label', 'ایستگاه مجاز'),
         filter = node('select');
       filter.id = 'p5b-station-filter';
@@ -424,14 +443,21 @@ export function createExecution(deps: ExecutionDependencies) {
       if (category === 'done') return row.state === 'COMPLETED';
       if (category === 'blocked') return !!row.block || row.blocked;
       if (category === 'waiting')
-        return !row.instruction || !row.predecessorComplete || !row.dispatchAuthorized || row.inputReady === false;
-      if (category === 'active') return row.state === 'IN_PROGRESS' && row.dispatchAuthorized && !row.block && !row.blocked;
+        return (
+          !row.instruction ||
+          !row.predecessorComplete ||
+          !row.dispatchAuthorized ||
+          row.inputReady === false
+        );
+      if (category === 'active')
+        return row.state === 'IN_PROGRESS' && row.dispatchAuthorized && !row.block && !row.blocked;
       return (
         row.state === 'PLANNED' &&
         !!row.instruction &&
         !row.block &&
         !row.blocked &&
-        row.predecessorComplete && row.dispatchAuthorized &&
+        row.predecessorComplete &&
+        row.dispatchAuthorized &&
         row.inputReady !== false
       );
     });
@@ -665,11 +691,13 @@ export function createExecution(deps: ExecutionDependencies) {
       const enabled =
         instruction &&
         !op.block &&
-        op.predecessorComplete && op.dispatchAuthorized &&
+        op.predecessorComplete &&
+        op.dispatchAuthorized &&
         materials.length > 0 &&
         ['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(detail.order.state);
       if (!op.predecessorComplete) body.append(node('p', 'تکمیل معتبر ایستگاه پیشین لازم است.'));
-      else if (!op.dispatchAuthorized) body.append(node('p', 'اعزام مدیر تولید برای این کار لازم است.'));
+      else if (!op.dispatchAuthorized)
+        body.append(node('p', 'اعزام مدیر تولید برای این کار لازم است.'));
       if (op.state === 'PLANNED' && enabled)
         operatorActions.append(
           button(
@@ -1223,9 +1251,11 @@ export function createExecution(deps: ExecutionDependencies) {
         outputPieces = '';
         if (orderId && operationId) await loadDetail(orderId, operationId);
         else await queue();
-        note(command === 'ConfirmStationInstruction'
-          ? 'تکمیل کار ثبت و به مدیر تولید گزارش شد.'
-          : 'عملیات با تأیید سرور ثبت شد.');
+        note(
+          command === 'ConfirmStationInstruction'
+            ? 'تکمیل کار ثبت و به مدیر تولید گزارش شد.'
+            : 'عملیات با تأیید سرور ثبت شد.',
+        );
       } else
         note(
           outcome === 'uncertain'

@@ -100,11 +100,14 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     );
     await owner.query(`GRANT SELECT,INSERT ON identity.security_event TO ${quotedRole}`);
     await owner.query(
-      'TRUNCATE production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
+      'TRUNCATE production.station_responsibility,production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
     );
     await owner.query(`GRANT USAGE ON SCHEMA production TO ${quotedRole}`);
     await owner.query(
       `GRANT SELECT,INSERT ON production.task_dispatch,production.station_instruction,production.station_event TO ${quotedRole}`,
+    );
+    await owner.query(
+      `GRANT SELECT,INSERT,UPDATE ON production.station_responsibility TO ${quotedRole}`,
     );
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON production.production_order,production.operation,production.allocation TO ${quotedRole}`,
@@ -174,7 +177,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       'TRUNCATE inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',
     );
     await owner.query(
-      'TRUNCATE identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
+      'TRUNCATE production.station_responsibility,identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
     );
     await owner.query('CREATE SCHEMA IF NOT EXISTS envelope_test');
     await owner.query(

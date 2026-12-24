@@ -222,6 +222,7 @@ function harness(
     maxInputKg?: string;
     sourceCount?: 1 | 2;
     waiting?: boolean;
+    unassigned?: boolean;
   } = {},
 ) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document'),
@@ -284,7 +285,9 @@ function harness(
     api: async <T>(path: string, body: object) => {
       calls.push(path);
       let data: unknown;
-      if (path.endsWith('customers/query')) {
+      if (path.endsWith('current-station')) {
+        data = options.unassigned ? {} : { station: 'PUNCH', assignmentId: randomUUID() };
+      } else if (path.endsWith('customers/query')) {
         if (pendingCustomers) return (await pendingCustomers) as T;
         data = { items: [{ customerId }] };
       } else if (path.endsWith('work/query')) {
@@ -445,6 +448,26 @@ function harness(
     },
   };
 }
+
+void test('unassigned operator receives manager guidance without a station selector or work read', async () => {
+  const h = harness({ unassigned: true });
+  try {
+    h.view.show();
+    await spin();
+    assert.ok(h.root.textContent.includes('با مدیر تولید تماس بگیرید'));
+    assert.equal(
+      all(h.root).some((row) => row.id === 'p5b-station-filter'),
+      false,
+    );
+    assert.equal(
+      h.calls.some((path) => path.endsWith('work/query')),
+      false,
+    );
+    assert.equal(h.sends.length, 0);
+  } finally {
+    h.restore();
+  }
+});
 
 void test('operator sees approved instruction and sends measured results through one uncertain request', async () => {
   const h = harness();

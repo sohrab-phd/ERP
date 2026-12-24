@@ -13,7 +13,7 @@ import { productionCommand } from '../support/production-harness.js';
 import { IdentityService } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
 import { salesCommand } from '../support/sales-harness.js';
-import { completed } from '../support/receipt-harness.js';
+import { completed, installation } from '../support/receipt-harness.js';
 import {
   planningResponse,
   planningRows,
@@ -211,6 +211,20 @@ void test('branch dispatch requires manager authorization after task completion 
       const punch = actors[0]!,
         guillotine = actors[1]!,
         angle = actors[2]!;
+      const responsibilityIds = mesAccounts.map(() => randomUUID());
+      for (const [index, station] of ['PUNCH', 'GUILLOTINE_1M', 'ANGLE_SHEAR'].entries()) {
+        const accountId = (
+          await db.owner.query<{ account_id: string }>(
+            'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+            [installation, 'sales.' + mesAccounts[index]],
+          )
+        ).rows[0]!.account_id;
+        await run('SetStationResponsibility', responsibilityIds[index]!, {
+          station,
+          operatorAccountId: accountId,
+          expectedAssignmentId: null,
+        });
+      }
       const manager = h.client();
       await manager.login();
       const read = async (kind: string, input: unknown) =>
@@ -264,9 +278,20 @@ void test('branch dispatch requires manager authorization after task completion 
         run('BeginStationInstruction', a0.id, { revision: 1 }, punch),
         run('BeginStationInstruction', b0.id, { revision: 1 }, angle),
       ]);
-      const early = productionCommand('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 1 });
+      const early = productionCommand('DispatchStationTask', b0.id, {
+        nextOperationId: b1.id,
+        expectedRouteVersion: 1,
+      });
       completed(await h.run(early), 'rejected', 'GUARD_STATE');
-      assert.equal((await db.owner.query('SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1', [orderId])).rows[0]?.n, 0);
+      assert.equal(
+        (
+          await db.owner.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1',
+            [orderId],
+          )
+        ).rows[0]?.n,
+        0,
+      );
       await run(
         'ConfirmStationInstruction',
         b0.id,
@@ -288,8 +313,18 @@ void test('branch dispatch requires manager authorization after task completion 
         },
         angle,
       );
-      assert.equal((await db.owner.query('SELECT state FROM production.operation WHERE operation_id=$1', [a0.id])).rows[0]?.state, 'IN_PROGRESS');
-      const queued = await planningResponse(await manager.call('/production/v1/dispatches/query', { limit: 10 }));
+      assert.equal(
+        (
+          await db.owner.query<{ state: string }>(
+            'SELECT state FROM production.operation WHERE operation_id=$1',
+            [a0.id],
+          )
+        ).rows[0]?.state,
+        'IN_PROGRESS',
+      );
+      const queued = await planningResponse(
+        await manager.call('/production/v1/dispatches/query', { limit: 10 }),
+      );
       const queuedBranch = planningRows(queued.items).find((row) => row.id === b1.id);
       assert.ok(queuedBranch);
       assert.equal(queuedBranch.productionOrderId, orderId);
@@ -297,47 +332,138 @@ void test('branch dispatch requires manager authorization after task completion 
       assert.equal(queuedBranch.predecessorId, b0.id);
       assert.equal(queuedBranch.destinationStation, b1.station);
       assert.ok(typeof queuedBranch.completedAt === 'string');
-      assert.equal(planningRows(queued.items).some((row) => row.id === a1.id), false);
+      assert.equal(
+        planningRows(queued.items).some((row) => row.id === a1.id),
+        false,
+      );
       assert.deepEqual(await ready(), []);
       await run('BeginStationInstruction', b1.id, { revision: 1 }, punch, false);
       await run('ConfirmStationInstruction', b1.id, { revision: 1 }, punch, false);
-      const forged = await h.run(productionCommand('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 1 }), punch);
+      const forged = await h.run(
+        productionCommand('DispatchStationTask', b0.id, {
+          nextOperationId: b1.id,
+          expectedRouteVersion: 1,
+        }),
+        punch,
+      );
       assert.equal(forged.status, 'admission-denied');
-      assert.equal((await db.owner.query('SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1', [orderId])).rows[0]?.n, 0);
-      const foreignInstallation = randomUUID(), foreignAccount = randomUUID(), foreignUsername = `uat09-${randomUUID()}`;
-      await db.owner.query("INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) SELECT $1,$2,$3,$4,password_hash FROM identity.account WHERE username='sales.plan' LIMIT 1", [foreignInstallation, foreignAccount, randomUUID(), foreignUsername]);
-      await db.owner.query("INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$1,'ACT-PLAN','')", [foreignInstallation, foreignAccount]);
-      const foreignIdentity = new IdentityService(new PostgresIdentityStore(db.runtime), db.transactions, foreignInstallation, foreignInstallation);
-      const foreignLogin = await foreignIdentity.login(foreignUsername, 'synthetic sales individual password');
-      const foreignActor = await foreignIdentity.context(foreignLogin.token, 'ACT-PLAN', customerId);
-      const foreignAttempt = await h.run(productionCommand('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 1 }), foreignActor);
+      assert.equal(
+        (
+          await db.owner.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1',
+            [orderId],
+          )
+        ).rows[0]?.n,
+        0,
+      );
+      const foreignInstallation = randomUUID(),
+        foreignAccount = randomUUID(),
+        foreignUsername = `uat09-${randomUUID()}`;
+      await db.owner.query(
+        "INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) SELECT $1,$2,$3,$4,password_hash FROM identity.account WHERE username='sales.plan' LIMIT 1",
+        [foreignInstallation, foreignAccount, randomUUID(), foreignUsername],
+      );
+      await db.owner.query(
+        "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$1,'ACT-PLAN','')",
+        [foreignInstallation, foreignAccount],
+      );
+      const foreignIdentity = new IdentityService(
+        new PostgresIdentityStore(db.runtime),
+        db.transactions,
+        foreignInstallation,
+        foreignInstallation,
+      );
+      const foreignLogin = await foreignIdentity.login(
+        foreignUsername,
+        'synthetic sales individual password',
+      );
+      const foreignActor = await foreignIdentity.context(
+        foreignLogin.token,
+        'ACT-PLAN',
+        customerId,
+      );
+      const foreignAttempt = await h.run(
+        productionCommand('DispatchStationTask', b0.id, {
+          nextOperationId: b1.id,
+          expectedRouteVersion: 1,
+        }),
+        foreignActor,
+      );
       assert.equal(foreignAttempt.status, 'admission-denied');
-      assert.equal((await db.owner.query('SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1', [orderId])).rows[0]?.n, 0);
-      await run('DispatchStationTask', b0.id, { nextOperationId: a1.id, expectedRouteVersion: 1 }, undefined, false);
-      await run('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 99 }, undefined, false);
-      const dispatchB = productionCommand('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 1 });
+      assert.equal(
+        (
+          await db.owner.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1',
+            [orderId],
+          )
+        ).rows[0]?.n,
+        0,
+      );
+      await run(
+        'DispatchStationTask',
+        b0.id,
+        { nextOperationId: a1.id, expectedRouteVersion: 1 },
+        undefined,
+        false,
+      );
+      await run(
+        'DispatchStationTask',
+        b0.id,
+        { nextOperationId: b1.id, expectedRouteVersion: 99 },
+        undefined,
+        false,
+      );
+      const dispatchB = productionCommand('DispatchStationTask', b0.id, {
+        nextOperationId: b1.id,
+        expectedRouteVersion: 1,
+      });
       const concurrent = await Promise.all([h.run(dispatchB), h.run(dispatchB)]);
       const dispatchResults = concurrent.map((result) => completed(result, 'accepted'));
       assert.equal(dispatchResults.filter((result) => result.replayed).length, 1);
       assert.equal(dispatchResults[0]!.executionId, dispatchResults[1]!.executionId);
-      assert.equal((await db.owner.query('SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2', [orderId, b1.id])).rows[0]?.n, 1);
-      const afterDispatch = await planningResponse(await manager.call('/production/v1/dispatches/query', { limit: 10 }));
-      assert.equal(planningRows(afterDispatch.items).some((row) => row.id === b1.id), false);
+      assert.equal(
+        (
+          await db.owner.query<{ n: number }>(
+            'SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2',
+            [orderId, b1.id],
+          )
+        ).rows[0]?.n,
+        1,
+      );
+      const afterDispatch = await planningResponse(
+        await manager.call('/production/v1/dispatches/query', { limit: 10 }),
+      );
+      assert.equal(
+        planningRows(afterDispatch.items).some((row) => row.id === b1.id),
+        false,
+      );
       const dispatchTime = await db.owner.query<{ valid: boolean }>(
         `SELECT (d.dispatched_at >= e.occurred_at) AS valid FROM production.task_dispatch d
          JOIN production.station_event e ON e.installation_id=d.installation_id AND e.order_id=d.order_id
           AND e.operation_id=d.predecessor_id AND e.kind='RESULT'
-         WHERE d.order_id=$1 AND d.predecessor_id=$2 AND d.target_id=$3`, [orderId, b0.id, b1.id],
+         WHERE d.order_id=$1 AND d.predecessor_id=$2 AND d.target_id=$3`,
+        [orderId, b0.id, b1.id],
       );
       assert.deepEqual(dispatchTime.rows, [{ valid: true }]);
-      await assert.rejects(db.owner.query('UPDATE production.task_dispatch SET dispatched_at=clock_timestamp() WHERE order_id=$1 AND target_id=$2', [orderId, b1.id]));
-      await assert.rejects(db.owner.query('DELETE FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2', [orderId, b1.id]));
+      await assert.rejects(
+        db.owner.query(
+          'UPDATE production.task_dispatch SET dispatched_at=clock_timestamp() WHERE order_id=$1 AND target_id=$2',
+          [orderId, b1.id],
+        ),
+      );
+      await assert.rejects(
+        db.owner.query('DELETE FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2', [
+          orderId,
+          b1.id,
+        ]),
+      );
       assert.deepEqual(await ready(), [b1.id]);
       await run('RecordStationEntry', b1.id, {}, punch);
       const arrival = await db.owner.query<{ valid: boolean }>(
         `SELECT (f.occurred_at >= d.dispatched_at) AS valid FROM production.source_fact f
          JOIN production.task_dispatch d ON d.installation_id=f.installation_id AND d.order_id=f.order_id AND d.target_id=f.operation_id
-         WHERE f.order_id=$1 AND f.operation_id=$2 AND f.kind='ENTRY'`, [orderId, b1.id],
+         WHERE f.order_id=$1 AND f.operation_id=$2 AND f.kind='ENTRY'`,
+        [orderId, b1.id],
       );
       assert.deepEqual(arrival.rows, [{ valid: true }]);
       const bResult = await read('work/detail', { productionOrderId: orderId });
@@ -354,12 +480,29 @@ void test('branch dispatch requires manager authorization after task completion 
       await run('ConfirmStationInstruction', a0.id, { revision: 1 }, punch);
       assert.deepEqual(await ready(), []);
       await run('BeginStationInstruction', a1.id, { revision: 1 }, guillotine, false);
-      const dispatchA = productionCommand('DispatchStationTask', a0.id, { nextOperationId: a1.id, expectedRouteVersion: 1 });
-      await db.owner.query("CREATE FUNCTION envelope_test.uat09_dispatch_audit_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.command='DispatchStationTask' THEN RAISE EXCEPTION 'synthetic dispatch audit failure'; END IF; RETURN NEW; END $$");
-      await db.owner.query('CREATE TRIGGER uat09_dispatch_audit_failure BEFORE INSERT ON kernel.audit_event FOR EACH ROW EXECUTE FUNCTION envelope_test.uat09_dispatch_audit_failure()');
+      const dispatchA = productionCommand('DispatchStationTask', a0.id, {
+        nextOperationId: a1.id,
+        expectedRouteVersion: 1,
+      });
+      // Station-owned work and dispatch remain valid without an assigned operator.
+      await run('EndStationResponsibility', responsibilityIds[1]!);
+      await db.owner.query(
+        "CREATE FUNCTION envelope_test.uat09_dispatch_audit_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.command='DispatchStationTask' THEN RAISE EXCEPTION 'synthetic dispatch audit failure'; END IF; RETURN NEW; END $$",
+      );
+      await db.owner.query(
+        'CREATE TRIGGER uat09_dispatch_audit_failure BEFORE INSERT ON kernel.audit_event FOR EACH ROW EXECUTE FUNCTION envelope_test.uat09_dispatch_audit_failure()',
+      );
       try {
         assert.equal((await h.run(dispatchA)).status, 'technical');
-        assert.equal((await db.owner.query('SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2', [orderId, a1.id])).rows[0]?.n, 0);
+        assert.equal(
+          (
+            await db.owner.query<{ n: number }>(
+              'SELECT count(*)::int AS n FROM production.task_dispatch WHERE order_id=$1 AND target_id=$2',
+              [orderId, a1.id],
+            )
+          ).rows[0]?.n,
+          0,
+        );
         assert.deepEqual(await ready(), []);
       } finally {
         await db.owner.query('DROP TRIGGER uat09_dispatch_audit_failure ON kernel.audit_event');
@@ -367,6 +510,32 @@ void test('branch dispatch requires manager authorization after task completion 
       }
       completed(await h.run(dispatchA), 'accepted');
       assert.deepEqual(await ready(), [a1.id]);
+      const unassignedAttempt = await h.run(
+        productionCommand('BeginStationInstruction', a1.id, { revision: 1 }),
+        guillotine,
+      );
+      assert.equal(unassignedAttempt.status, 'admission-denied');
+      if (unassignedAttempt.status === 'admission-denied')
+        assert.equal(unassignedAttempt.family, 'GUARD_ACTOR');
+      const stations = await planningResponse(
+        await manager.call('/production/v1/stations/query', { limit: 25 }),
+      );
+      const unassigned = planningRows(stations.items).find(
+        (row) => row.station === 'GUILLOTINE_1M',
+      )!;
+      assert.equal(unassigned.assignmentId, null);
+      assert.equal(unassigned.pendingTaskCount, 1);
+      const accountId = (
+        await db.owner.query<{ account_id: string }>(
+          'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+          [installation, 'sales.' + mesAccounts[1]],
+        )
+      ).rows[0]!.account_id;
+      await run('SetStationResponsibility', randomUUID(), {
+        station: 'GUILLOTINE_1M',
+        operatorAccountId: accountId,
+        expectedAssignmentId: null,
+      });
       const completeA = productionCommand('ConfirmStationInstruction', a1.id, {
         revision: 1,
         inputs: [{ unitId: sourceA.unitId, kg: '50' }],

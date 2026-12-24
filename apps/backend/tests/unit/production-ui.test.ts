@@ -276,6 +276,7 @@ function harness({
       let data: unknown;
       if (path.endsWith('customers/query'))
         data = { items: [{ customerId, displayName: '<script>private</script>' }] };
+      else if (path.endsWith('stations/query')) data = { items: [] };
       else if (path.endsWith('demand/query'))
         data = {
           items: [
@@ -516,7 +517,14 @@ void test('initial review requires material choice and advances directly with an
     const tabs = all(h.root).filter((entry) => entry.dataset.action?.startsWith('p5a-tab-'));
     assert.deepEqual(
       tabs.map((entry) => entry.textContent),
-      ['سفارش‌های جدید', 'در حال برنامه‌ریزی', 'در حال تولید', 'در انتظار اعزام', 'سوابق سفارش‌ها'],
+      [
+        'سفارش‌های جدید',
+        'در حال برنامه‌ریزی',
+        'در حال تولید',
+        'در انتظار اعزام',
+        'مدیریت ایستگاه‌ها',
+        'سوابق سفارش‌ها',
+      ],
     );
     assert.equal(h.root.textContent.includes('ارجاع فنی سفارش فروش'), false);
     await h.click('p5a-select-demand');
@@ -680,8 +688,9 @@ void test('manager explicitly discovers, drafts, revises route, releases, alloca
   try {
     h.view.show();
     await spin();
-    assert.equal(h.requests[0]?.path, '/production/v1/demand/query');
-    assert.equal(h.requests[0]?.customer, undefined);
+    const demandRead = h.requests.find((request) => request.path === '/production/v1/demand/query');
+    assert.ok(demandRead);
+    assert.equal(demandRead.customer, undefined);
     assert.ok(!all(h.root).some((e) => e.dataset.action === 'p5a-select-customer'));
     assert.ok(h.root.textContent.includes('<script>private</script>'));
     assert.equal(
@@ -772,9 +781,18 @@ void test('manager explicitly discovers, drafts, revises route, releases, alloca
     assert.ok(h.root.textContent.includes(h.receipts[0]!.nextOperationId));
     assert.ok(
       h.requests
-        .slice(1)
-        .filter((r) => !r.path.endsWith('customers/query'))
+        .filter(
+          (r) =>
+            r !== demandRead &&
+            !r.path.endsWith('customers/query') &&
+            !r.path.endsWith('stations/query'),
+        )
         .every((r) => r.customer === h.customerId),
+    );
+    assert.ok(
+      h.requests
+        .filter((r) => r.path.endsWith('stations/query'))
+        .every((r) => r.customer === undefined),
     );
     assert.equal(
       h.commands.some((c) => /Start|Complete/.test(c.command)),

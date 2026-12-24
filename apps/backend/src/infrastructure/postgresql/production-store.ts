@@ -12,6 +12,7 @@ import type {
   StationEvent,
   StationEventKind,
   StationInstructionRevision,
+  Station,
 } from '../../modules/production/index.js';
 import type { JsonObject } from '@navard/shared-kernel';
 import { transactionClient } from './transaction.js';
@@ -21,17 +22,180 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
-  async hasTaskDispatch(c: ProductionContext, order: ProductionOrder, predecessor: Operation, target: Operation) {
+  async holdsStationResponsibility(c: ProductionContext, station: Station) {
+    const result = await transactionClient(c.transaction).query(
+      `SELECT r.assignment_id FROM production.station_responsibility r JOIN identity.account a USING(installation_id,account_id)
+       WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.station=$3 AND r.ended_at IS NULL AND a.person_id::text=$4 AND a.enabled
+       FOR SHARE OF r`,
+      [c.actor.installationId, c.actor.authorityScopeId, station, c.actor.principal.subject],
+    );
+    return result.rowCount === 1;
+  }
+  async manageStationResponsibility(c: ProductionContext) {
+    const client = transactionClient(c.transaction);
+    const fail = (
+      family: 'GUARD_INVARIANT' | 'GUARD_CONFLICT' | 'GUARD_STATE' | 'GUARD_ACTOR',
+      message: string,
+    ): never => {
+      throw new BusinessRejection({ family, message });
+    };
+    const scope = [c.actor.installationId, c.actor.authorityScopeId];
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify(['station-responsibility', ...scope]),
+    ]);
+    const set = c.request.command === 'SetStationResponsibility';
+    const payload = c.request.payload;
+    let active;
+    if (set) {
+      if (
+        Object.keys(payload).sort().join() !== 'expectedAssignmentId,operatorAccountId,station' ||
+        typeof payload.station !== 'string' ||
+        typeof payload.operatorAccountId !== 'string' ||
+        !validUuid(payload.operatorAccountId) ||
+        (payload.expectedAssignmentId !== null && !validUuid(payload.expectedAssignmentId))
+      )
+        fail('GUARD_INVARIANT', 'Invalid station assignment');
+      active = (
+        await client.query<{
+          assignment_id: string;
+          station: string;
+          account_id: string;
+          assigned_at: Date;
+        }>(
+          'SELECT assignment_id,station,account_id,assigned_at FROM production.station_responsibility WHERE installation_id=$1 AND authority_scope=$2 AND station=$3 AND ended_at IS NULL FOR UPDATE',
+          [...scope, payload.station],
+        )
+      ).rows[0];
+      if ((active?.assignment_id ?? null) !== payload.expectedAssignmentId)
+        fail('GUARD_CONFLICT', 'Station assignment changed');
+      const eligible = await client.query(
+        `SELECT a.account_id FROM identity.account a JOIN identity.role_grant g USING(installation_id,account_id)
+        JOIN identity.operator_station_grant s USING(installation_id,account_id)
+        WHERE a.installation_id=$1 AND a.account_id=$3 AND a.enabled AND NOT a.locked AND NOT a.password_change_required
+          AND g.authority_scope_id=$2 AND g.actor_role='ACT-OP' AND g.customer_scope=''
+          AND s.authority_scope_id=$2 AND s.station_key=$4`,
+        [...scope, payload.operatorAccountId, payload.station],
+      );
+      if (eligible.rowCount !== 1) fail('GUARD_ACTOR', 'Operator not eligible for this station');
+      const other = await client.query(
+        'SELECT assignment_id FROM production.station_responsibility WHERE installation_id=$1 AND authority_scope=$2 AND account_id=$3 AND ended_at IS NULL AND station<>$4',
+        [...scope, payload.operatorAccountId, payload.station],
+      );
+      if (other.rowCount)
+        fail('GUARD_CONFLICT', 'Operator already responsible for another station');
+      const progress = await client.query(
+        `SELECT 1 FROM production.operation op JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id)
+        WHERE op.installation_id=$1 AND op.authority_scope=$2 AND op.record->>'station'=$3 AND op.state='IN_PROGRESS'
+          AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED')
+          AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',op.operation_id::text)) LIMIT 1`,
+        [...scope, payload.station],
+      );
+      if (progress.rowCount)
+        fail('GUARD_STATE', 'Routine station assignment is unavailable during an in-progress task');
+    } else {
+      if (Object.keys(payload).length)
+        fail('GUARD_INVARIANT', 'Unexpected station assignment fields');
+      active = (
+        await client.query<{
+          assignment_id: string;
+          station: string;
+          account_id: string;
+          assigned_at: Date;
+        }>(
+          'SELECT assignment_id,station,account_id,assigned_at FROM production.station_responsibility WHERE installation_id=$1 AND authority_scope=$2 AND assignment_id=$3 AND ended_at IS NULL FOR UPDATE',
+          [...scope, c.request.target.id],
+        )
+      ).rows[0];
+      if (!active) fail('GUARD_STATE', 'Active station responsibility required');
+    }
+    if (active) {
+      const progress = await client.query(
+        `SELECT 1 FROM production.operation op JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id)
+        WHERE op.installation_id=$1 AND op.authority_scope=$2 AND op.record->>'station'=$3 AND op.state='IN_PROGRESS'
+          AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED')
+          AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',op.operation_id::text)) LIMIT 1`,
+        [...scope, active.station],
+      );
+      if (progress.rowCount)
+        fail('GUARD_STATE', 'Routine reassignment is unavailable during an in-progress task');
+      await client.query(
+        'UPDATE production.station_responsibility SET ended_at=clock_timestamp(),end_issuer=$4,end_subject=$5 WHERE installation_id=$1 AND authority_scope=$2 AND assignment_id=$3',
+        [...scope, active.assignment_id, c.actor.principal.issuer, c.actor.principal.subject],
+      );
+    }
+    if (set) {
+      const inserted = await client.query<{ assigned_at: Date }>(
+        `INSERT INTO production.station_responsibility(installation_id,authority_scope,assignment_id,station,account_id,issuer,subject)
+        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING assigned_at`,
+        [
+          ...scope,
+          c.request.target.id,
+          payload.station,
+          payload.operatorAccountId,
+          c.actor.principal.issuer,
+          c.actor.principal.subject,
+        ],
+      );
+      return {
+        assignmentId: c.request.target.id,
+        station: payload.station as string,
+        accountId: payload.operatorAccountId as string,
+        assignedAt: inserted.rows[0]!.assigned_at.toISOString(),
+      };
+    }
+    if (!active) return fail('GUARD_STATE', 'Active station responsibility required');
+    return {
+      assignmentId: active.assignment_id,
+      station: active.station,
+      accountId: active.account_id,
+      assignedAt: active.assigned_at.toISOString(),
+      endedAt: (
+        await client.query<{ ended_at: Date }>(
+          'SELECT ended_at FROM production.station_responsibility WHERE installation_id=$1 AND authority_scope=$2 AND assignment_id=$3',
+          [...scope, active.assignment_id],
+        )
+      ).rows[0]!.ended_at.toISOString(),
+    };
+  }
+  async hasTaskDispatch(
+    c: ProductionContext,
+    order: ProductionOrder,
+    predecessor: Operation,
+    target: Operation,
+  ) {
     const result = await transactionClient(c.transaction).query<{ found: boolean }>(
       `SELECT EXISTS(SELECT 1 FROM production.task_dispatch WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND route_version=$5 AND predecessor_id=$6 AND target_id=$7 AND branch_id IS NOT DISTINCT FROM $8::uuid) AS found`,
-      [...scope(c), order.id, order.routeVersion, predecessor.id, target.id, order.route[target.index]?.branchId ?? null],
+      [
+        ...scope(c),
+        order.id,
+        order.routeVersion,
+        predecessor.id,
+        target.id,
+        order.route[target.index]?.branchId ?? null,
+      ],
     );
     return result.rows[0]?.found === true;
   }
-  async saveTaskDispatch(c: ProductionContext, order: ProductionOrder, predecessor: Operation, target: Operation, kind: 'DISPATCH' | 'RESUMPTION') {
+  async saveTaskDispatch(
+    c: ProductionContext,
+    order: ProductionOrder,
+    predecessor: Operation,
+    target: Operation,
+    kind: 'DISPATCH' | 'RESUMPTION',
+  ) {
     await transactionClient(c.transaction).query(
       `INSERT INTO production.task_dispatch(installation_id,authority_scope,customer_id,order_id,route_version,predecessor_id,target_id,branch_id,issuer,subject,authorization_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [...scope(c), order.id, order.routeVersion, predecessor.id, target.id, order.route[target.index]?.branchId ?? null, c.actor.principal.issuer, c.actor.principal.subject, kind],
+      [
+        ...scope(c),
+        order.id,
+        order.routeVersion,
+        predecessor.id,
+        target.id,
+        order.route[target.index]?.branchId ?? null,
+        c.actor.principal.issuer,
+        c.actor.principal.subject,
+        kind,
+      ],
     );
   }
   async stationInstruction(c: ProductionContext, op: Operation) {
