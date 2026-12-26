@@ -18,7 +18,11 @@ export class ProductionReadCursors {
       .update(JSON.stringify(['production-browser-read-v1', this.origin, payload]))
       .digest('base64url');
   }
-  read(cursor: string | undefined, binding: string): { afterId?: string; issuedAt: number } {
+  read(
+    cursor: string | undefined,
+    binding: string,
+    validAfter: (value: unknown) => boolean = validUuid,
+  ): { afterId?: string; issuedAt: number } {
     if (!cursor) return { issuedAt: this.clock() };
     try {
       if (cursor.length > 2048 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u.test(cursor))
@@ -37,7 +41,7 @@ export class ProductionReadCursors {
       if (
         value.v !== 1 ||
         value.b !== binding ||
-        !validUuid(value.after) ||
+        !validAfter(value.after) ||
         !Number.isSafeInteger(value.iat) ||
         value.iat > this.clock() ||
         this.clock() - value.iat >= 300000

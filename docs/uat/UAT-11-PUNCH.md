@@ -1,13 +1,27 @@
 # UAT-11 — Punch station
 
+## UAT-11A implementation follow-up
+
+The Owner accepted the UAT-11A physical-station architecture within its scoped
+checkpoint; this does not constitute unrestricted UAT-11A or UAT-11 acceptance.
+Isolated PostgreSQL evidence now combines measured Punch completion, manager
+pending-dispatch visibility and explicit dispatch with inventory and genealogy
+checks. A newly configured non-PUNCH station was also exercised without any
+PUNCH station in its installation. See the [execution record](UAT-11A-EXECUTION-PLAN.md)
+for migration, tests and remaining limitations. The existing execution workspace
+is instruction-mode based and accepted for this checkpoint. Operation-specific UI
+requirements will be evaluated in their respective UAT suites. UAT-11 remains
+blocked pending its other requirements and acceptance.
+The descriptions below document the earlier fixed-key baseline and test history.
+
 **Status: BLOCKED; unrestricted UAT-11 acceptance not ready.** The Owner accepts
 the two Punch UI corrections within their verified scope: clearing the stale
 weight-balance validation message and displaying the actual piece count at
 confirmation. This scoped acceptance does not close independent review, the
-station architecture gap or the remaining verification and requirements below.
-Focused verification and the corrections are recorded below. A fundamental physical-station
-configuration gap remains, independent review is unavailable, and the complete
-Punch workflow and factory-specific requirements have not been established.
+unrestricted acceptance or the remaining verification and requirements below.
+Focused verification and the corrections are recorded below. The earlier physical-station
+configuration gap has a scoped Owner-accepted UAT-11A implementation; the complete
+Punch workflow, factory-specific requirements and unrestricted acceptance remain open.
 UAT-06–08 remain blocked; the documented UAT-09 and UAT-10 limitations remain.
 No manual UAT was restarted, development reset performed or remote push made.
 

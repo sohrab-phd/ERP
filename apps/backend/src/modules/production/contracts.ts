@@ -4,6 +4,7 @@ import type {
   TransactionContext,
   JsonObject,
 } from '@navard/shared-kernel';
+import { validUuid } from '@navard/shared-kernel';
 export const stations = [
   'HEAVY_ROLL_OPENER',
   'LIGHT_ROLL_HOT',
@@ -16,7 +17,11 @@ export const stations = [
   'PUNCH',
   'PLASMA',
 ] as const;
-export type Station = (typeof stations)[number];
+/** Stable physical station identity. Operation types are represented by `stations`. */
+export type Station = string;
+export function validStationIdentity(value: unknown): value is string {
+  return typeof value === 'string' && (validUuid(value) || stations.includes(value));
+}
 export interface ProductionContext {
   request: CommandRequest;
   actor: ExecutionContext;
@@ -146,6 +151,7 @@ export interface ProductionFact {
   occurredAt?: string;
 }
 export interface ProductionStore {
+  validateActiveStations?(ctx: ProductionContext, stationIds: readonly string[]): Promise<boolean>;
   manageStationResponsibility?(ctx: ProductionContext): Promise<{
     assignmentId: string;
     station: string;

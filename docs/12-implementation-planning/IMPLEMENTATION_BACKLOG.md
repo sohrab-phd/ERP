@@ -13,6 +13,15 @@ supersedes: null
 
 # Implementation capability backlog
 
+The Owner accepted UAT-11A station instances for the scoped architectural
+checkpoint; migration 0038 is not deployed. The [execution record](../uat/UAT-11A-EXECUTION-PLAN.md)
+details evidence and remaining verification and unrestricted acceptance limits.
+The shared instruction-mode workspace is accepted for this checkpoint; evaluate
+operation-specific UI requirements in the respective UAT suites. Fresh
+initialization without mandatory demo fixtures requires deployment verification.
+UAT-06–08 remain blocked; existing UAT-09–11 limitations remain unless specifically
+resolved by the recorded evidence.
+
 UAT-10 Owner decision: persistent operational station responsibility is controlled
 by the Production Manager within administrator-granted station eligibility, unique
 per operator and station. Tasks remain station-owned; individual task assignment

@@ -57,7 +57,9 @@ export class IdentityAuthorization implements AuthorizationPort {
     return (
       policy !== undefined &&
       policy.roles.includes(context.actorRole as HumanRole) &&
-      (await this.identity.canExecuteBusiness(context, tx)) &&
+      (request.command === 'SavePhysicalStation' && request.contract_version === 1
+        ? context.actorRole === 'ACT-SEC' && (await this.identity.isCurrent(context, tx))
+        : await this.identity.canExecuteBusiness(context, tx)) &&
       (await policy.canTarget(context, request, tx))
     );
   }

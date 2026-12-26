@@ -16,7 +16,6 @@ import type {
 import { transactionClient } from './transaction.js';
 import type { TransactionContext } from '@navard/shared-kernel';
 import type { PlanningBrowserPrincipal } from '../../modules/identity/index.js';
-import { stations } from '../../modules/production/index.js';
 const scope = (ctx: ProductionReadContext) => [
   ctx.actor.installationId,
   ctx.actor.authorityScopeId,
@@ -24,10 +23,18 @@ const scope = (ctx: ProductionReadContext) => [
 ];
 /** Production-owned SELECT projection; historical and current routes remain separate. */
 export class PostgresProductionReadStore implements ProductionReadStore {
-  async stationResponsibilities(principal: PlanningBrowserPrincipal, tx: TransactionContext) {
+  async stationResponsibilities(
+    principal: PlanningBrowserPrincipal,
+    tx: TransactionContext,
+    afterId: string | undefined,
+    take: number,
+  ) {
     const client = transactionClient(tx);
     const rows = await client.query<{
       station: Station;
+      displayName: string;
+      operationType: string;
+      active: boolean;
       assignmentId: string | null;
       operatorAccountId: string | null;
       operatorUsername: string | null;
@@ -37,12 +44,12 @@ export class PostgresProductionReadStore implements ProductionReadStore {
       stationEntryAt: Date | null;
       pendingTaskCount: number;
     }>(
-      `SELECT s.station,r.assignment_id AS "assignmentId",r.account_id AS "operatorAccountId",a.username AS "operatorUsername",a.display_name AS "operatorDisplayName",r.assigned_at AS "assignedAt",
+      `SELECT s.station_id AS station,s.display_name AS "displayName",s.operation_type AS "operationType",s.active,r.assignment_id AS "assignmentId",r.account_id AS "operatorAccountId",a.username AS "operatorUsername",a.display_name AS "operatorDisplayName",r.assigned_at AS "assignedAt",
       EXISTS(SELECT 1 FROM identity.session se WHERE se.installation_id=$1 AND se.account_id=r.account_id AND se.revoked_at IS NULL AND se.expires_at>clock_timestamp() AND se.last_seen_at>clock_timestamp()-interval '30 minutes') AS "observedSessionActive",
-      (SELECT max(f.occurred_at) FROM production.source_fact f JOIN production.operation o ON (o.installation_id,o.authority_scope,o.operation_id)=(f.installation_id,f.authority_scope,f.operation_id) WHERE f.installation_id=$1 AND f.authority_scope=$2 AND f.subject=a.person_id::text AND f.kind='ENTRY' AND o.record->>'station'=s.station AND f.occurred_at>=r.assigned_at) AS "stationEntryAt",
-      (SELECT count(*)::int FROM production.operation o JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id) WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.record->>'station'=s.station AND o.state<>'COMPLETED' AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED') AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',o.operation_id::text))) AS "pendingTaskCount"
-      FROM unnest($3::text[]) s(station) LEFT JOIN production.station_responsibility r ON r.installation_id=$1 AND r.authority_scope=$2 AND r.station=s.station AND r.ended_at IS NULL LEFT JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id ORDER BY s.station`,
-      [principal.installationId, principal.authorityScopeId, stations],
+      (SELECT max(f.occurred_at) FROM production.source_fact f JOIN production.operation o ON (o.installation_id,o.authority_scope,o.operation_id)=(f.installation_id,f.authority_scope,f.operation_id) WHERE f.installation_id=$1 AND f.authority_scope=$2 AND f.subject=a.person_id::text AND f.kind='ENTRY' AND o.record->>'station'=s.station_id AND f.occurred_at>=r.assigned_at) AS "stationEntryAt",
+      (SELECT count(*)::int FROM production.operation o JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id) WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.record->>'station'=s.station_id AND o.state<>'COMPLETED' AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED') AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',o.operation_id::text))) AS "pendingTaskCount"
+      FROM production.station_catalog s LEFT JOIN production.station_responsibility r ON r.installation_id=s.installation_id AND r.authority_scope=s.authority_scope AND r.station=s.station_id AND r.ended_at IS NULL LEFT JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id WHERE s.installation_id=$1 AND s.authority_scope=$2 AND ($3::text IS NULL OR s.station_id COLLATE "C">$3 COLLATE "C") ORDER BY s.station_id COLLATE "C" LIMIT $4`,
+      [principal.installationId, principal.authorityScopeId, afterId ?? null, take],
     );
     const items = [];
     for (const row of rows.rows) {

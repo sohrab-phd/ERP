@@ -5,9 +5,13 @@
 Real accounts, organizational responsibilities, physical stations and permissions
 must be supported through administration and configuration, independent of demo
 identities and data. A supported operation type is distinct from a physical station
-instance. The current fixed station keys do not meet that instance requirement;
-see [UAT-11](../uat/UAT-11-PUNCH.md) for scope and proposed correction. This is a
-documented architectural gap, not an implemented configuration capability.
+instance. UAT-11A implements scoped catalog identities, immutable operation type,
+configurable name and active status, with instance-based grants, responsibilities,
+routes and execution. Administrator configuration and manager responsibility are
+distinct; operators automatically enter their assigned instance. Existing execution
+remains instruction-mode based, accepted by the Owner for the scoped checkpoint;
+evaluate operation-specific UI requirements in their respective UAT suites.
+Migration and acceptance limits are in the [execution record](../uat/UAT-11A-EXECUTION-PLAN.md).
 
 ## Owner-approved operational station responsibility (UAT-10)
 

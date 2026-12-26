@@ -19,7 +19,9 @@ export const productionStations = [
   'PUNCH',
   'PLASMA',
 ] as const;
-export type PlanningStation = (typeof productionStations)[number];
+// Station identifiers are physical instances; older installations may retain
+// their original operation-key identifiers for historical references.
+export type PlanningStation = string;
 export type PlanningCommand =
   | 'SetStationInstruction'
   | 'DraftProductionOrder'
@@ -57,6 +59,12 @@ const commandTargets: Record<PlanningCommand, string> = {
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const keyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+function validStationId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (uuid.test(value) || (productionStations as readonly string[]).includes(value))
+  );
+}
 export function planningKg(value: string): bigint | undefined {
   if (
     typeof value !== 'string' ||
@@ -102,7 +110,7 @@ export function validProductionBody(serialized: string): boolean {
     if (b.command === 'SetStationResponsibility')
       return (
         fields(p, 'expectedAssignmentId,operatorAccountId,station') &&
-        productionStations.includes(p.station as PlanningStation) &&
+        validStationId(p.station) &&
         typeof p.operatorAccountId === 'string' &&
         uuid.test(p.operatorAccountId) &&
         (p.expectedAssignmentId === null ||
@@ -245,7 +253,7 @@ export function validProductionBody(serialized: string): boolean {
                 uuid.test(r.branchId))) &&
             typeof r.id === 'string' &&
             uuid.test(r.id) &&
-            productionStations.includes(r.station as PlanningStation),
+            validStationId(r.station),
         ) &&
         new Set(p.route.map((r: { id: string }) => r.id)).size === p.route.length &&
         (p.branches === undefined
@@ -278,11 +286,7 @@ export function validProductionBody(serialized: string): boolean {
   }
 }
 export function planningRoute(stations: readonly PlanningStation[]) {
-  if (
-    !stations.length ||
-    stations.length > 16 ||
-    stations.some((s) => !productionStations.includes(s))
-  )
+  if (!stations.length || stations.length > 16 || stations.some((s) => !validStationId(s)))
     throw new Error('Invalid route');
   return stations.map((station) => ({ id: crypto.randomUUID(), station }));
 }
@@ -445,7 +449,7 @@ export interface ProductionDependencies {
   viewExecution?(): void;
   forgetSelection?(): void;
 }
-const stationNames: Record<PlanningStation, string> = {
+const legacyStationNames: Record<string, string> = {
   HEAVY_ROLL_OPENER: 'رول‌بازکن سنگین',
   LIGHT_ROLL_HOT: 'رول‌بازکن سبک — ورق گرم',
   LIGHT_ROLL_COLD_GALVANIZED: 'رول‌بازکن سبک — سرد و گالوانیزه',
@@ -515,6 +519,8 @@ const planningStages = [
 ] as const;
 export function createProduction(deps: ProductionDependencies) {
   const root = deps.root;
+  const stationNames: Record<string, string> = { ...legacyStationNames };
+  let configuredStations: string[] = [];
   let customer: Customer | undefined,
     demand: Demand | undefined,
     detail: OrderDetail | undefined,
@@ -901,17 +907,30 @@ export function createProduction(deps: ProductionDependencies) {
     const summary = node('p', 'در حال دریافت وضعیت ایستگاه‌ها…');
     stateHeader.append(summary);
     try {
-      const response = await read<Page<{ assignmentId?: string; pendingTaskCount: number }>>(
-        'stations/query',
-        { limit: 25 },
-      );
+      const items = await readAllStations<{ assignmentId?: string; pendingTaskCount: number }>();
       if (page !== view) return;
-      summary.textContent = `مسئول فعال: ${response.data.items.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه · کارهای در انتظار: ${response.data.items.reduce((n, r) => n + r.pendingTaskCount, 0).toLocaleString('fa-IR')}`;
+      summary.textContent = `مسئول فعال: ${items.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه · کارهای در انتظار: ${items.reduce((n, r) => n + r.pendingTaskCount, 0).toLocaleString('fa-IR')}`;
     } catch {
       if (page === view)
         summary.textContent =
           'وضعیت ایستگاه‌ها در دسترس نیست؛ مدیریت ایستگاه‌ها را تازه‌سازی کنید.';
     }
+  }
+  async function readAllStations<T>(): Promise<T[]> {
+    const items: T[] = [];
+    const seen = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const reply = await read<Page<T>>('stations/query', {
+        limit: 25,
+        ...(cursor ? { cursor } : {}),
+      });
+      items.push(...reply.data.items);
+      cursor = reply.data.nextCursor;
+      if (cursor && seen.has(cursor)) throw new Error('Station pagination did not advance');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return items;
   }
   function preparationReady() {
     if (
@@ -1731,6 +1750,8 @@ export function createProduction(deps: ProductionDependencies) {
   async function loadStations() {
     type StationRow = {
       station: PlanningStation;
+      displayName: string;
+      active: boolean;
       assignmentId?: string;
       operatorUsername?: string;
       operatorDisplayName?: string;
@@ -1741,20 +1762,23 @@ export function createProduction(deps: ProductionDependencies) {
       eligibleOperators: { accountId: string; username: string; displayName?: string }[];
     };
     documents.replaceChildren(node('h3', 'مدیریت مسئولیت ایستگاه‌ها'));
-    const reply = await read<Page<StationRow>>('stations/query', { limit: 25 });
+    const stationRows = await readAllStations<StationRow>();
     const summary = node(
       'p',
-      `${reply.data.items.length.toLocaleString('fa-IR')} ایستگاه · ${reply.data.items.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه دارای مسئول`,
+      `${stationRows.length.toLocaleString('fa-IR')} ایستگاه · ${stationRows.filter((r) => r.assignmentId).length.toLocaleString('fa-IR')} ایستگاه دارای مسئول`,
     );
     documents.append(
       summary,
       node('p', 'نشست فعال فقط وضعیت ورود به سامانه است و حضور فیزیکی را تأیید نمی‌کند.'),
     );
-    for (const row of reply.data.items) {
+    for (const row of stationRows) {
+      const stationName = row.displayName || stationNames[row.station] || row.station;
+      stationNames[row.station] = stationName;
       const card = node('article');
       card.className = 'planning-row';
       card.append(
-        node('h4', stationNames[row.station]),
+        node('h4', stationName),
+        node('p', row.active ? 'ایستگاه فعال' : 'ایستگاه غیرفعال'),
         node(
           'p',
           row.assignmentId
@@ -1781,6 +1805,29 @@ export function createProduction(deps: ProductionDependencies) {
         ),
       );
       card.append(node('p', 'کارهای در انتظار: ' + row.pendingTaskCount.toLocaleString('fa-IR')));
+      if (!row.active) {
+        card.append(node('p', 'برای تعیین مسئول، ابتدا مدیر سامانه باید ایستگاه را فعال کند.'));
+        if (row.assignmentId)
+          card.append(
+            button(
+              'پایان مسئولیت',
+              'p5a-station-end',
+              async () => {
+                if (
+                  window.confirm(
+                    'مسئولیت این ایستگاه پایان یابد؟ کارها و سوابق ایستگاه حفظ می‌شوند.',
+                  )
+                )
+                  await stationWrite('EndStationResponsibility', row.assignmentId!, {});
+              },
+              true,
+              true,
+              row.station,
+            ),
+          );
+        documents.append(card);
+        continue;
+      }
       const label = node('label', 'اپراتور واجد شرایط'),
         select = node('select');
       select.id = 'p5a-station-operator-' + row.station;
@@ -1801,7 +1848,7 @@ export function createProduction(deps: ProductionDependencies) {
           if (
             !select.value ||
             !window.confirm(
-              `مسئول ایستگاه «${stationNames[row.station]}» تغییر کند؟ تغییر هنگام کار در حال اجرا مجاز نیست.`,
+              `مسئول ایستگاه «${stationName}» تغییر کند؟ تغییر هنگام کار در حال اجرا مجاز نیست.`,
             )
           )
             return;
@@ -2823,11 +2870,12 @@ export function createProduction(deps: ProductionDependencies) {
       const label = node('label', 'ایستگاه جدید در این شاخه');
       const select = node('select');
       select.id = 'p5a-branch-station-' + index;
-      for (const station of productionStations) {
+      for (const station of configuredStations) {
         const option = node('option', stationNames[station]);
         option.value = station;
         select.append(option);
       }
+      if (configuredStations[0]) select.value = configuredStations[0];
       label.append(select);
       group.append(
         label,
@@ -2835,12 +2883,13 @@ export function createProduction(deps: ProductionDependencies) {
           'افزودن ایستگاه',
           'p5a-branch-add-station-' + index,
           () => {
-            branch.stations.push(select.value as PlanningStation);
+            branch.stations.push(select.value);
             routeDirty = true;
             render();
           },
           true,
-          branchEditor.reduce((sum, row) => sum + row.stations.length, 0) < 16,
+          configuredStations.length > 0 &&
+            branchEditor.reduce((sum, row) => sum + row.stations.length, 0) < 16,
         ),
       );
       if (branchEditor.length > 2) {
@@ -2982,12 +3031,16 @@ export function createProduction(deps: ProductionDependencies) {
       const label = node('label', 'ایستگاه جدید');
       const select = node('select');
       select.id = 'p5a-route-station';
-      for (const s of productionStations) {
+      for (const s of configuredStations) {
         const o = node('option', stationNames[s]);
         o.value = s;
         select.append(o);
       }
-      select.value = productionStations[0];
+      if (configuredStations[0]) select.value = configuredStations[0];
+      if (!configuredStations.length)
+        region.append(
+          node('p', 'ایستگاه فعالی برای مسیر تولید ثبت نشده است. با مدیر سامانه تماس بگیرید.'),
+        );
       label.append(select);
       region.append(
         label,
@@ -2995,12 +3048,12 @@ export function createProduction(deps: ProductionDependencies) {
           'افزودن ایستگاه',
           'p5a-add-route',
           () => {
-            editor.push(select.value as PlanningStation);
+            editor.push(select.value);
             routeDirty = true;
             render();
           },
           true,
-          editor.length < 16,
+          configuredStations.length > 0 && editor.length < 16,
         ),
         button(
           'ثبت مسیر',
@@ -3676,6 +3729,12 @@ export function createProduction(deps: ProductionDependencies) {
     });
   }
   async function restoreWorkspace() {
+    const catalog = await deps.api<{
+      stations: { stationId: string; displayName: string; active: boolean }[];
+    }>('/identity/station-catalog', {}, undefined, controller.signal);
+    if (!deps.canUse()) throw new Superseded();
+    for (const row of catalog.stations) stationNames[row.stationId] = row.displayName;
+    configuredStations = catalog.stations.filter((row) => row.active).map((row) => row.stationId);
     const resume = deps.resume();
     if (!customer && resume) {
       const reply = await read<Page<Customer>>('customers/query', {

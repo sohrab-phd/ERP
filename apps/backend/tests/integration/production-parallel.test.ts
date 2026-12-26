@@ -209,6 +209,17 @@ void test('independent dimensional branches conserve demand and physical custody
       const punch = actors[0]!,
         guillotine = actors[1]!,
         angle = actors[2]!;
+      for (const [index, account] of mesAccounts.entries()) {
+        const operator = await db.owner.query<{ account_id: string }>(
+          'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+          [h.actor.installationId, 'sales.' + account],
+        );
+        await run('SetStationResponsibility', randomUUID(), {
+          station: ['PUNCH', 'GUILLOTINE_1M', 'ANGLE_SHEAR'][index]!,
+          operatorAccountId: operator.rows[0]!.account_id,
+          expectedAssignmentId: null,
+        });
+      }
       const manager = h.client();
       await manager.login();
       const read = async (kind: string, input: unknown) =>
@@ -291,6 +302,8 @@ void test('independent dimensional branches conserve demand and physical custody
         },
         angle,
       );
+      assert.deepEqual(await ready(), []);
+      await run('DispatchStationTask', b0.id, { nextOperationId: b1.id, expectedRouteVersion: 1 });
       assert.deepEqual(await ready(), [b1.id]);
       const bResult = await read('work/detail', { productionOrderId: orderId });
       const bMeasured = planningRows(bResult.operations).find((row) => row.id === b0.id)!;
@@ -308,6 +321,8 @@ void test('independent dimensional branches conserve demand and physical custody
         reason: 'Approved continuation after synthetic repair',
       });
       await run('ConfirmStationInstruction', a0.id, { revision: 1 }, punch);
+      assert.deepEqual(await ready(), []);
+      await run('DispatchStationTask', a0.id, { nextOperationId: a1.id, expectedRouteVersion: 1 });
       assert.deepEqual(await ready(), [a1.id]);
       const completeA = productionCommand('ConfirmStationInstruction', a1.id, {
         revision: 1,

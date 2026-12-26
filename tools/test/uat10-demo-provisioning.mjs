@@ -77,7 +77,7 @@ try {
         Number(
           (await client.query('SELECT count(*) AS n FROM kernel.schema_migrations')).rows[0].n,
         ),
-        37,
+        (await loadMigrations()).length,
       );
     } finally {
       client.release();
@@ -86,7 +86,7 @@ try {
     await owner.end();
   }
   console.log(
-    'PASS isolated PostgreSQL 18.6: failed transaction rollback, resume, organizational single-role grants, station permissions, repeat provisioning and 37 migration checksums',
+    'PASS isolated PostgreSQL 18.6: failed transaction rollback, resume, organizational single-role grants, station permissions, repeat provisioning and migration checksums',
   );
 } finally {
   if (running) await db.stop();

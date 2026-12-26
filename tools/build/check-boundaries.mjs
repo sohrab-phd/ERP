@@ -85,6 +85,7 @@ for (const file of files) {
           'shipping-read-store.ts',
           'shipping-store.ts',
           'production-store.ts',
+          'station-catalog.ts',
           'inventory-production-store.ts',
           'inventory-discovery-store.ts',
           'inventory-production-discovery-store.ts',
@@ -257,11 +258,36 @@ for (const file of files) {
       issues.push(relative(root, file) + ': Shipping SQL outside persistence owner');
     if (
       (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+      /\bproduction\.station_catalog\b/i.test(node.text) &&
+      file.startsWith(resolve('apps/backend/src') + sep) &&
+      file !== resolve('apps/backend/src/infrastructure/postgresql/station-catalog.ts') &&
+      !(
+        [
+          'production-store.ts',
+          'production-read-store.ts',
+          'production-execution-read-store.ts',
+        ].some((name) => file === resolve('apps/backend/src/infrastructure/postgresql', name)) &&
+        /^\s*SELECT\b/i.test(node.text) &&
+        !/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|CALL|COPY)\b/i.test(
+          node.text,
+        )
+      )
+    )
+      issues.push(relative(root, file) + ': station catalog SQL outside production owner');
+    if (
+      (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       /\bproduction\.(production_order|operation|allocation|source_fact|route_snapshot|product_batch)\b/i.test(
         node.text,
       ) &&
       file.startsWith(resolve('apps/backend/src') + sep) &&
       !productionDocumentRead &&
+      !(
+        file === resolve('apps/backend/src/infrastructure/postgresql/station-catalog.ts') &&
+        /^\s*SELECT\b/i.test(node.text) &&
+        !/\b(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|CALL|COPY)\b/i.test(
+          node.text,
+        )
+      ) &&
       file !== resolve('apps/backend/src/infrastructure/postgresql/production-store.ts')
     )
       issues.push(relative(root, file) + ': Production SQL outside owner');

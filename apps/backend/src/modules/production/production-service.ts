@@ -22,10 +22,9 @@ import {
   type FieldShape,
 } from '@navard/shared-kernel';
 import {
-  stations,
+  validStationIdentity,
   routePredecessor,
   routeLeaf,
-  type Station,
   type ProductionContext,
   type ProductionOrder,
   type PlanningMaterialBasis,
@@ -721,16 +720,24 @@ export class ProductionService {
         exact(row, ['id', 'station', 'branchId']);
         id(row.id);
         if (row.branchId !== undefined) id(row.branchId);
-        if (typeof row.station !== 'string' || !stations.includes(row.station as Station))
+        if (!validStationIdentity(row.station))
           reject('GUARD_INVARIANT', 'Unknown factory Station');
         return {
           id: row.id,
-          station: row.station as Station,
+          station: row.station,
           ...(row.branchId !== undefined ? { branchId: row.branchId } : {}),
         };
       });
       if (!route.length || new Set(route.map((row) => row.id)).size !== route.length)
         reject('GUARD_INVARIANT', 'Route requires unique operation identities');
+      if (
+        this.store.validateActiveStations &&
+        !(await this.store.validateActiveStations(
+          ctx,
+          route.map((row) => row.station),
+        ))
+      )
+        reject('GUARD_INVARIANT', 'Route requires active configured stations');
       const branches =
         ctx.request.payload.branches === undefined
           ? undefined

@@ -3,12 +3,13 @@ import test from 'node:test';
 import { IdentityError, IdentityService } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
 import { stations } from '../../src/modules/production/index.js';
-import { withDatabase } from '../support/database-fixture.js';
+import { withDatabase, seedProductionStations } from '../support/database-fixture.js';
 import { browserHarness, browserTestPassword } from '../support/browser-harness.js';
 import { installation } from '../support/receipt-harness.js';
 
 void test('MAN0105A catalog is administrator-only, reflects production stations, rejects stale additions', () =>
   withDatabase(async (db) => {
+    await seedProductionStations(db, installation, installation, stations);
     const h = await browserHarness(db);
     try {
       const admin = (await h.app.identity.login('receipt.act-sec', browserTestPassword)).token;
@@ -68,7 +69,7 @@ void test('MAN0105A catalog is administrator-only, reflects production stations,
         installation,
         installation,
         undefined,
-        stations.slice(1),
+        { list: () => Promise.resolve([]), requireActive: () => Promise.resolve(false) },
       );
       assert.ok(
         (await reduced.lookupAccount(admin, 'catalog.worker'))?.operatorStations.includes(

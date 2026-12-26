@@ -3,7 +3,8 @@ import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { IdentityService, hashPassword } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
-import { withDatabase } from '../support/database-fixture.js';
+import { PostgresStationCatalog } from '../../src/infrastructure/postgresql/station-catalog.js';
+import { withDatabase, seedProductionStations } from '../support/database-fixture.js';
 
 const installation = '11111111-1111-4111-8111-111111111111';
 const scope = '22222222-2222-4222-8222-222222222222';
@@ -12,6 +13,7 @@ const changedPassword = 'synthetic audit updated password';
 
 void test('security events record administrative changes with attributable safe payloads and database timestamps', async () => {
   await withDatabase(async (db) => {
+    await seedProductionStations(db, installation, scope, ['PUNCH']);
     const adminId = randomUUID(),
       adminPerson = randomUUID(),
       targetPerson = randomUUID();
@@ -29,6 +31,8 @@ void test('security events record administrative changes with attributable safe 
       db.transactions,
       installation,
       scope,
+      undefined,
+      new PostgresStationCatalog(),
     );
     const before = (await db.owner.query<{ now: Date }>('SELECT clock_timestamp() AS now')).rows[0]!
       .now;

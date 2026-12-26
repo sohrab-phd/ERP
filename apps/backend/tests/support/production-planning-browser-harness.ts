@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { CommandRequest, ExecutionContext } from '@navard/shared-kernel';
-import type { DatabaseFixture } from './database-fixture.js';
+import { seedProductionStations, type DatabaseFixture } from './database-fixture.js';
+import { stations } from '../../src/modules/production/index.js';
 import { reservationBrowserHarness } from './reservation-browser-harness.js';
 import { productionCommand } from './production-harness.js';
 import { completed, installation } from './receipt-harness.js';
@@ -26,8 +27,10 @@ export async function planningResponse(response: Response): Promise<PlanningRow>
 export async function productionPlanningHarness(
   db: DatabaseFixture,
   options?: Parameters<typeof reservationBrowserHarness>[1],
+  stationSeeds: readonly string[] = stations,
 ) {
   const h = await reservationBrowserHarness(db, options);
+  await seedProductionStations(db, installation, installation, stationSeeds);
   await h.people.person('plan-foreign', 'ACT-PLAN', h.people.otherCustomerId);
   await h.people.person('plan-org', 'ACT-PLAN');
   await db.owner.query(

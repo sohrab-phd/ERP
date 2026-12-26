@@ -13,7 +13,13 @@ import {
   humanRoles,
 } from '../../src/modules/identity/index.js';
 import { PostgresIdentityStore } from '../../src/infrastructure/postgresql/identity-store.js';
-import { withDatabase, repositoryRoot, type DatabaseFixture } from '../support/database-fixture.js';
+import { PostgresStationCatalog } from '../../src/infrastructure/postgresql/station-catalog.js';
+import {
+  withDatabase,
+  repositoryRoot,
+  seedProductionStations,
+  type DatabaseFixture,
+} from '../support/database-fixture.js';
 import { harness, request } from '../support/synthetic-command.js';
 import { createIdentityHandler } from '../../src/transport/identity-http.js';
 import { createHttpHost, closeHttpHost } from '../../src/transport/http-host.js';
@@ -97,6 +103,7 @@ void test('each development role requires its own current grant and cannot self-
 });
 
 async function setup(db: DatabaseFixture) {
+  await seedProductionStations(db, installation, scope, ['PUNCH']);
   credential ??= hashPassword(password);
   const accountId = randomUUID();
   const personId = randomUUID();
@@ -113,6 +120,8 @@ async function setup(db: DatabaseFixture) {
     db.transactions,
     installation,
     scope,
+    undefined,
+    new PostgresStationCatalog(),
   );
   fixtureDatabases.set(service, db);
   const admin = await service.login('fixture.steward', password);

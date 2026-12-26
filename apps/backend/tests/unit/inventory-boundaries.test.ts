@@ -20,6 +20,10 @@ void test('import checker rejects inventory store and SQL bypasses from transpor
       "export const bypass = 'UPDATE inventory.balance SET on_hand=99';\n",
       'inventory SQL outside sole persistence owner',
     ],
+    [
+      "export const bypass = 'UPDATE production.station_catalog SET active=false';\n",
+      'station catalog SQL outside production owner',
+    ],
   ];
   for (const [source, finding] of sources) {
     await writeFile(target, source!, { flag: 'wx' });

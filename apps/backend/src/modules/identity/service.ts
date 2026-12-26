@@ -29,18 +29,28 @@ const roleLabels: Record<HumanRole, string> = {
   'ACT-FIN': 'مالی',
   'ACT-CUST': 'مشتری',
 };
-const stationLabels: Record<string, string> = {
-  HEAVY_ROLL_OPENER: 'رول‌بازکن سنگین',
-  LIGHT_ROLL_HOT: 'رول‌بازکن سبک گرم',
-  LIGHT_ROLL_COLD_GALVANIZED: 'رول‌بازکن سبک سرد و گالوانیزه',
-  GUILLOTINE_6M: 'گیوتین ۶ متری',
-  GUILLOTINE_3M: 'گیوتین ۳ متری',
-  GUILLOTINE_2M: 'گیوتین ۲ متری',
-  GUILLOTINE_1M: 'گیوتین ۱ متری',
-  ANGLE_SHEAR: 'قیچی نبشی',
-  PUNCH: 'پانچ',
-  PLASMA: 'پلاسما',
-};
+/** Production-owned station catalog; the transaction must be shared with identity. */
+export interface IdentityStationCatalog {
+  list(
+    tx: TransactionContext,
+    installation: string,
+    authority: string,
+  ): Promise<
+    readonly {
+      stationId: string;
+      displayName: string;
+      operationType: string;
+      active: boolean;
+      revision: number;
+    }[]
+  >;
+  requireActive(
+    tx: TransactionContext,
+    installation: string,
+    authority: string,
+    stationId: string,
+  ): Promise<boolean>;
+}
 
 interface Issuance {
   digest: string;
@@ -140,7 +150,7 @@ export class IdentityService {
     private readonly installationId: string,
     private readonly authorityScopeId: string,
     private readonly salesQueryTransactions?: SalesQueryTransactions,
-    private readonly stationCatalog: readonly string[] = Object.keys(stationLabels),
+    private readonly stationCatalog?: IdentityStationCatalog,
   ) {
     if (!validUuid(installationId) || !validUuid(authorityScopeId))
       throw new IdentityError('invalid');
@@ -691,6 +701,7 @@ export class IdentityService {
   async assignmentCatalog(token: string) {
     return this.transaction(async (tx) => {
       await this.requireAdmin(tx, digest(token));
+      if (!this.stationCatalog) throw new IdentityError('busy');
       return {
         roles: humanRoles
           .filter((role) => role !== 'ACT-CUST')
@@ -701,10 +712,28 @@ export class IdentityService {
             // Historical disposition flags no longer authorize factual output recording.
             productionDisposition: false,
           })),
-        stations: this.stationCatalog.map((station) => ({
-          station,
-          label: stationLabels[station] ?? station,
-        })),
+        stations: (await this.stationCatalog.list(tx, this.installationId, this.authorityScopeId))
+          .filter((station) => station.active)
+          .map((station) => ({ station: station.stationId, label: station.displayName })),
+      };
+    });
+  }
+  async configuredStations(token: string) {
+    return this.transaction(async (tx) => {
+      const session = await this.requireSession(tx, digest(token));
+      if (session.passwordChangeRequired) throw new IdentityError('forbidden');
+      const grants = await this.store.grants(tx, this.installationId, session.accountId);
+      if (
+        !grants.some((g) =>
+          ['ACT-SEC', 'ACT-PLAN', 'ACT-OP'].some((role) =>
+            sameGrant(g, role as HumanRole, this.authorityScopeId, ''),
+          ),
+        )
+      )
+        throw new IdentityError('forbidden');
+      if (!this.stationCatalog) throw new IdentityError('busy');
+      return {
+        stations: await this.stationCatalog.list(tx, this.installationId, this.authorityScopeId),
       };
     });
   }
@@ -844,7 +873,6 @@ export class IdentityService {
     input: { accountId: string; station: string; enabled: boolean },
   ): Promise<void> {
     if (
-      (input.enabled && !this.stationCatalog.some((station) => station === input.station)) ||
       typeof input.station !== 'string' ||
       input.station.length < 1 ||
       input.station.length > 64 ||
@@ -856,6 +884,18 @@ export class IdentityService {
     await this.transaction(async (tx) => {
       const actor = await this.requireAdmin(tx, tokenDigest),
         target = await this.requireAccount(tx, input.accountId);
+      if (input.enabled) {
+        if (!this.stationCatalog) throw new IdentityError('busy');
+        if (
+          !(await this.stationCatalog.requireActive(
+            tx,
+            this.installationId,
+            this.authorityScopeId,
+            input.station,
+          ))
+        )
+          throw new IdentityError('invalid');
+      }
       if (
         input.enabled &&
         (!target.enabled ||

@@ -7,7 +7,7 @@ import {
   type JsonObject,
 } from '@navard/shared-kernel';
 import {
-  stations,
+  validStationIdentity,
   routePredecessor,
   type ProductionOrder,
   type ProductionOperation,
@@ -78,7 +78,11 @@ export interface ExecutionStationEvidence {
   arrivalRecorded: boolean;
 }
 export interface ExecutionReadStore {
-  dispatches?(ctx: ExecutionReadContext, orderId: string, routeVersion: number): Promise<readonly { targetId: string; predecessorId: string; branchId: string | null }[]>;
+  dispatches?(
+    ctx: ExecutionReadContext,
+    orderId: string,
+    routeVersion: number,
+  ): Promise<readonly { targetId: string; predecessorId: string; branchId: string | null }[]>;
   stationEvidence?(
     ctx: ExecutionReadContext,
     orderId: string,
@@ -212,8 +216,8 @@ export function parseExecutionRead(kind: ExecutionReadKind, raw: unknown): Execu
       out.filters.view = f.view;
     }
     if (f.station !== undefined) {
-      if (!stations.includes(f.station as (typeof stations)[number])) invalid();
-      out.filters.station = f.station as string;
+      if (!validStationIdentity(f.station)) invalid();
+      out.filters.station = f.station;
     }
     if (f.state !== undefined) {
       if (!operationStates.includes(f.state as string)) invalid();
@@ -315,7 +319,7 @@ export class ExecutionBrowserReads {
     )
       unavailable();
     const ids = route.map((r) => r.id);
-    if (route.some((r) => !validUuid(r.id) || !stations.includes(r.station))) unavailable();
+    if (route.some((r) => !validUuid(r.id) || !validStationIdentity(r.station))) unavailable();
     if (operationId && !ids.includes(operationId)) throw new ProductionReadError(404, 'not-found');
     if (ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations) {
       const station = route.find((r) => r.id === operationId)?.station;
@@ -364,7 +368,15 @@ export class ExecutionBrowserReads {
           .every((p) => p.state === 'COMPLETED'),
         dispatchAuthorized: (() => {
           const previous = routePredecessor(order, op.id);
-          return !previous || dispatches.some((d) => d.targetId === op.id && d.predecessorId === previous.id && d.branchId === (r.branchId ?? null));
+          return (
+            !previous ||
+            dispatches.some(
+              (d) =>
+                d.targetId === op.id &&
+                d.predecessorId === previous.id &&
+                d.branchId === (r.branchId ?? null),
+            )
+          );
         })(),
         ...(hasInstruction ? { instruction: proof.instruction! } : {}),
         ...(proof
@@ -443,7 +455,12 @@ export class ExecutionBrowserReads {
       let authorizedIds: readonly string[] | undefined;
       if (ctx.actor.actorRole === 'ACT-OP' && this.ports.operatorStations) {
         const operation = detail.operations[0];
-        if (!operation?.instruction || !operation.predecessorComplete || !operation.dispatchAuthorized || !this.store.stationSources)
+        if (
+          !operation?.instruction ||
+          !operation.predecessorComplete ||
+          !operation.dispatchAuthorized ||
+          !this.store.stationSources
+        )
           return [];
         const raw = operation.instruction.input;
         if (
@@ -492,7 +509,7 @@ export class ExecutionBrowserReads {
     for (const row of rows)
       if (
         ![row.operationId, row.productionOrderId, row.salesOrderId, row.itemId].every(validUuid) ||
-        !stations.includes(row.station as (typeof stations)[number]) ||
+        !validStationIdentity(row.station) ||
         (row.customerId !== undefined && row.customerId !== ctx.actor.customerScope) ||
         (allowed !== undefined && !allowed.includes(row.station)) ||
         (row.instruction != null && !isJsonObject(row.instruction)) ||

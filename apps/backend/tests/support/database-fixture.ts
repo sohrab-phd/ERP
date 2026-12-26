@@ -34,6 +34,20 @@ export interface DatabaseFixture {
   counts(): Promise<{ facts: number; outcomes: number; audits: number }>;
 }
 
+/** Explicit synthetic stations for tests exercising the former keyed fixtures. */
+export async function seedProductionStations(
+  db: DatabaseFixture,
+  installation: string,
+  authority: string,
+  stationIds: readonly string[],
+) {
+  await db.owner.query(
+    `INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,operation_type,active)
+     SELECT $1,$2,s,s,s,true FROM unnest($3::text[]) s ON CONFLICT DO NOTHING`,
+    [installation, authority, stationIds],
+  );
+}
+
 export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promise<T>): Promise<T> {
   assert.equal(process.env.NODE_ENV, 'test');
   const runtimeUrl = new URL(required('TEST_DATABASE_URL'));
@@ -109,6 +123,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON production.station_responsibility TO ${quotedRole}`,
     );
+    await owner.query(`GRANT SELECT,INSERT,UPDATE ON production.station_catalog TO ${quotedRole}`);
     await owner.query(
       `GRANT SELECT,INSERT,UPDATE ON production.production_order,production.operation,production.allocation TO ${quotedRole}`,
     );
@@ -177,7 +192,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       'TRUNCATE inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',
     );
     await owner.query(
-      'TRUNCATE production.station_responsibility,identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
+      'TRUNCATE production.station_catalog,production.station_responsibility,identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
     );
     await owner.query('CREATE SCHEMA IF NOT EXISTS envelope_test');
     await owner.query(

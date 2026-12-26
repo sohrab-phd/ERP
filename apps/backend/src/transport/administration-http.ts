@@ -4,6 +4,7 @@ import {
   validUuid,
   validUnicode,
   type ExecutionContext,
+  type ExecutionResult,
 } from '@navard/shared-kernel';
 import {
   genealogyRootKinds,
@@ -33,6 +34,7 @@ export interface AdministratorTraceInput {
 /** Explicit application-administrator queries; there is deliberately no command/restore route. */
 export function createAdministrationHandler(ports: {
   identity: IdentityService;
+  command(input: string, actor: ExecutionContext): Promise<ExecutionResult>;
   query(actor: ExecutionContext, input: SupervisionInput, signal: AbortSignal): Promise<unknown>;
   trace(
     actor: ExecutionContext,
@@ -50,7 +52,10 @@ export function createAdministrationHandler(ports: {
     }
     active++;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(
+      () => controller.abort(),
+      request.url === '/administration/station-commands' ? 30000 : 8000,
+    );
     timer.unref();
     try {
       if (
@@ -61,7 +66,8 @@ export function createAdministrationHandler(ports: {
         throw new IdentityError('forbidden');
       const status = request.url === '/administration/status';
       const trace = request.url === '/administration/trace';
-      if (!status && !trace && request.url !== '/administration/supervision') {
+      const stationCommand = request.url === '/administration/station-commands';
+      if (!status && !trace && !stationCommand && request.url !== '/administration/supervision') {
         respond(response, 404, { error: 'not-found' });
         request.resume();
         return;
@@ -84,6 +90,24 @@ export function createAdministrationHandler(ports: {
           throw new IdentityError('forbidden');
       };
       await authorize();
+      if (stationCommand) {
+        const input = await requestJson(request);
+        if (input.command !== 'SavePhysicalStation') throw new IdentityError('invalid');
+        const result = await ports.command(JSON.stringify(input), actor);
+        await authorize();
+        const code =
+          result.status === 'completed'
+            ? result.result.outcome === 'accepted'
+              ? 200
+              : 422
+            : result.status === 'conflict'
+              ? 409
+              : result.status === 'admission-denied'
+                ? 403
+                : 503;
+        respond(response, code, result);
+        return;
+      }
       let result: unknown;
       if (status) {
         if (

@@ -26,9 +26,14 @@ const accounts = {
 };
 export const usernames = Object.keys(accounts);
 export const stationAccounts = {
-  'demo.punch': 'PUNCH',
-  'demo.guillotine': 'GUILLOTINE_1M',
-  'demo.angle': 'ANGLE_SHEAR',
+  'demo.punch': '8cb0c1db-0ac5-4afe-bc0c-05a59151a001',
+  'demo.guillotine': '8cb0c1db-0ac5-4afe-bc0c-05a59151a002',
+  'demo.angle': '8cb0c1db-0ac5-4afe-bc0c-05a59151a003',
+};
+const demoStations = {
+  [stationAccounts['demo.punch']]: ['PUNCH', 'پانچ نمونه'],
+  [stationAccounts['demo.guillotine']]: ['GUILLOTINE_1M', 'گیوتین نمونه'],
+  [stationAccounts['demo.angle']]: ['ANGLE_SHEAR', 'قیچی نبشی نمونه'],
 };
 // Dedicated synthetic roles for the accepted organizational staff interfaces.
 const organizationAccounts = {
@@ -236,6 +241,18 @@ export async function provisionDemoAccounts(config) {
           [config.installation, username],
         );
         if (current.rowCount) continue;
+        if (station) {
+          const [operationType, displayName] = demoStations[station];
+          await client.query(
+            'INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,operation_type,active) VALUES ($1,$1,$2,$3,$4,true) ON CONFLICT DO NOTHING',
+            [config.installation, station, displayName, operationType],
+          );
+          const configured = await client.query(
+            'SELECT 1 FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$1 AND station_id=$2 AND operation_type=$3 AND active',
+            [config.installation, station, operationType],
+          );
+          if (!configured.rowCount) throw new Error('Demo station is not available');
+        }
         const account = randomUUID();
         await client.query(
           'INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) VALUES ($1,$2,$3,$4,$5)',

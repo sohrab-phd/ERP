@@ -5,7 +5,7 @@ import {
   type ExecutionCommand,
   type ExecutionDependencies,
 } from './execution-command.js';
-import { planningKg, productionStations } from './production.js';
+import { planningKg } from './production.js';
 import { workflowProgress, workflowStage } from './workflow-progress.js';
 import {
   stationReasonNames,
@@ -96,7 +96,7 @@ interface Page<T> {
   items: T[];
   nextCursor?: string;
 }
-const labels: Record<string, string> = {
+const defaultLabels: Record<string, string> = {
   PUNCH: 'پانچ',
   GUILLOTINE_1M: 'گیوتین ۱ متر',
   GUILLOTINE_2M: 'گیوتین ۲ متر',
@@ -132,6 +132,7 @@ const actionNames: Partial<Record<ExecutionCommand, string>> = {
 class Superseded extends Error {}
 export function createExecution(deps: ExecutionDependencies) {
   const root = deps.root;
+  const labels: Record<string, string> = { ...defaultLabels };
   let active = false,
     mounted = false,
     sending = false,
@@ -344,22 +345,34 @@ export function createExecution(deps: ExecutionDependencies) {
     heading.textContent =
       deps.role() === 'ACT-PLAN' ? 'پایش اجرای تولید' : 'کارتابل عملیات ایستگاه';
     body.replaceChildren();
+    const catalogGeneration = generation;
+    const catalog = await deps.api<{
+      stations: { stationId: string; displayName: string; active: boolean }[];
+    }>('/identity/station-catalog', {}, undefined, controller.signal);
+    if (!permitted() || catalogGeneration !== generation) throw new Superseded();
+    for (const row of catalog.stations) labels[row.stationId] = row.displayName;
     if (deps.role() === 'ACT-OP') {
-      const current = await read<{ station?: string }>('current-station', {}, undefined);
+      const current = await read<{
+        station?: string;
+        displayName?: string;
+        operationType?: string;
+      }>('current-station', {}, undefined);
       station = current.station ?? '';
       if (!station) {
         body.append(node('p', 'ایستگاه کاری برای شما تعیین نشده است. با مدیر تولید تماس بگیرید.'));
         body.append(button('تازه‌سازی ایستگاه کاری', 'p5b-refresh-assignment', () => queue()));
         return;
       }
-      body.append(node('strong', 'ایستگاه کاری: ' + (labels[station] ?? station)));
-    }
-    if (deps.role() === 'ACT-OP' && (deps.stations?.() ?? []).length === 0) {
       body.append(
-        node('p', 'برای این حساب ایستگاه مجازی ثبت نشده است. با مسئول دسترسی تماس بگیرید.'),
+        node('strong', 'ایستگاه کاری: ' + (current.displayName ?? labels[station] ?? station)),
       );
-      note('');
-      return;
+      if (current.operationType)
+        body.append(
+          node(
+            'p',
+            'نوع عملیات: ' + (defaultLabels[current.operationType] ?? current.operationType),
+          ),
+        );
     }
     const tabs = node('nav');
     tabs.className = 'actions mes-tabs';
@@ -391,8 +404,8 @@ export function createExecution(deps: ExecutionDependencies) {
     refresh.id = 'p5b-refresh-work';
     refresh.className = 'secondary';
     form.append(label, refresh);
-    const assigned = deps.role() === 'ACT-PLAN' ? productionStations : (deps.stations?.() ?? []);
-    if (station && !assigned.includes(station)) station = '';
+    const assigned = catalog.stations.filter((row) => row.active).map((row) => row.stationId);
+    if (deps.role() === 'ACT-PLAN' && station && !assigned.includes(station)) station = '';
     if (deps.role() === 'ACT-PLAN' && assigned.length > 1) {
       const filterLabel = node('label', 'ایستگاه مجاز'),
         filter = node('select');

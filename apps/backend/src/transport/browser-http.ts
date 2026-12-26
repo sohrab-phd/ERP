@@ -104,6 +104,7 @@ export function createBrowserHandler(
         '/identity/accounts',
         '/identity/account-list',
         '/identity/assignment-catalog',
+        '/identity/station-catalog',
         '/identity/trace-customers',
         '/identity/portal-settings',
         '/identity/account-update',
@@ -123,9 +124,12 @@ export function createBrowserHandler(
       ].includes(route);
       const administration =
         handlers.administration !== undefined &&
-        ['/administration/supervision', '/administration/status', '/administration/trace'].includes(
-          route,
-        );
+        [
+          '/administration/supervision',
+          '/administration/status',
+          '/administration/trace',
+          '/administration/station-commands',
+        ].includes(route);
       const genealogy =
         handlers.genealogy !== undefined &&
         /^\/genealogy\/(forward|backward)\/(unit|lot|receipt|package|shipment|fact|operation|order|batch|sales_order|receiving_unit)\/[0-9a-f-]{36}$/u.test(

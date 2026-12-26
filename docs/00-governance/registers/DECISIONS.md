@@ -22,8 +22,13 @@ definitions and permissions through supported configuration and administration.
 Business logic must not depend on demo usernames, fixture identifiers, fixed
 station names or demo data. Supported operation types may be fixed when justified
 by approved requirements; physical station instances are separately configurable.
-This principle does not itself approve a schema or redesign. The present gap and
-proposed bounded correction are recorded in [UAT-11](../../uat/UAT-11-PUNCH.md).
+The Owner subsequently approved UAT-11A implementation, including a forward
+migration, with no development reset, deployment, commit or push. Actual delivery,
+evidence and remaining acceptance limits are in the [execution record](../../uat/UAT-11A-EXECUTION-PLAN.md).
+The Owner now accepts the architectural checkpoint and its shared instruction-mode
+workspace within the verified scope, not unrestricted UAT-11A or UAT-11. Evaluate
+operation-specific UI requirements in their respective UAT suites. Verify fresh
+initialization without mandatory demo fixtures as a deployment requirement.
 
 ## UAT-10 — Disposable development database policy
 

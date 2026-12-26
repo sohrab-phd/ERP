@@ -28,7 +28,7 @@ import {
 } from './infrastructure/postgresql/inbound-store.js';
 import {
   ExecutionBrowserReads,
-  stations,
+  validStationIdentity,
   parseExecutionRead,
   type ExecutionReadContext,
 } from './modules/production/index.js';
@@ -70,6 +70,7 @@ import {
 import { InventoryProductionDiscoveryService } from './modules/inventory/index.js';
 import { PostgresInventoryProductionDiscoveryStore } from './infrastructure/postgresql/inventory-production-discovery-store.js';
 import { PostgresProductionReadStore } from './infrastructure/postgresql/production-read-store.js';
+import { PostgresStationCatalog } from './infrastructure/postgresql/station-catalog.js';
 import { ProductionReadCursors } from './transport/production-cursors.js';
 import { createProductionBrowserHandler } from './transport/production-browser-http.js';
 import type { PlanningBrowserPrincipal } from './modules/identity/index.js';
@@ -97,6 +98,7 @@ import { createLogger } from './infrastructure/logging/json-logger.js';
 import { createHttpHost, closeHttpHost } from './transport/http-host.js';
 import { createIdentityHandler } from './transport/identity-http.js';
 import { createAdministrationHandler } from './transport/administration-http.js';
+import { stationCatalogCommand } from './modules/production/index.js';
 import { PostgresAdministrationReads } from './infrastructure/postgresql/administration-read-store.js';
 import {
   IdentityService,
@@ -220,13 +222,14 @@ export function compose(config: Readonly<Config>) {
     statementTimeoutMs: 4000,
     lockTimeoutMs: 1000,
   });
+  const stationCatalog = new PostgresStationCatalog();
   const identity = new IdentityService(
     new PostgresIdentityStore(pool, readStaffCustomers),
     transactions,
     config.installationId,
     config.installationId,
     salesIdentityTransactions,
-    stations,
+    stationCatalog,
   );
   const org = (context: ExecutionContext) =>
     context.customerScope === undefined && context.temporary !== true;
@@ -833,6 +836,7 @@ export function compose(config: Readonly<Config>) {
       ...reservations.contracts(),
       ...shipping.contracts(),
       ...production.contracts(),
+      stationCatalogCommand(stationCatalog),
     ]),
     transactions,
     outcomes: new PostgresOutcomes(),
@@ -864,6 +868,20 @@ export function compose(config: Readonly<Config>) {
       ...reservationPolicies,
       ...shippingPolicies,
       ...productionPolicies,
+      {
+        command: 'SavePhysicalStation',
+        version: 1,
+        roles: ['ACT-SEC'],
+        canTarget: (actor, request) =>
+          Promise.resolve(
+            org(actor) &&
+              actor.installationId === config.installationId &&
+              actor.authorityScopeId === config.installationId &&
+              request.target.kind === 'physical-station' &&
+              request.target.id.length <= 80,
+          ),
+        canDisclose: (actor) => Promise.resolve(org(actor) && actor.actorRole === 'ACT-SEC'),
+      },
       {
         command: 'PostGoodsReceipt',
         version: 1,
@@ -1902,7 +1920,11 @@ export function compose(config: Readonly<Config>) {
       input: { ...input, cursor: null },
       policy: 1,
     });
-    const cursor = planningCursors.read(input.cursor, binding);
+    const cursor = planningCursors.read(
+      input.cursor,
+      binding,
+      kind === 'stations/query' ? validStationIdentity : validUuid,
+    );
     let freshCustomers = customerId ? [customerId] : [];
     await identity.authorizePlanningReader(principal, freshCustomers, undefined, signal);
     const actor = customerId
@@ -1926,7 +1948,12 @@ export function compose(config: Readonly<Config>) {
         freshCustomers = candidates.map((r) => r.customerId);
         result = candidates;
       } else if (kind === 'stations/query') {
-        result = { items: await planningReadStore.stationResponsibilities(principal, tx.context) };
+        result = await planningReadStore.stationResponsibilities(
+          principal,
+          tx.context,
+          cursor.afterId,
+          input.limit + 1,
+        );
       } else if (kind === 'dispatches/query') {
         const rows = await planningReadStore.pendingDispatches(
           principal,
@@ -2051,7 +2078,12 @@ export function compose(config: Readonly<Config>) {
           throw new ProductionReadError(503, 'unavailable');
         const row = raw as Record<string, unknown>;
         const id = row[key];
-        if (!validUuid(id) || id <= previous) throw new ProductionReadError(503, 'unavailable');
+        if (
+          typeof id !== 'string' ||
+          !(kind === 'stations/query' ? validStationIdentity(id) : validUuid(id)) ||
+          id <= previous
+        )
+          throw new ProductionReadError(503, 'unavailable');
         previous = id;
         records.push(row);
       }
@@ -2070,18 +2102,20 @@ export function compose(config: Readonly<Config>) {
       };
     };
     let data: unknown = result;
-    if (kind.endsWith('/query') && kind !== 'stations/query')
+    if (kind.endsWith('/query'))
       data = page(
         result,
         roster
           ? 'customerId'
-          : kind === 'demand/query'
-            ? 'orderId'
-            : kind === 'materials/query'
-              ? 'unitId'
-              : kind === 'sales-reviews/query'
-                ? 'reviewId'
-                : 'id',
+          : kind === 'stations/query'
+            ? 'station'
+            : kind === 'demand/query'
+              ? 'orderId'
+              : kind === 'materials/query'
+                ? 'unitId'
+                : kind === 'sales-reviews/query'
+                  ? 'reviewId'
+                  : 'id',
       );
     if (kind === 'orders/detail') {
       const detail = result as Record<string, unknown>,
@@ -2386,6 +2420,7 @@ export function compose(config: Readonly<Config>) {
   });
   const administrationHandler = createAdministrationHandler({
     identity,
+    command,
     trace: async (actor, input, signal) => {
       const tx = await administrationTransactions.begin('read-snapshot', signal);
       try {

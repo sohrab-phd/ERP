@@ -1,6 +1,7 @@
 import { createAdministration } from './administration.js';
 import { formatBusinessTime } from './business-time.js';
 import { createGenealogy, type TraceScope } from './genealogy.js';
+import { productionStations } from './production.js';
 
 interface Dependencies {
   root: HTMLElement;
@@ -218,17 +219,30 @@ export function createAdministratorPortal(d: Dependencies) {
   navButton(userGroup, 'users', 'فهرست کاربران');
   navButton(userGroup, 'create-user', 'ایجاد حساب کاربری');
   nav.append(userGroup);
+  navButton(nav, 'station-config', 'پیکربندی ایستگاه‌های تولید', 'factory');
   const factory = node('details');
   factory.open = true;
   const factoryTitle = node('summary', 'نظارت بر کارخانه');
   factoryTitle.prepend(icon('factory'));
   factory.append(factoryTitle);
   const supervisionGroups: { key: string; label: string; pages: string[] }[] = [
-    { key: 'procurement', label: 'خرید و اطلاعات پایه', pages: ['purchasing', 'purchase-evidence', 'proformas', 'customers', 'catalogues'] },
+    {
+      key: 'procurement',
+      label: 'خرید و اطلاعات پایه',
+      pages: ['purchasing', 'purchase-evidence', 'proformas', 'customers', 'catalogues'],
+    },
     { key: 'warehouse', label: 'انبار و موجودی', pages: ['inventory'] },
     { key: 'sales', label: 'فروش و سفارش‌ها', pages: ['sales', 'demand'] },
-    { key: 'production', label: 'برنامه‌ریزی و تولید', pages: ['production', 'stations', 'execution', 'residuals'] },
-    { key: 'shipping', label: 'ارسال و اسناد مالی', pages: ['weighing', 'shipping', 'packages', 'invoices'] },
+    {
+      key: 'production',
+      label: 'برنامه‌ریزی و تولید',
+      pages: ['production', 'stations', 'execution', 'residuals'],
+    },
+    {
+      key: 'shipping',
+      label: 'ارسال و اسناد مالی',
+      pages: ['weighing', 'shipping', 'packages', 'invoices'],
+    },
     { key: 'records', label: 'ردیابی و سوابق', pages: ['traceability', 'genealogy'] },
   ];
   const pageGroups = new Map<string, HTMLDetailsElement>();
@@ -294,6 +308,202 @@ export function createAdministratorPortal(d: Dependencies) {
       `زمان دریافت اطلاعات: ${date(value)}؛ برای وضعیت جدید تازه‌سازی کنید.`,
       'admin-stamp',
     );
+  }
+  async function stationConfiguration() {
+    type Station = {
+      stationId: string;
+      displayName: string;
+      operationType: string;
+      active: boolean;
+      revision: number;
+    };
+    const attempt = generation;
+    const response = await d.api<{ stations: Station[] }>(
+      '/identity/station-catalog',
+      {},
+      controller.signal,
+    );
+    if (!current(attempt)) return;
+    const create = panel('ایجاد ایستگاه تولید', 'نوع عملیات پس از ایجاد قابل تغییر نیست.');
+    const form = node('form');
+    const nameLabel = node('label', 'نام ایستگاه');
+    const name = node('input');
+    name.id = 'admin-new-station-name';
+    name.required = true;
+    name.maxLength = 120;
+    name.dir = 'auto';
+    nameLabel.append(name);
+    const typeLabel = node('label', 'نوع عملیات');
+    const operation = node('select');
+    operation.id = 'admin-new-station-type';
+    for (const value of productionStations) {
+      const option = node('option', enumLabels[value] ?? value);
+      option.value = value;
+      operation.append(option);
+    }
+    typeLabel.append(operation);
+    const createButton = node('button', 'ایجاد ایستگاه');
+    createButton.id = 'admin-create-station';
+    form.append(nameLabel, typeLabel, createButton);
+    create.append(form);
+    const list = panel(
+      'ایستگاه‌های ثبت‌شده',
+      'نام را می‌توان تغییر داد؛ سوابق ایستگاه حفظ می‌شود.',
+    );
+    if (!response.stations.length) list.append(node('p', 'هنوز ایستگاهی ثبت نشده است.'));
+    type StationChange = {
+      stationId?: string;
+      displayName: string;
+      operationType: string;
+      active: boolean;
+      expectedRevision: number | null;
+    };
+    const slot = 'erp-station-command:' + d.accountId();
+    let pending = sessionStorage.getItem(slot);
+    const recovery = node('div');
+    recovery.append(node('p', 'نتیجهٔ درخواست پیشین قطعی نیست. همان درخواست را پیگیری کنید.'));
+    const retry = button(recovery, 'پیگیری همان درخواست', () => void transmit());
+    retry.id = 'admin-station-retry';
+    function showPending() {
+      create.inert = !!pending;
+      list.inert = !!pending;
+      recovery.hidden = !pending;
+      if (pending)
+        status.textContent = 'نتیجهٔ درخواست پیشین قطعی نیست. همان درخواست را پیگیری کنید.';
+    }
+    async function transmit() {
+      if (busy || !current(attempt) || !pending) return;
+      busy = true;
+      retry.disabled = true;
+      status.textContent = 'در حال ثبت تغییر…';
+      try {
+        const reply = await d.api<{ status: string; result?: { outcome: string } }>(
+          '/administration/station-commands',
+          JSON.parse(pending) as object,
+          controller.signal,
+        );
+        if (!current(attempt)) return;
+        if (reply.status !== 'completed' || reply.result?.outcome !== 'accepted')
+          throw new Error('uncertain');
+        sessionStorage.removeItem(slot);
+        pending = null;
+        busy = false;
+        open('station-config');
+      } catch (error) {
+        const code =
+          error && typeof error === 'object' && 'status' in error
+            ? (error as { status: number }).status
+            : 0;
+        if ([400, 409, 422].includes(code)) {
+          sessionStorage.removeItem(slot);
+          pending = null;
+          showPending();
+          if (current(attempt))
+            status.textContent =
+              'درخواست رد شد؛ نام، وضعیت و کارهای ناتمام ایستگاه را بررسی و فهرست را تازه‌سازی کنید.';
+        } else if (current(attempt)) {
+          status.textContent =
+            'نتیجهٔ درخواست قطعی نیست. برای پیگیری، همان درخواست را دوباره بفرستید.';
+        }
+      } finally {
+        if (current(attempt)) {
+          busy = false;
+          retry.disabled = false;
+        }
+      }
+    }
+    async function save(change: StationChange) {
+      if (busy || pending || !current(attempt)) return;
+      const { stationId = crypto.randomUUID(), ...payload } = change;
+      if (
+        !payload.displayName ||
+        [...payload.displayName].length > 120 ||
+        /[\u0000-\u001f\u007f]/u.test(payload.displayName) ||
+        new TextEncoder().encode(payload.displayName).length > 480
+      ) {
+        status.textContent = 'نام ایستگاه باید بین ۱ تا ۱۲۰ نویسه و بدون نویسهٔ کنترلی باشد.';
+        return;
+      }
+      const command = JSON.stringify({
+        command: 'SavePhysicalStation',
+        contract_version: 1,
+        idempotency_key: crypto.randomUUID(),
+        target: { kind: 'physical-station', id: stationId },
+        payload,
+        preconditions: {},
+      });
+      try {
+        sessionStorage.setItem(slot, command);
+        pending = command;
+      } catch {
+        status.textContent = 'ذخیرهٔ پیگیری درخواست در مرورگر ممکن نیست؛ تغییری ارسال نشد.';
+        return;
+      }
+      showPending();
+      await transmit();
+    }
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const displayName = name.value.trim();
+      if (!displayName) {
+        name.focus();
+        return;
+      }
+      void save({
+        displayName,
+        operationType: operation.value,
+        active: true,
+        expectedRevision: null,
+      });
+    });
+    for (const station of response.stations) {
+      const row = node('article', '', 'planning-row');
+      row.append(
+        node('h4', station.displayName),
+        node('p', 'نوع عملیات: ' + (enumLabels[station.operationType] ?? station.operationType)),
+        node('p', station.active ? 'فعال' : 'غیرفعال'),
+      );
+      const rename = node('form');
+      const renameLabel = node('label', 'نام ایستگاه');
+      const input = node('input');
+      input.value = station.displayName;
+      input.required = true;
+      input.maxLength = 120;
+      input.dir = 'auto';
+      renameLabel.append(input);
+      const submit = node('button', 'ذخیره نام');
+      rename.append(renameLabel, submit);
+      rename.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const displayName = input.value.trim();
+        if (displayName && displayName !== station.displayName)
+          void save({
+            stationId: station.stationId,
+            displayName,
+            operationType: station.operationType,
+            active: station.active,
+            expectedRevision: station.revision,
+          });
+      });
+      const toggleStation = button(row, station.active ? 'غیرفعال‌کردن' : 'فعال‌کردن', () => {
+        const question = station.active
+          ? 'این ایستگاه غیرفعال شود؟ کارهای ناتمام مانع غیرفعال‌سازی می‌شوند.'
+          : 'این ایستگاه فعال شود؟';
+        if (window.confirm(question))
+          void save({
+            stationId: station.stationId,
+            displayName: station.displayName,
+            operationType: station.operationType,
+            active: !station.active,
+            expectedRevision: station.revision,
+          });
+      });
+      toggleStation.className = 'secondary';
+      row.prepend(rename);
+      list.append(row);
+    }
+    body.append(recovery, create, list);
+    showPending();
   }
   async function dashboard() {
     const attempt = generation;
@@ -609,12 +819,20 @@ export function createAdministratorPortal(d: Dependencies) {
   }
   async function supervision(module: string) {
     const attempt = generation;
-    const preference = await d.api<{ supervisionPageSize: number }>(
-      '/identity/portal-settings',
-      {},
-      controller.signal,
-    );
+    const [preference, catalog] = await Promise.all([
+      d.api<{ supervisionPageSize: number }>('/identity/portal-settings', {}, controller.signal),
+      ['production', 'stations', 'execution'].includes(module)
+        ? d.api<{ stations: { stationId: string; displayName: string }[] }>(
+            '/identity/station-catalog',
+            {},
+            controller.signal,
+          )
+        : Promise.resolve({ stations: [] }),
+    ]);
     if (!current(attempt)) return;
+    const stationNames = Object.fromEntries(
+      catalog.stations.map((station) => [station.stationId, station.displayName]),
+    );
     pageSize = preference.supervisionPageSize;
     let request = 0,
       cursor: string | undefined;
@@ -661,7 +879,13 @@ export function createAdministratorPortal(d: Dependencies) {
           const row = node('tr');
           for (const column of page.data.columns) {
             const cell = node('td');
-            const value = node('bdi', display(item[column.key], column.key));
+            const raw = item[column.key];
+            const value = node(
+              'bdi',
+              column.key === 'station' && raw
+                ? (stationNames[raw] ?? display(raw, column.key))
+                : display(raw, column.key),
+            );
             value.dir = 'auto';
             cell.append(value);
             row.append(cell);
@@ -905,11 +1129,13 @@ export function createAdministratorPortal(d: Dependencies) {
             ? 'ایجاد حساب کاربری'
             : key === 'user-detail'
               ? 'جزئیات کاربر'
-              : key === 'maintenance'
-                ? 'وضعیت و نگهداری'
-                : key === 'genealogy'
-                  ? 'کاوش ردیابی'
-                  : (modules[key] ?? 'نظارت');
+              : key === 'station-config'
+                ? 'پیکربندی ایستگاه‌های تولید'
+                : key === 'maintenance'
+                  ? 'وضعیت و نگهداری'
+                  : key === 'genealogy'
+                    ? 'کاوش ردیابی'
+                    : (modules[key] ?? 'نظارت');
     body.replaceChildren();
     heading.tabIndex = -1;
     heading.focus();
@@ -920,13 +1146,15 @@ export function createAdministratorPortal(d: Dependencies) {
           ? users()
           : key === 'create-user'
             ? userEditor('create')
-            : key === 'user-detail'
-              ? userEditor('detail')
-              : key === 'maintenance'
-                ? maintenance()
-                : key === 'genealogy'
-                  ? genealogyPage()
-                  : supervision(key),
+            : key === 'station-config'
+              ? stationConfiguration()
+              : key === 'user-detail'
+                ? userEditor('detail')
+                : key === 'maintenance'
+                  ? maintenance()
+                  : key === 'genealogy'
+                    ? genealogyPage()
+                    : supervision(key),
     );
   }
   return {

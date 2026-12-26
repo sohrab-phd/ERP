@@ -1,11 +1,13 @@
 # UAT master tracker
 
-UAT-11 is **BLOCKED**: isolated Chromium/PostgreSQL verified a newly administered
-non-demo operator and measured Punch-key transformation, but physical station
-instances are fixed keys rather than configurable instances. The Owner accepted
-the two bounded UI corrections within their verified scope; independent review and combined measured completion
-to the manager queue remain open. See [UAT-11](UAT-11-PUNCH.md). UAT-06–08 remain
-blocked and the UAT-09 and UAT-10 limitations are unchanged.
+UAT-11 remains **BLOCKED** for unrestricted acceptance. The Owner accepted UAT-11A
+for its scoped architectural checkpoint, with isolated evidence
+for measured completion into the manager queue and explicit dispatch. Its migration
+is not deployed; operation-specific UI requirements will be evaluated in their
+respective UAT suites. This is not an unrestricted UAT-11A pass. Verify fresh
+initialization without mandatory demo fixtures during deployment. See
+[UAT-11](UAT-11-PUNCH.md) and the [UAT-11A execution record](UAT-11A-EXECUTION-PLAN.md).
+UAT-06–08 remain blocked and the UAT-09 and UAT-10 limitations are unchanged.
 
 UAT-10 development redeployment on 2026-12-26 completed after correcting the demo
 seed's organizational staff grants. The Owner accepted the corrected provisioning

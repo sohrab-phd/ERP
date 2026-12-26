@@ -22,9 +22,22 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
+  async validateActiveStations(c: ProductionContext, stationIds: readonly string[]) {
+    const client = transactionClient(c.transaction);
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify(['station-catalog', c.actor.installationId, c.actor.authorityScopeId]),
+    ]);
+    const distinct = [...new Set(stationIds)];
+    const result = await client.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM production.station_catalog
+       WHERE installation_id=$1 AND authority_scope=$2 AND active AND station_id=ANY($3::text[])`,
+      [c.actor.installationId, c.actor.authorityScopeId, distinct],
+    );
+    return result.rows[0]?.count === distinct.length;
+  }
   async holdsStationResponsibility(c: ProductionContext, station: Station) {
     const result = await transactionClient(c.transaction).query(
-      `SELECT r.assignment_id FROM production.station_responsibility r JOIN identity.account a USING(installation_id,account_id)
+      `SELECT r.assignment_id FROM production.station_responsibility r JOIN production.station_catalog s ON s.installation_id=r.installation_id AND s.authority_scope=r.authority_scope AND s.station_id=r.station AND s.active JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id
        WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.station=$3 AND r.ended_at IS NULL AND a.person_id::text=$4 AND a.enabled
        FOR SHARE OF r`,
       [c.actor.installationId, c.actor.authorityScopeId, station, c.actor.principal.subject],
@@ -40,6 +53,9 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
       throw new BusinessRejection({ family, message });
     };
     const scope = [c.actor.installationId, c.actor.authorityScopeId];
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify(['station-catalog', ...scope]),
+    ]);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
       JSON.stringify(['station-responsibility', ...scope]),
     ]);
@@ -71,6 +87,7 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
       const eligible = await client.query(
         `SELECT a.account_id FROM identity.account a JOIN identity.role_grant g USING(installation_id,account_id)
         JOIN identity.operator_station_grant s USING(installation_id,account_id)
+        JOIN production.station_catalog catalog ON catalog.installation_id=s.installation_id AND catalog.authority_scope=s.authority_scope_id AND catalog.station_id=s.station_key AND catalog.active
         WHERE a.installation_id=$1 AND a.account_id=$3 AND a.enabled AND NOT a.locked AND NOT a.password_change_required
           AND g.authority_scope_id=$2 AND g.actor_role='ACT-OP' AND g.customer_scope=''
           AND s.authority_scope_id=$2 AND s.station_key=$4`,

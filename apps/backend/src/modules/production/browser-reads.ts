@@ -5,7 +5,7 @@ import {
   type TransactionContext,
 } from '@navard/shared-kernel';
 import {
-  stations,
+  validStationIdentity,
   type ProductionOrder,
   type ProductionOperation,
   type StationInstructionRevision,
@@ -600,7 +600,7 @@ function orderRoute(o: ProductionOrder) {
   )
     productionUnavailable();
   return o.route.map((r) => {
-    if (!validUuid(r.id) || !stations.includes(r.station)) productionUnavailable();
+    if (!validUuid(r.id) || !validStationIdentity(r.station)) productionUnavailable();
     return { id: r.id, station: r.station, ...(r.branchId ? { branchId: r.branchId } : {}) };
   });
 }

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { CommandRequest, ExecutionContext, JsonObject } from '@navard/shared-kernel';
 import { productionRole, productionTarget } from '../../src/modules/production/index.js';
-import type { DatabaseFixture } from './database-fixture.js';
+import { seedProductionStations, type DatabaseFixture } from './database-fixture.js';
+import { stations } from '../../src/modules/production/index.js';
 import { shippingApp } from './shipping-harness.js';
 import { completed, installation } from './receipt-harness.js';
 import { salesCommand, follow } from './sales-harness.js';
@@ -24,6 +25,7 @@ export async function productionApp(
   databaseUrl = process.env.TEST_DATABASE_URL!,
 ) {
   const h = await shippingApp(db, databaseUrl);
+  await seedProductionStations(db, installation, installation, stations);
   for (const [name, role, customer] of [
     ['plan', 'ACT-PLAN', h.people.customerId],
     ['operator', 'ACT-OP', h.people.customerId],

@@ -178,7 +178,19 @@ const spin = () => new Promise<void>((resolve) => setImmediate(resolve));
 function harness({
   piece = false,
   nominated = piece,
-}: { piece?: boolean; nominated?: boolean } = {}) {
+  stationRows = [],
+}: {
+  piece?: boolean;
+  nominated?: boolean;
+  stationRows?: {
+    station: string;
+    displayName: string;
+    active: boolean;
+    observedSessionActive: boolean;
+    pendingTaskCount: number;
+    eligibleOperators: { accountId: string; username: string }[];
+  }[];
+} = {}) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const body = new Element('body'),
@@ -273,11 +285,24 @@ function harness({
     async api<T>(path: string, body: object, customer: string | undefined): Promise<T> {
       requests.push({ path, body, ...(customer === undefined ? {} : { customer }) });
       if (hold) return (await hold) as T;
+      if (path.endsWith('station-catalog'))
+        return {
+          stations: ['PUNCH', 'PLASMA', 'ANGLE_SHEAR'].map((stationId) => ({
+            stationId,
+            displayName: stationId,
+            active: true,
+          })),
+        } as T;
       let data: unknown;
       if (path.endsWith('customers/query'))
         data = { items: [{ customerId, displayName: '<script>private</script>' }] };
-      else if (path.endsWith('stations/query')) data = { items: [] };
-      else if (path.endsWith('demand/query'))
+      else if (path.endsWith('stations/query')) {
+        const secondPage = 'cursor' in body;
+        data = {
+          items: stationRows.slice(secondPage ? 25 : 0, secondPage ? 50 : 25),
+          ...(!secondPage && stationRows.length > 25 ? { nextCursor: 'station-page-2' } : {}),
+        };
+      } else if (path.endsWith('demand/query'))
         data = {
           items: [
             {
@@ -509,6 +534,69 @@ function harness({
     },
   };
 }
+void test('station responsibility uses current configured names and does not offer inactive assignments', async () => {
+  const active = randomUUID(),
+    inactive = randomUUID();
+  const h = harness({
+    stationRows: [
+      {
+        station: active,
+        displayName: 'پانچ شمال',
+        active: true,
+        observedSessionActive: false,
+        pendingTaskCount: 0,
+        eligibleOperators: [{ accountId: randomUUID(), username: 'operator' }],
+      },
+      {
+        station: inactive,
+        displayName: 'ایستگاه بایگانی',
+        active: false,
+        observedSessionActive: false,
+        pendingTaskCount: 0,
+        eligibleOperators: [{ accountId: randomUUID(), username: 'operator' }],
+      },
+    ],
+  });
+  try {
+    h.view.show();
+    await spin();
+    await h.click('p5a-tab-stations');
+    assert.ok(h.root.textContent.includes('پانچ شمال'));
+    assert.ok(h.root.textContent.includes('ایستگاه بایگانی'));
+    assert.ok(h.root.textContent.includes('ایستگاه غیرفعال'));
+    assert.ok(all(h.root).some((element) => element.id === 'p5a-station-operator-' + active));
+    assert.equal(
+      all(h.root).some((element) => element.id === 'p5a-station-operator-' + inactive),
+      false,
+    );
+  } finally {
+    h.cleanup();
+  }
+});
+void test('station responsibility reads every page of configured stations', async () => {
+  const rows = Array.from({ length: 26 }, (_, index) => ({
+    station: randomUUID(),
+    displayName: `Station ${index + 1}`,
+    active: true,
+    observedSessionActive: false,
+    pendingTaskCount: 0,
+    eligibleOperators: [],
+  }));
+  const h = harness({ stationRows: rows });
+  try {
+    h.view.show();
+    await spin();
+    await h.click('p5a-tab-stations');
+    assert.ok(h.root.textContent.includes('Station 26'));
+    assert.ok(
+      h.requests.some(
+        (request) => request.path.endsWith('stations/query') && 'cursor' in request.body,
+      ),
+    );
+  } finally {
+    h.cleanup();
+  }
+});
 void test('initial review requires material choice and advances directly with an unissued material plan', async () => {
   const h = harness();
   try {
@@ -785,6 +873,7 @@ void test('manager explicitly discovers, drafts, revises route, releases, alloca
           (r) =>
             r !== demandRead &&
             !r.path.endsWith('customers/query') &&
+            !r.path.endsWith('station-catalog') &&
             !r.path.endsWith('stations/query'),
         )
         .every((r) => r.customer === h.customerId),

@@ -141,6 +141,7 @@ export function createIdentityHandler(
         '/identity/accounts',
         '/identity/account-list',
         '/identity/assignment-catalog',
+        '/identity/station-catalog',
         '/identity/trace-customers',
         '/identity/portal-settings',
         '/identity/activation-request',
@@ -228,6 +229,10 @@ export function createIdentityHandler(
       } else if (route === '/identity/assignment-catalog') {
         fields(value, []);
         reply(response, 200, await identity.assignmentCatalog(credential));
+        return;
+      } else if (route === '/identity/station-catalog') {
+        fields(value, []);
+        reply(response, 200, await identity.configuredStations(credential));
         return;
       } else if (route === '/identity/trace-customers') {
         fields(value, [], ['afterId']);

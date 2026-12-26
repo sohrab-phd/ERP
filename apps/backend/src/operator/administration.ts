@@ -301,6 +301,15 @@ export function createAdministration(d: Dependencies) {
         stations = Object.fromEntries(
           catalog.stations.map((entry) => [entry.station, entry.label]),
         );
+        try {
+          const configured = await d.api<{
+            stations: { stationId: string; displayName: string }[];
+          }>('/identity/station-catalog', {}, controller.signal);
+          for (const station of configured.stations)
+            stations[station.stationId] = station.displayName;
+        } catch {
+          // Active grant choices remain authoritative if historical labels are unavailable.
+        }
       } catch {
         // Existing assignments remain visible even if the authoritative catalog is unavailable.
       }
