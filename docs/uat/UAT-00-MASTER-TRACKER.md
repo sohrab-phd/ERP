@@ -1,11 +1,20 @@
 # UAT master tracker
 
+The Owner accepted the verified UAT-11 Punch workflow within its documented scope
+and authorized progression to UAT-12.
+Unrestricted UAT-11 remains blocked by the Punch-specific factory requirements,
+boundary coverage and independent-review limitations in the [assessment](UAT-11-PUNCH.md#scoped-assessment-after-deployment--2026-12-26).
+Carry comprehensive station-catalog performance, cursor/session security and
+broader reliability coverage into UAT-23 while retaining suite-level limitations.
+
 UAT-11 remains **BLOCKED** for unrestricted acceptance. The Owner accepted UAT-11A
 for its scoped architectural checkpoint, with isolated evidence
-for measured completion into the manager queue and explicit dispatch. Its migration
-is not deployed; operation-specific UI requirements will be evaluated in their
-respective UAT suites. This is not an unrestricted UAT-11A pass. Verify fresh
-initialization without mandatory demo fixtures during deployment. See
+for measured completion into the manager queue and explicit dispatch. Development
+deployment applied migration 0038, verified all 38 checksums and focused runtime
+privileges, and passed the station configuration and assignment smoke. An isolated
+fresh initialization without mandatory demo fixtures and the supported initial
+administrator bootstrap also passed. Operation-specific UI requirements will be
+evaluated in their respective UAT suites. This is not an unrestricted UAT-11A pass. See
 [UAT-11](UAT-11-PUNCH.md) and the [UAT-11A execution record](UAT-11A-EXECUTION-PLAN.md).
 UAT-06–08 remain blocked and the UAT-09 and UAT-10 limitations are unchanged.
 
@@ -202,7 +211,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 08 Material Allocation | BLOCKED | PENDING |
 | 09 Production Planning | BLOCKED | PENDING |
 | 10 General Operator | BLOCKED | PENDING |
-| 11 Punch | BLOCKED | PENDING |
+| 11 Punch | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 12 Guillotine | NOT STARTED | PENDING |
 | 13 Angle Cutting | NOT STARTED | PENDING |
 | 14 Production Management and Exceptions | NOT STARTED | PENDING |

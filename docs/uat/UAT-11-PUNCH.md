@@ -1,5 +1,47 @@
 # UAT-11 — Punch station
 
+## Scoped assessment after deployment — 2026-12-26
+
+**The Owner accepts the verified UAT-11 Punch workflow within its documented
+scope and authorizes progression to UAT-12.** Unrestricted UAT-11 acceptance
+remains blocked, and this decision does not close the limitations below. No new
+manual UAT is claimed.
+
+The combined evidence supports configurable physical instances, independent
+grants and responsibilities, rename with preserved route identity, operator
+entry, and measured Punch completion into the manager's pending queue followed
+by explicit successor dispatch. UAT-11A's isolated evidence also reconciles
+ledger/balance and forward/backward genealogy; see its [execution record](UAT-11A-EXECUTION-PLAN.md).
+The original browser scenario separately verified synthetic instructions, material
+identity, measured inputs, validation, attribution and audit. The deployed
+application includes the accepted corrections. The shared instruction-mode
+workspace is acceptable for this assessment; no approved Punch requirement has
+been shown to require a separate workspace.
+
+Remaining Punch-specific limits: the scenario used synthetic instructions and
+measurements, so actual factory Punch specifications, dimensions and any additional
+required workflow remain to be established with the Owner. Approved quantity
+matching and other applicable quantity/weight boundary behavior lack complete
+Punch-specific end-to-end coverage. No additional defect is confirmed from the
+available evidence; these gaps cannot be closed by assuming factory rules.
+Independent engineering/security/database/QA review of the Punch corrections
+remains unavailable, and the scoped UAT-11A review is not a full final-diff review.
+These are retained limitations, not a review pass.
+
+Carry comprehensive station-catalog performance, cursor tampering and foreign
+session reuse, and broader reliability coverage into UAT-23. The specific UAT-11A
+catalog and security limitations remain open in that suite, as do wider device and
+accessibility coverage and UAT-10's independent review. UAT-06–08 remain blocked;
+UAT-09, UAT-10 and UAT-11A limitations are unchanged.
+
+Development deployment on 2026-12-26 applied migration 0038 and runtime grants
+after a readable backup; all 38 checksums matched. Focused station creation,
+operator permission, manager responsibility and automatic entry smoke checks
+passed, and isolated demo-free initialization and explicit administrator bootstrap
+were verified. See the [deployment record](UAT-11A-EXECUTION-PLAN.md#development-deployment-and-fresh-initialization--2026-12-26)
+for evidence and limits. These results do not constitute unrestricted acceptance
+of UAT-11 or UAT-11A.
+
 ## UAT-11A implementation follow-up
 
 The Owner accepted the UAT-11A physical-station architecture within its scoped
@@ -10,8 +52,8 @@ checks. A newly configured non-PUNCH station was also exercised without any
 PUNCH station in its installation. See the [execution record](UAT-11A-EXECUTION-PLAN.md)
 for migration, tests and remaining limitations. The existing execution workspace
 is instruction-mode based and accepted for this checkpoint. Operation-specific UI
-requirements will be evaluated in their respective UAT suites. UAT-11 remains
-blocked pending its other requirements and acceptance.
+requirements will be evaluated in their respective UAT suites. Unrestricted
+UAT-11 remains blocked pending its other requirements and acceptance.
 The descriptions below document the earlier fixed-key baseline and test history.
 
 **Status: BLOCKED; unrestricted UAT-11 acceptance not ready.** The Owner accepts
@@ -25,7 +67,7 @@ Punch workflow, factory-specific requirements and unrestricted acceptance remain
 UAT-06–08 remain blocked; the documented UAT-09 and UAT-10 limitations remain.
 No manual UAT was restarted, development reset performed or remote push made.
 
-## Scope and architectural finding
+## Scope and historical architectural finding
 
 The goal is an individually authenticated operator executing a manager-dispatched,
 station-owned Punch task, recording measured actuals and explicitly completing it,
@@ -35,7 +77,7 @@ Parallel paths remain independent. Comprehensive scrap/residual handling, other
 station workflows and production exceptions remain outside this focused suite.
 
 The Owner confirms the [fixture/configuration principle](../00-governance/registers/DECISIONS.md#uat-11--factory-configuration-and-disposable-fixtures).
-Code inspection confirms a material gap: the `Station` union is ten fixed strings
+Before UAT-11A, code inspection found a material gap: the `Station` union was ten fixed strings
 ([contracts](../../apps/backend/src/modules/production/contracts.ts)), route
 validation admits only those strings, and route operations store the same key as
 the physical station. The manager station projection enumerates that array
@@ -104,27 +146,24 @@ test fixture authority-scope error was corrected before the successful runs.
   backward genealogy both connected the source to the output.
 - UAT-10's earlier isolated Chromium evidence covers completion of a process-only
   PUNCH step and its appearance in the manager pending-dispatch queue without
-  automatic dispatch. It does not prove that the measured transform in this run
-  reaches a successor queue. This run used a single-step transform; combined
-  measured-transform-to-successor coverage remains open.
+  automatic dispatch. This run used a single-step transform; the subsequent
+  UAT-11A evidence covers measured completion into the manager queue and explicit
+  successor dispatch.
 
 The earlier UI left a stale balance error on the review screen after a valid
 correction, and omitted the entered piece count from confirmation. The bounded
 change clears that validation message after successful validation and shows the
 actual piece count. The isolated browser scenario checks both. The build and 14
-focused execution UI unit tests passed; the correction is not deployed to the
-running development app. UI skill integrity verification passed. No independent
+focused execution UI unit tests passed; the correction was subsequently deployed
+with the accepted baseline. UI skill integrity verification passed. No independent
 engineering/security/database/QA reviewer was available for this change; self
 inspection does not replace that review.
 
 ## Remaining work
 
-Resolve the physical-instance gap through a separately reviewed bounded design;
-verify renamed instances, changed counts and multiple instances with independent
-grants, assignments and queues. Exercise measured Punch completion into the
-manager queue, detailed production instructions/specifications and applicable
-required quantity/weight boundaries. Establish any missing factory Punch-specific
-requirements without inventing measurements. Complete independent review and
-targeted regression before seeking unrestricted UAT-11 acceptance. The earlier UAT-10 independent
-review and other recorded limitations remain open. No unrestricted UAT or factory
-installation readiness is claimed.
+The physical-instance and measured-queue gaps were addressed by UAT-11A as
+described above. Establish applicable factory Punch instructions/specifications
+and outstanding quantity/weight boundary coverage without inventing measurements.
+Complete independent review and any resulting targeted regression before seeking
+unrestricted acceptance. No unrestricted UAT or factory installation readiness is
+claimed.

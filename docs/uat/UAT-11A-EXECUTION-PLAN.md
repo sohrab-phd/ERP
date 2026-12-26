@@ -10,6 +10,55 @@ UAT suites. The evidence and independent-review limitations below remain open.
 Fresh initialization without mandatory demo fixtures is an explicit deployment
 verification requirement, even though it passed the isolated check recorded here.
 
+## Development deployment and fresh initialization — 2026-12-26
+
+The Owner authorized this deployment separately. The configured project checkout,
+local data directory and authenticated PostgreSQL 18.6 cluster were verified as
+the development installation (`127.0.0.1:56449`, database `navard_demo`); the web
+target is `http://127.0.0.1:56310/`. The web endpoint was already unreachable; the
+launcher stop encountered a stale PostgreSQL process record and connection refusal.
+The authenticated project cluster helper subsequently started and verified the
+intended cluster. No reset or data cleanup was needed.
+
+Before migration, a custom-format backup was created at
+[`artifacts/backups/uat11a-pre-migration-2026-12-26T16-30-29-292Z.dump`](../../artifacts/backups/uat11a-pre-migration-2026-12-26T16-30-29-292Z.dump)
+(292,125 bytes). Both archive listing and full decoding succeeded; this was not a
+restore exercise. The supported migration and runtime-grant workflow applied 0038.
+All 38 migration checksums match with no pending migration. Focused checks confirmed
+runtime SELECT/INSERT/UPDATE and no DELETE on the station catalog, no migration
+ledger SELECT or production schema CREATE, and no superuser, createdb or createrole
+privileges. This is not a full privilege audit. The application was rebuilt and
+restarted with the development launcher. All 14 demo credential-file entries match
+their configuration and enabled account password hashes.
+
+The focused development smoke passed HTTP readiness (200), administrator browser
+login, creation of a named PLASMA physical station, operator station grant through
+the application identity service, manager responsibility assignment in Chromium,
+and automatic operator entry showing the configured name and operation type. The
+new disposable station, grant and assignment remain in development. This check
+does not replace the earlier isolated workflow tests or constitute manual UAT.
+
+A separate newly initialized Windows PostgreSQL 18.6 cluster, with distinct owner
+and runtime roles, applied all 38 migrations and runtime grants without demo
+provisioning. Before bootstrap, account, organizational grant, operator station
+grant, physical station, responsibility, production order, operation, dispatch
+and inventory ledger tables were empty. This does not classify system reference
+data or supported operation types as demo fixtures. The documented explicit
+owner-operated `tools/identity/provision-admin.mjs` bootstrap succeeded using
+protected stdin and refused a second bootstrap. The resulting administrator created
+synthetic non-demo operator and manager accounts, assigned ACT-OP and ACT-PLAN
+organizational roles, created a PLASMA station in Chromium and granted operator
+station permission through the identity service. Real-person identity proofing and
+credential custody remain the installing Owner's responsibilities. The isolated
+cluster was stopped after verification. Task scripts and browser
+artifacts are under `artifacts/uat11a-*.mjs` and
+`artifacts/tests/uat11a-fresh-initialization/`; generated passwords were not
+intentionally recorded in the verification output.
+
+This deployment does not resolve the scoped independent-review, large-catalog,
+cursor/session, wider device or operation-specific UI limitations below. UAT-11A
+is not an unrestricted PASS, and UAT-11 remains blocked.
+
 ## Execution record
 
 The production-owned catalog stores scoped physical identities, names, immutable
@@ -58,8 +107,8 @@ Station responsibility requests are paginated, but the
 browser accumulates pages and the separate catalog endpoint returns the full
 catalog; large-catalog responsiveness is not verified. Station-specific cursor
 tampering and foreign-session reuse tests remain open.
-Migration 0038 and runtime grants are required before use; they have not been
-applied to development. At verification time no deployment, development reset,
+Migration 0038 and runtime grants were subsequently applied to development as
+recorded above. At the earlier verification time no deployment, development reset,
 manual UAT, commit or push was performed. Existing UAT-06–08 blocks and unrelated UAT-09–11 limitations
 remain in force.
 
