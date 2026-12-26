@@ -1,19 +1,36 @@
 # UAT master tracker
 
-UAT-10 deployment preflight: the Owner declared current development database
+UAT-10 development redeployment on 2026-12-26 completed after correcting the demo
+seed's organizational staff grants. The Owner accepted the corrected provisioning
+and redeployment within the verified scope. All 37 checksums match; 14 credential-file
+entries match their configuration and stored hashes. HTTP readiness and actual
+Chromium administrator login, Production Manager PUNCH assignment and automatic
+operator entry passed. The development app runs at `http://127.0.0.1:56310/`.
+Unrestricted UAT-10 remains **BLOCKED** by the recorded independent-review and
+verification limitations. See [deployment evidence](UAT-10-GENERAL-OPERATOR.md#development-redeployment--2026-12-26).
+
+Historical first UAT-10 development redeployment attempt was **BLOCKED**: a readable pre-reset
+backup was created and the authorized reset applied all 37 checksum-verified
+migrations, but existing demo provisioning failed on the 0035 staff organization
+grant constraint. Zero demo accounts were created in that attempt; initialization
+was incomplete and the application stopped. Login, station assignment and operator
+entry were subsequently verified as described above. The prior in-progress operation was removed. Focused runtime privilege
+checks passed. See [UAT-10 deployment results](UAT-10-GENERAL-OPERATOR.md#development-redeployment-attempt--2026-12-26).
+
+Historical UAT-10 deployment preflight: the Owner declared current development database
 contents disposable. Read-only inspection found one in-progress PUNCH operation
 that prevents initial station responsibility, while migration history through
-0036 matches. Backup and dependency-safe cleanup remain outstanding; 0037 was
-not applied. See [UAT-10](UAT-10-GENERAL-OPERATOR.md#development-preflight--revised-owner-data-policy).
+0036 matched. Backup and cleanup were then outstanding; 0037 was
+not applied at that time. See [UAT-10](UAT-10-GENERAL-OPERATOR.md#historical-development-preflight--revised-owner-data-policy).
 
 UAT-10 remains **BLOCKED** for unrestricted acceptance. The Owner accepted the
-station responsibility implementation within its verified scope, with
-and focused isolated verification completed: seven PostgreSQL cases across the
+station responsibility implementation within its verified scope, and focused
+isolated verification completed: seven PostgreSQL cases across the
 affected runs, UI tests with an affected-case rerun, and actual Chromium completion
-to the manager queue without auto-dispatch. Migration 0037 is isolated-only and
-not applied to development. Independent engineering/security/database/QA review
-was unavailable (agent usage limit); the development reset and migration remain
-separate pending work. Disposable historical tasks require no recovery mechanism. Employee-specific task
+to the manager queue without auto-dispatch. Migration 0037 is now applied to the
+rebuilt development database and focused deployment verification passed. Independent
+engineering/security/database/QA review was unavailable (agent usage limit).
+Disposable historical tasks require no recovery mechanism. Employee-specific task
 assignment is not required. See [UAT-10](UAT-10-GENERAL-OPERATOR.md) for precise
 run results, preserved historical evidence and remaining limits. UAT-06–08 remain blocked.
 

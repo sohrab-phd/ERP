@@ -242,6 +242,10 @@ After the full accepted-delivery report with READY TO PUSH: YES, stop before the
 next major slice so the Project Owner can push the local commit. Scope-recording
 delegation does not waive this stop, testing/review gates or the no-push rule.
 
+After each accepted implementation commit, begin the next stage in a fresh Codex
+conversation within the same project. Reference the accepted commit and relevant
+canonical documentation so the next conversation resumes from authoritative state.
+
 ## Lightweight automation and skill selection
 
 Current Windows CI runs pinned install/preflight, format, lint, import boundaries,

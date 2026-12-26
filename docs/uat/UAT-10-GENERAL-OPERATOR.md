@@ -1,8 +1,82 @@
 # UAT-10 — General Operator
 
+## Development redeployment — 2026-12-26
+
+The Owner accepted the corrected demo provisioning workflow and successful
+development redeployment within the verified scope recorded here. This acceptance
+does not close independent review or the previously documented UAT-10 verification
+gaps; unrestricted UAT-10 remains blocked.
+
+The demo provisioning defect was corrected: all 14 synthetic accounts receive
+one organizational staff role with empty customer scope; the dedicated PUNCH,
+GUILLOTINE_1M and ANGLE_SHEAR operators keep their station grants. Provisioning
+continues to leave existing accounts, passwords, grants and state unchanged on a
+repeat invocation. Production initialization remains separate from demo seeding.
+
+On isolated Windows PostgreSQL 18.6, a deliberately failed account transaction
+rolled back, provisioning then resumed successfully, and a repeat invocation
+preserved the account, role, password-hash and station-grant snapshot. All 37
+migration checksums matched. The first sandboxed attempt could not start the
+cluster; the isolated run with local process permission passed. The application
+build also passed.
+
+The existing partially initialized development database was completed using the
+standard Install operation, without another reset. At `http://127.0.0.1:56310/`,
+HTTP readiness passed; all 14 entries in the private credential file matched the
+configuration and their stored password hashes. Actual headless Chromium verified
+`demo.access` administrator login, `demo.planning` assigning `demo.punch` to
+PUNCH, and the operator entering automatically without a station selector.
+The PUNCH responsibility remains assigned for demonstration. The database had
+zero IN_PROGRESS operations before the assignment, and all 37 checksums matched.
+The pre-reset backup remains at the location recorded below. A first read-only
+verification query failed because the restricted owner cannot read PostgreSQL's
+data-directory setting; verification then used the local cluster administrator.
+
+Independent engineering/security/database/QA review of the station
+responsibility implementation remains unavailable; the targeted deployment
+checks do not resolve its previously recorded coverage gaps. Unrestricted UAT-10
+acceptance remains **BLOCKED**.
+
+## Development redeployment attempt — 2026-12-26
+
+**Historical attempt, resolved as described above:** the authorized reset rebuilt the development cluster and applied all
+37 migrations, but the existing demo-account provisioning failed. The verified
+target was the project installation at `127.0.0.1:56449`, PostgreSQL 18.6,
+UTF-8, with only `navard_demo` and the standard `postgres` database. The
+application was not listening; the initial Stop reported a connection refusal
+because a stale PostgreSQL process record remained. The authenticated project
+cluster helper subsequently started and stopped the intended cluster successfully.
+
+A custom-format pre-reset backup was created at
+`artifacts/backups/uat10-pre-reset-2026-12-26T10-16-21-624Z.dump` (374780 bytes).
+`pg_restore --list` succeeded and `pg_restore --file NUL` decoded the full
+archive. This verifies archive readability, not a restore exercise. The standard
+development Reset was then run with the Owner-authorized confirmation.
+
+The rebuilt database has all 37 recorded migrations through 0037; the existing
+migration runner verified their checksums and reported no pending migrations.
+The runtime login is non-superuser, cannot create roles or databases, does not own
+the database, has SELECT/INSERT/UPDATE but not DELETE on station responsibility,
+and cannot read the migration ledger. These are focused privilege checks, not a
+complete privilege audit.
+
+Provisioning rolled back its account transaction: `tools/demo/database.mjs`
+supplies customer-scoped staff grants, while migration 0035's
+`role_grant_staff_organization_check` requires empty customer scope. The rebuilt
+database then contained zero accounts, role grants and station responsibilities. The
+historical in-progress operation was removed by the reset; no historical operation
+remains to obstruct responsibility. Demo credentials and configuration were not
+regenerated, but no account was available to authenticate with them. Initialization
+did not complete, and the development cluster was stopped. HTTP readiness,
+administrator login, manager assignment and operator automatic entry were not
+verified in that attempt. The correction and subsequent verification are recorded
+above; no source or migration changes were made in the first attempt.
+The previous preflight and isolated verification below remain historical evidence.
+Independent review remains unavailable and unrestricted UAT-10 remains blocked.
+
 **Status: Owner accepted the station responsibility implementation within its
 verified scope; unrestricted UAT-10 remains BLOCKED.** Independent review was
-unavailable and development deployment is pending. Baseline
+unavailable; development deployment is complete within the checks above. Baseline
 `1331e08b634a2023a5f30b2649ce26c731e4d796`. UAT-06–08 remain blocked;
 UAT-09 acceptance is limited to its documented verified scope.
 
@@ -20,7 +94,7 @@ handover, shift scheduling or automatic takeover is authorized.
 
 ## Current implementation and verification
 
-### Development preflight — revised Owner data policy
+### Historical development preflight — revised Owner data policy
 
 The Owner has declared all current development database contents disposable test
 data; the decision and backup-before-destructive-cleanup condition are recorded in
@@ -105,16 +179,15 @@ private-import issues; these checks are not independent review.
 
 Remaining limits and deployment prerequisites:
 
-- **0037 is not applied to development.** Applying it and restarting the current
-  application is outside this assignment. Development remains at its existing 0036
-  baseline; this implementation is available only in the isolated verification.
+- **Historical prerequisite, now resolved:** 0037 was initially isolated-only
+  while development remained at 0036. It was subsequently deployed as above.
 - A representative fixture reconstructed the pre-0037 schema; a genuine historical
   installation upgrade was not exercised. Existing in-progress tasks are preserved,
   but their stations receive no fabricated responsibility. Routine assignment at
   such stations is intentionally rejected. The Owner's disposable development-data
   policy removes the need for a historical task recovery mechanism; development
-  reset and migration are a separate future task. UAT-09 dispatch resumption records
-  remain intact and do not substitute for station responsibility.
+  was subsequently reset and migrated as described above. The earlier UAT-09
+  dispatch resumption evidence does not substitute for station responsibility.
 - Comprehensive installation isolation/trusted-runtime authentication, security
   and performance remain for UAT-23, alongside the retained UAT-09 limitations.
   Foreign-installation responsibility-command tests, browser disconnect/expiry,

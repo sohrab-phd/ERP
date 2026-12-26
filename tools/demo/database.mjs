@@ -16,13 +16,13 @@ const catalogueIntent = '3350f275-8f91-47ff-ab30-835d1009fac4';
 const accounts = {
   'demo.purchase': [['ACT-PROC', '']],
   'demo.warehouse': [['ACT-WH', '']],
-  'demo.sales': [['ACT-SALES', customer]],
-  'demo.shipping': [['ACT-SHIP', customer]],
-  'demo.planning': [['ACT-PLAN', customer]],
-  'demo.operator': [['ACT-OP', customer]],
+  'demo.sales': [['ACT-SALES', '']],
+  'demo.shipping': [['ACT-SHIP', '']],
+  'demo.planning': [['ACT-PLAN', '']],
+  'demo.operator': [['ACT-OP', '']],
   // Owner-approved single-role demonstration accounts (MAN-01.06A).
-  'demo.disposition': [['ACT-OP', customer]],
-  'demo.other': [['ACT-SALES', otherCustomer]],
+  'demo.disposition': [['ACT-OP', '']],
+  'demo.other': [['ACT-SALES', '']],
 };
 export const usernames = Object.keys(accounts);
 export const stationAccounts = {
@@ -30,8 +30,7 @@ export const stationAccounts = {
   'demo.guillotine': 'GUILLOTINE_1M',
   'demo.angle': 'ANGLE_SHEAR',
 };
-// Dedicated synthetic roles for the accepted role-specific interfaces. Keep
-// demo.sales customer-scoped so the isolation demonstration is unchanged.
+// Dedicated synthetic roles for the accepted organizational staff interfaces.
 const organizationAccounts = {
   'demo.access': [['ACT-SEC', '']],
   'demo.finance': [['ACT-FIN', '']],
@@ -227,7 +226,7 @@ export async function provisionDemoAccounts(config) {
         })),
         ...Object.entries(stationAccounts).map(([username, station]) => ({
           username,
-          grants: [['ACT-OP', customer]],
+          grants: [['ACT-OP', '']],
           station,
         })),
       ];

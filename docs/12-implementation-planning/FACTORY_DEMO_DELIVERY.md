@@ -12,6 +12,16 @@ approval: null
 
 # Windows factory demonstration
 
+The UAT-10 development redeployment corrected demo provisioning for migration
+0035: each synthetic staff account receives one organizational role with an empty
+customer scope. The three dedicated station operators retain their explicitly
+seeded administrator station permissions. Existing accounts are not rewritten on
+repeat provisioning, so changed credentials, grants and account state remain
+administrator-controlled. These are demo-only seeds; production initialization
+does not create demo accounts. The existing Install operation can resume an
+incomplete development initialization without another reset. See
+[UAT-10 deployment evidence](../uat/UAT-10-GENERAL-OPERATOR.md#development-redeployment--2026-12-26).
+
 MAN-UAT-01's Owner-approved [MAN-01-FR-001 administrator portal extension](../uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md)
 adds account supervision/administration and read-only factory views. It preserves
 existing demo data/credentials and prior UAT evidence; no new ZIP, commit, push or
@@ -211,8 +221,8 @@ version, data path and start record before reuse or stop. It uses frozen migrati
 and the restricted application grants. Installation creates two synthetic customers,
 a receiving location, personal accounts and one Coil catalogue option. The empty
 operational start lets presenters create receipts, orders, reservations and
-production outputs through the application. The account used for disposition has
-customer-scoped OP and the accepted PLAN disposition grant.
+production outputs through the application. This historical package description
+predates the current single-role organizational staff model described above.
 
 From the repository root on Windows, build with Node and the exact runtime archives
 and x64 Microsoft redist directory shown here. Use a separate npm cache and
