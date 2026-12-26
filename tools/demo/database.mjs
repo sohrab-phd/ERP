@@ -31,9 +31,9 @@ export const stationAccounts = {
   'demo.angle': '8cb0c1db-0ac5-4afe-bc0c-05a59151a003',
 };
 const demoStations = {
-  [stationAccounts['demo.punch']]: ['PUNCH', 'پانچ نمونه'],
-  [stationAccounts['demo.guillotine']]: ['GUILLOTINE_1M', 'گیوتین نمونه'],
-  [stationAccounts['demo.angle']]: ['ANGLE_SHEAR', 'قیچی نبشی نمونه'],
+  [stationAccounts['demo.punch']]: 'پانچ نمونه',
+  [stationAccounts['demo.guillotine']]: 'گیوتین نمونه',
+  [stationAccounts['demo.angle']]: 'قیچی نبشی نمونه',
 };
 // Dedicated synthetic roles for the accepted organizational staff interfaces.
 const organizationAccounts = {
@@ -242,14 +242,14 @@ export async function provisionDemoAccounts(config) {
         );
         if (current.rowCount) continue;
         if (station) {
-          const [operationType, displayName] = demoStations[station];
+          const displayName = demoStations[station];
           await client.query(
-            'INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,operation_type,active) VALUES ($1,$1,$2,$3,$4,true) ON CONFLICT DO NOTHING',
-            [config.installation, station, displayName, operationType],
+            'INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,active) VALUES ($1,$1,$2,$3,true) ON CONFLICT DO NOTHING',
+            [config.installation, station, displayName],
           );
           const configured = await client.query(
-            'SELECT 1 FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$1 AND station_id=$2 AND operation_type=$3 AND active',
-            [config.installation, station, operationType],
+            'SELECT 1 FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$1 AND station_id=$2 AND active',
+            [config.installation, station],
           );
           if (!configured.rowCount) throw new Error('Demo station is not available');
         }

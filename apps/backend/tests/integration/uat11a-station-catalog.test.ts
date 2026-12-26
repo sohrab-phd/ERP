@@ -28,19 +28,40 @@ void test('physical stations retain independent identities, revision and histori
         catalog.save(session.context, installation, authority, {
           stationId,
           displayName,
-          operationType: 'PUNCH',
+          description: null,
           active: true,
           expectedRevision: null,
         });
       assert.equal((await create(first, 'پانچ یک')).revision, 1);
       assert.equal((await create(second, 'پانچ دو')).revision, 1);
       assert.equal((await catalog.list(session.context, installation, authority)).length, 2);
+      const historical = randomUUID();
+      await transactionClient(session.context).query(
+        `INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,operation_type)
+         VALUES($1,$2,$3,'Historical','PUNCH')`,
+        [installation, authority, historical],
+      );
+      await catalog.save(session.context, installation, authority, {
+        stationId: historical,
+        displayName: 'Historical renamed',
+        description: 'Preserved reference',
+        active: true,
+        expectedRevision: 1,
+      });
+      const history = await transactionClient(session.context).query(
+        'SELECT operation_type,description FROM production.station_catalog WHERE station_id=$1',
+        [historical],
+      );
+      assert.deepEqual(history.rows[0], {
+        operation_type: 'PUNCH',
+        description: 'Preserved reference',
+      });
       assert.equal(
         (
           await catalog.save(session.context, installation, authority, {
             stationId: first,
             displayName: 'پانچ شمال',
-            operationType: 'PUNCH',
+            description: null,
             active: true,
             expectedRevision: 1,
           })
@@ -51,7 +72,7 @@ void test('physical stations retain independent identities, revision and histori
         catalog.save(session.context, installation, authority, {
           stationId: first,
           displayName: 'stale',
-          operationType: 'PUNCH',
+          description: null,
           active: false,
           expectedRevision: 1,
         }),
@@ -60,7 +81,7 @@ void test('physical stations retain independent identities, revision and histori
         catalog.save(session.context, installation, authority, {
           stationId: first,
           displayName: 'پانچ شمال',
-          operationType: 'PLASMA',
+          description: 'invalid\u0000description',
           active: true,
           expectedRevision: 2,
         }),
@@ -70,7 +91,7 @@ void test('physical stations retain independent identities, revision and histori
           await catalog.save(session.context, installation, authority, {
             stationId: second,
             displayName: 'پانچ دو',
-            operationType: 'PUNCH',
+            description: null,
             active: false,
             expectedRevision: 1,
           })
@@ -135,7 +156,7 @@ void test('only a current administrator can configure and replay station changes
       target: { kind: 'physical-station', id: randomUUID() },
       payload: {
         displayName: 'Station A',
-        operationType: 'PUNCH',
+        description: null,
         active: true,
         expectedRevision: null,
       },
@@ -146,6 +167,58 @@ void test('only a current administrator can configure and replay station changes
     assert.equal(first.status, 'completed');
     if (first.status === 'completed') assert.equal(first.result.outcome, 'accepted');
     assert.equal((await executeCommand(JSON.stringify(request), admin, ports)).status, 'completed');
+    const withoutDescription = {
+      ...request,
+      idempotency_key: randomUUID(),
+      target: { kind: 'physical-station', id: randomUUID() },
+      payload: { displayName: 'No description', active: true, expectedRevision: null },
+    };
+    const optionalDescription = await executeCommand(
+      JSON.stringify(withoutDescription),
+      admin,
+      ports,
+    );
+    assert.equal(optionalDescription.status, 'completed');
+    if (optionalDescription.status === 'completed')
+      assert.equal(optionalDescription.result.outcome, 'accepted');
+    // Simulate a durable v1 outcome recorded before the upgrade, then replay
+    // the identical old payload through the current registry.
+    const oldRequest = {
+      ...request,
+      idempotency_key: randomUUID(),
+      target: { kind: 'physical-station', id: randomUUID() },
+      payload: {
+        displayName: 'Historical command',
+        operationType: 'PUNCH',
+        active: true,
+        expectedRevision: null,
+      },
+    };
+    const currentContract = stationCatalogCommand(catalog);
+    const priorContract = {
+      ...currentContract,
+      execute: () =>
+        Promise.resolve({
+          outcome: 'accepted' as const,
+          event: 'PhysicalStationConfigured',
+          factIdentity: oldRequest.target.id,
+        }),
+    };
+    const previous = await executeCommand(JSON.stringify(oldRequest), admin, {
+      ...ports,
+      registry: new CommandRegistry([priorContract]),
+    });
+    assert.equal(previous.status, 'completed');
+    const replay = await executeCommand(JSON.stringify(oldRequest), admin, ports);
+    assert.equal(replay.status, 'completed');
+    if (replay.status === 'completed') assert.equal(replay.replayed, true);
+    const obsolete = await executeCommand(
+      JSON.stringify({ ...oldRequest, idempotency_key: randomUUID() }),
+      admin,
+      ports,
+    );
+    assert.equal(obsolete.status, 'completed');
+    if (obsolete.status === 'completed') assert.equal(obsolete.result.outcome, 'rejected');
     await db.owner.query(
       "DELETE FROM identity.role_grant WHERE installation_id=$1 AND account_id=$2 AND actor_role='ACT-SEC'",
       [installation, account],
@@ -182,7 +255,7 @@ void test('deactivation waits for concurrent route creation and rejects unfinish
     await catalog.save(setup.context, installation, authority, {
       stationId: station,
       displayName: 'Station A',
-      operationType: 'PUNCH',
+      description: null,
       active: true,
       expectedRevision: null,
     });
@@ -200,7 +273,7 @@ void test('deactivation waits for concurrent route creation and rejects unfinish
         .save(deactivation.context, installation, authority, {
           stationId: station,
           displayName: 'Station A',
-          operationType: 'PUNCH',
+          description: null,
           active: false,
           expectedRevision: 1,
         })
@@ -262,7 +335,7 @@ void test('planning waits for committed deactivation and rejects the inactive st
     await catalog.save(setup.context, installation, authority, {
       stationId: station,
       displayName: 'Station A',
-      operationType: 'PUNCH',
+      description: null,
       active: true,
       expectedRevision: null,
     });
@@ -274,7 +347,7 @@ void test('planning waits for committed deactivation and rejects the inactive st
       await catalog.save(deactivation.context, installation, authority, {
         stationId: station,
         displayName: 'Station A',
-        operationType: 'PUNCH',
+        description: null,
         active: false,
         expectedRevision: 1,
       });
@@ -312,7 +385,7 @@ void test('assignment and deactivation serialize, and an assigned station remain
     await catalog.save(setup.context, installation, authority, {
       stationId: station,
       displayName: 'Station A',
-      operationType: 'PUNCH',
+      description: null,
       active: true,
       expectedRevision: null,
     });
@@ -361,7 +434,7 @@ void test('assignment and deactivation serialize, and an assigned station remain
         .save(deactivation.context, installation, authority, {
           stationId: station,
           displayName: 'Station A',
-          operationType: 'PUNCH',
+          description: null,
           active: false,
           expectedRevision: 1,
         })
@@ -410,7 +483,7 @@ void test('direct station update waits for route commit and sees dependency', as
     await catalog.save(setup.context, installation, authority, {
       stationId: station,
       displayName: 'Station A',
-      operationType: 'PUNCH',
+      description: null,
       active: true,
       expectedRevision: null,
     });
@@ -498,7 +571,7 @@ void test('direct route update waits for deactivation and sees inactive station'
     await catalog.save(setup.context, installation, authority, {
       stationId: station,
       displayName: 'Station A',
-      operationType: 'PUNCH',
+      description: null,
       active: true,
       expectedRevision: null,
     });

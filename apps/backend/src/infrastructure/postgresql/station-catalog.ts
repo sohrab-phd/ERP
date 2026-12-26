@@ -4,13 +4,12 @@ import {
   validUuid,
   type TransactionContext,
 } from '@navard/shared-kernel';
-import { stations } from '../../modules/production/index.js';
 import { transactionClient } from './transaction.js';
 
 export interface PhysicalStation {
   stationId: string;
   displayName: string;
-  operationType: string;
+  description: string | null;
   active: boolean;
   revision: number;
 }
@@ -29,7 +28,7 @@ export class PostgresStationCatalog {
     authority: string,
   ): Promise<PhysicalStation[]> {
     const result = await transactionClient(tx).query<PhysicalStation>(
-      `SELECT station_id AS "stationId",display_name AS "displayName",operation_type AS "operationType",active,revision
+      `SELECT station_id AS "stationId",display_name AS "displayName",description,active,revision
        FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$2 ORDER BY display_name,station_id`,
       [installation, authority],
     );
@@ -73,8 +72,14 @@ export class PostgresStationCatalog {
       input.displayName.length > 120 ||
       Buffer.byteLength(input.displayName, 'utf8') > 480 ||
       /[\u0000-\u001f\u007f]/u.test(input.displayName) ||
-      typeof input.operationType !== 'string' ||
-      !stations.includes(input.operationType as (typeof stations)[number]) ||
+      (input.description !== null &&
+        (typeof input.description !== 'string' ||
+          !validUnicode(input.description) ||
+          input.description.trim() !== input.description ||
+          input.description.length < 1 ||
+          input.description.length > 480 ||
+          Buffer.byteLength(input.description, 'utf8') > 1920 ||
+          /[\u0000-\u001f\u007f]/u.test(input.description))) ||
       typeof input.active !== 'boolean' ||
       (input.expectedRevision !== null &&
         (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1))
@@ -83,7 +88,7 @@ export class PostgresStationCatalog {
     await this.lock(tx, installation, authority);
     const client = transactionClient(tx);
     const current = await client.query<PhysicalStation>(
-      `SELECT station_id AS "stationId",display_name AS "displayName",operation_type AS "operationType",active,revision
+      `SELECT station_id AS "stationId",display_name AS "displayName",description,active,revision
        FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$2 AND station_id=$3 FOR UPDATE`,
       [installation, authority, input.stationId],
     );
@@ -93,20 +98,18 @@ export class PostgresStationCatalog {
     if (!existing) {
       if (!validUuid(input.stationId)) reject('GUARD_INVARIANT', 'New station requires a UUID');
       await client.query(
-        `INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,operation_type,active)
+        `INSERT INTO production.station_catalog(installation_id,authority_scope,station_id,display_name,description,active)
          VALUES($1,$2,$3,$4,$5,$6)`,
         [
           installation,
           authority,
           input.stationId,
           input.displayName,
-          input.operationType,
+          input.description,
           input.active,
         ],
       );
     } else {
-      if (existing.operationType !== input.operationType)
-        reject('GUARD_INVARIANT', 'Station operation type is immutable');
       if (existing.active && !input.active) {
         const responsibility = await client.query(
           `SELECT 1 FROM production.station_responsibility
@@ -127,14 +130,21 @@ export class PostgresStationCatalog {
         if (dependent.rowCount) reject('GUARD_STATE', 'Unfinished work depends on station');
       }
       await client.query(
-        'UPDATE production.station_catalog SET display_name=$4,active=$5,revision=revision+1 WHERE installation_id=$1 AND authority_scope=$2 AND station_id=$3',
-        [installation, authority, input.stationId, input.displayName, input.active],
+        'UPDATE production.station_catalog SET display_name=$4,description=$5,active=$6,revision=revision+1 WHERE installation_id=$1 AND authority_scope=$2 AND station_id=$3',
+        [
+          installation,
+          authority,
+          input.stationId,
+          input.displayName,
+          input.description,
+          input.active,
+        ],
       );
     }
     return {
       stationId: input.stationId,
       displayName: input.displayName,
-      operationType: input.operationType,
+      description: input.description,
       active: input.active,
       revision: existing ? existing.revision + 1 : 1,
     };

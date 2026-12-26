@@ -26,11 +26,10 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
       await transactionClient(tx).query<{
         station: string;
         displayName: string;
-        operationType: string;
         assignmentId: string;
         assignedAt: Date;
       }>(
-        `SELECT r.station,c.display_name AS "displayName",c.operation_type AS "operationType",r.assignment_id AS "assignmentId",r.assigned_at AS "assignedAt" FROM production.station_responsibility r JOIN production.station_catalog c ON c.installation_id=r.installation_id AND c.authority_scope=r.authority_scope AND c.station_id=r.station AND c.active JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id JOIN identity.role_grant g ON g.installation_id=r.installation_id AND g.account_id=r.account_id JOIN identity.operator_station_grant sg ON sg.installation_id=r.installation_id AND sg.account_id=r.account_id WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.account_id=$3 AND r.ended_at IS NULL AND g.authority_scope_id=$2 AND g.actor_role='ACT-OP' AND g.customer_scope='' AND sg.authority_scope_id=$2 AND sg.station_key=r.station AND a.enabled AND NOT a.locked AND NOT a.enrollment_pending AND NOT a.password_change_required`,
+        `SELECT r.station,c.display_name AS "displayName",r.assignment_id AS "assignmentId",r.assigned_at AS "assignedAt" FROM production.station_responsibility r JOIN production.station_catalog c ON c.installation_id=r.installation_id AND c.authority_scope=r.authority_scope AND c.station_id=r.station AND c.active JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id JOIN identity.role_grant g ON g.installation_id=r.installation_id AND g.account_id=r.account_id JOIN identity.operator_station_grant sg ON sg.installation_id=r.installation_id AND sg.account_id=r.account_id WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.account_id=$3 AND r.ended_at IS NULL AND g.authority_scope_id=$2 AND g.actor_role='ACT-OP' AND g.customer_scope='' AND sg.authority_scope_id=$2 AND sg.station_key=r.station AND a.enabled AND NOT a.locked AND NOT a.enrollment_pending AND NOT a.password_change_required`,
         [principal.installationId, principal.authorityScopeId, principal.accountId],
       )
     ).rows[0];

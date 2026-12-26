@@ -39,7 +39,7 @@ export interface IdentityStationCatalog {
     readonly {
       stationId: string;
       displayName: string;
-      operationType: string;
+      description: string | null;
       active: boolean;
       revision: number;
     }[]

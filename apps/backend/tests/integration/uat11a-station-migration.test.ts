@@ -38,12 +38,15 @@ void test('0038 retains referenced legacy identities and immutable route history
          CHECK (station IN ('HEAVY_ROLL_OPENER','LIGHT_ROLL_HOT','LIGHT_ROLL_COLD_GALVANIZED','GUILLOTINE_6M','GUILLOTINE_3M','GUILLOTINE_2M','GUILLOTINE_1M','ANGLE_SHEAR','PUNCH','PLASMA'))`,
       );
       await db.owner.query(
-        "DELETE FROM kernel.schema_migrations WHERE version='0038_production_station_catalog.sql'",
+        "DELETE FROM kernel.schema_migrations WHERE version IN ('0038_production_station_catalog.sql','0039_station_agnostic_catalog.sql')",
       );
       const migration = JSON.parse((await runTool('tools/db/migrate.mjs')).stdout) as {
         migrationVersions: string[];
       };
-      assert.deepEqual(migration.migrationVersions, ['0038_production_station_catalog.sql']);
+      assert.deepEqual(migration.migrationVersions, [
+        '0038_production_station_catalog.sql',
+        '0039_station_agnostic_catalog.sql',
+      ]);
       assert.deepEqual(await snapshot(), before);
       const rows = await db.owner.query<{ station_id: string; operation_type: string }>(
         'SELECT station_id,operation_type FROM production.station_catalog WHERE installation_id=$1 AND authority_scope=$1',

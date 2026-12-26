@@ -12,14 +12,14 @@ export interface StationCatalogWriter {
     station: {
       stationId: string;
       displayName: string;
-      operationType: string;
+      description: string | null;
       active: boolean;
       expectedRevision: number | null;
     },
   ): Promise<{
     stationId: string;
     displayName: string;
-    operationType: string;
+    description: string | null;
     active: boolean;
     revision: number;
   }>;
@@ -34,6 +34,10 @@ export function stationCatalogCommand(catalog: StationCatalogWriter): CommandCon
     active: true,
     payloadShape: {
       displayName: scalar,
+      description: scalar,
+      // Admission must still recognize previously submitted v1 payloads so
+      // durable outcomes can be replayed after upgrade. New executions use
+      // the exact station-agnostic shape checked below.
       operationType: scalar,
       active: scalar,
       expectedRevision: scalar,
@@ -46,10 +50,14 @@ export function stationCatalogCommand(catalog: StationCatalogWriter): CommandCon
         actor.customerScope !== undefined ||
         actor.temporary ||
         request.target.kind !== 'physical-station' ||
-        Object.keys(payload).sort().join() !==
-          'active,displayName,expectedRevision,operationType' ||
+        ![
+          'active,description,displayName,expectedRevision',
+          'active,displayName,expectedRevision',
+        ].includes(Object.keys(payload).sort().join()) ||
         typeof payload.displayName !== 'string' ||
-        typeof payload.operationType !== 'string' ||
+        (payload.description !== undefined &&
+          payload.description !== null &&
+          typeof payload.description !== 'string') ||
         typeof payload.active !== 'boolean' ||
         (payload.expectedRevision !== null && typeof payload.expectedRevision !== 'number')
       )
@@ -60,7 +68,7 @@ export function stationCatalogCommand(catalog: StationCatalogWriter): CommandCon
       const value = await catalog.save(tx, actor.installationId, actor.authorityScopeId, {
         stationId: request.target.id,
         displayName: payload.displayName,
-        operationType: payload.operationType,
+        description: payload.description ?? null,
         active: payload.active,
         expectedRevision: payload.expectedRevision,
       });

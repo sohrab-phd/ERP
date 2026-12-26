@@ -1,5 +1,13 @@
 # UAT master tracker
 
+UAT-11B station-agnostic correction is **OWNER ACCEPTED within its verified scope**;
+unrestricted UAT-11B is not a PASS. Migration 0039 has not been applied to development.
+Manager browser route creation and full optional demo provisioning with 0039 remain
+focused deployment checks.
+See [UAT-11B](UAT-11B-STATION-AGNOSTIC.md). Its shared workflow evidence may inform
+later station suites but does not pass them or remove their outstanding assertions.
+All pre-existing UAT limitations below remain in force.
+
 The Owner accepted the verified UAT-12 guillotine workflow within its documented
 scope and authorized UAT-13. Unrestricted UAT-12 remains **BLOCKED** by remaining
 factory requirements, coverage and independent-review gaps. Machine-capacity

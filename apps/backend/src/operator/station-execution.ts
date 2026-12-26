@@ -266,7 +266,9 @@ export function createExecution(deps: ExecutionDependencies) {
     el.type = 'button';
     el.dataset.write = String(write);
     if (write) writes.add(el);
-    el.disabled = sending || (write && deps.writeBlocked());
+    // Read/navigation controls created during the post-command refresh must
+    // remain usable after the refresh; their handler already fences sending.
+    el.disabled = write && (sending || deps.writeBlocked());
     el.addEventListener('click', () => {
       if (root.contains(el) && !el.disabled && permitted() && !sending && !loadingDetail)
         void Promise.resolve().then(work).catch(failed);
@@ -355,7 +357,6 @@ export function createExecution(deps: ExecutionDependencies) {
       const current = await read<{
         station?: string;
         displayName?: string;
-        operationType?: string;
       }>('current-station', {}, undefined);
       station = current.station ?? '';
       if (!station) {
@@ -366,13 +367,6 @@ export function createExecution(deps: ExecutionDependencies) {
       body.append(
         node('strong', 'ایستگاه کاری: ' + (current.displayName ?? labels[station] ?? station)),
       );
-      if (current.operationType)
-        body.append(
-          node(
-            'p',
-            'نوع عملیات: ' + (defaultLabels[current.operationType] ?? current.operationType),
-          ),
-        );
     }
     const tabs = node('nav');
     tabs.className = 'actions mes-tabs';

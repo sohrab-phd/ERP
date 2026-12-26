@@ -1,7 +1,6 @@
 import { createAdministration } from './administration.js';
 import { formatBusinessTime } from './business-time.js';
 import { createGenealogy, type TraceScope } from './genealogy.js';
-import { productionStations } from './production.js';
 
 interface Dependencies {
   root: HTMLElement;
@@ -313,7 +312,7 @@ export function createAdministratorPortal(d: Dependencies) {
     type Station = {
       stationId: string;
       displayName: string;
-      operationType: string;
+      description: string | null;
       active: boolean;
       revision: number;
     };
@@ -324,7 +323,7 @@ export function createAdministratorPortal(d: Dependencies) {
       controller.signal,
     );
     if (!current(attempt)) return;
-    const create = panel('ایجاد ایستگاه تولید', 'نوع عملیات پس از ایجاد قابل تغییر نیست.');
+    const create = panel('ایجاد ایستگاه تولید');
     const form = node('form');
     const nameLabel = node('label', 'نام ایستگاه');
     const name = node('input');
@@ -333,18 +332,15 @@ export function createAdministratorPortal(d: Dependencies) {
     name.maxLength = 120;
     name.dir = 'auto';
     nameLabel.append(name);
-    const typeLabel = node('label', 'نوع عملیات');
-    const operation = node('select');
-    operation.id = 'admin-new-station-type';
-    for (const value of productionStations) {
-      const option = node('option', enumLabels[value] ?? value);
-      option.value = value;
-      operation.append(option);
-    }
-    typeLabel.append(operation);
+    const descriptionLabel = node('label', 'توضیحات (اختیاری)');
+    const description = node('input');
+    description.id = 'admin-new-station-description';
+    description.maxLength = 480;
+    description.dir = 'auto';
+    descriptionLabel.append(description);
     const createButton = node('button', 'ایجاد ایستگاه');
     createButton.id = 'admin-create-station';
-    form.append(nameLabel, typeLabel, createButton);
+    form.append(nameLabel, descriptionLabel, createButton);
     create.append(form);
     const list = panel(
       'ایستگاه‌های ثبت‌شده',
@@ -354,7 +350,7 @@ export function createAdministratorPortal(d: Dependencies) {
     type StationChange = {
       stationId?: string;
       displayName: string;
-      operationType: string;
+      description: string | null;
       active: boolean;
       expectedRevision: number | null;
     };
@@ -383,8 +379,16 @@ export function createAdministratorPortal(d: Dependencies) {
           controller.signal,
         );
         if (!current(attempt)) return;
-        if (reply.status !== 'completed' || reply.result?.outcome !== 'accepted')
-          throw new Error('uncertain');
+        if (reply.status !== 'completed' || !reply.result) throw new Error('uncertain');
+        if (reply.result.outcome === 'rejected') {
+          sessionStorage.removeItem(slot);
+          pending = null;
+          showPending();
+          status.textContent =
+            'درخواست رد شد؛ نام، توضیحات، وضعیت و کارهای ناتمام ایستگاه را بررسی کنید.';
+          return;
+        }
+        if (reply.result.outcome !== 'accepted') throw new Error('uncertain');
         sessionStorage.removeItem(slot);
         pending = null;
         busy = false;
@@ -451,18 +455,14 @@ export function createAdministratorPortal(d: Dependencies) {
       }
       void save({
         displayName,
-        operationType: operation.value,
+        description: description.value.trim() || null,
         active: true,
         expectedRevision: null,
       });
     });
     for (const station of response.stations) {
       const row = node('article', '', 'planning-row');
-      row.append(
-        node('h4', station.displayName),
-        node('p', 'نوع عملیات: ' + (enumLabels[station.operationType] ?? station.operationType)),
-        node('p', station.active ? 'فعال' : 'غیرفعال'),
-      );
+      row.append(node('h4', station.displayName), node('p', station.active ? 'فعال' : 'غیرفعال'));
       const rename = node('form');
       const renameLabel = node('label', 'نام ایستگاه');
       const input = node('input');
@@ -471,16 +471,26 @@ export function createAdministratorPortal(d: Dependencies) {
       input.maxLength = 120;
       input.dir = 'auto';
       renameLabel.append(input);
-      const submit = node('button', 'ذخیره نام');
-      rename.append(renameLabel, submit);
+      const descriptionEditLabel = node('label', 'توضیحات (اختیاری)');
+      const descriptionEdit = node('input');
+      descriptionEdit.value = station.description ?? '';
+      descriptionEdit.maxLength = 480;
+      descriptionEdit.dir = 'auto';
+      descriptionEditLabel.append(descriptionEdit);
+      const submit = node('button', 'ذخیره تغییرات');
+      rename.append(renameLabel, descriptionEditLabel, submit);
       rename.addEventListener('submit', (event) => {
         event.preventDefault();
         const displayName = input.value.trim();
-        if (displayName && displayName !== station.displayName)
+        const description = descriptionEdit.value.trim() || null;
+        if (
+          displayName &&
+          (displayName !== station.displayName || description !== station.description)
+        )
           void save({
             stationId: station.stationId,
             displayName,
-            operationType: station.operationType,
+            description,
             active: station.active,
             expectedRevision: station.revision,
           });
@@ -493,7 +503,7 @@ export function createAdministratorPortal(d: Dependencies) {
           void save({
             stationId: station.stationId,
             displayName: station.displayName,
-            operationType: station.operationType,
+            description: station.description,
             active: !station.active,
             expectedRevision: station.revision,
           });

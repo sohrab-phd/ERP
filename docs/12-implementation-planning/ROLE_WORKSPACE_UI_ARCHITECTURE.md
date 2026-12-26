@@ -1,5 +1,17 @@
 # Role-based workspace UI architecture
 
+## Station-agnostic configuration (UAT-11B)
+
+Administrators create and maintain named physical stations with an optional
+description and active state, without choosing an operation type. Stable station
+identities drive grants, manager responsibility, routes and execution. Historical
+classification values remain in the database, but do not determine behavior or
+appear in current operator presentation. Manager route and responsibility choices
+come from the configured catalog. Task instructions retain PROCESS and TRANSFORM
+semantics, material safeguards and explicit manager dispatch. Migration 0039 is
+required and has not been applied to development. The earlier type-based sections
+below describe the historical UAT-11A/12 checkpoint. See [UAT-11B](../uat/UAT-11B-STATION-AGNOSTIC.md).
+
 ## Owner decision: machine suitability and station scope (UAT-12)
 
 Physical station names and counts are configurable within supported operation

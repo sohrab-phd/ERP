@@ -458,13 +458,13 @@ function harness(
   };
 }
 
-void test('operator automatically sees the assigned station name and operation type', async () => {
+void test('operator automatically sees the assigned station name without a classification', async () => {
   const h = harness();
   try {
     h.view.show();
     await spin();
     assert.ok(h.root.textContent.includes('ایستگاه کاری: پانچ شمال'));
-    assert.ok(h.root.textContent.includes('نوع عملیات: پانچ'));
+    assert.ok(!h.root.textContent.includes('نوع عملیات'));
     assert.equal(
       all(h.root).some((row) => row.id === 'p5b-station-filter'),
       false,

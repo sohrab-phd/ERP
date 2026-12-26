@@ -13,6 +13,21 @@ supersedes: null
 
 # Decision Register
 
+## UAT-11B — Station identity independent of task behavior
+
+The Owner accepts UAT-11B within the documented verified scope, not as an
+unrestricted PASS. Manager browser route creation and complete optional demo
+provisioning with migration 0039 remain deployment checks. The Owner directs
+station-agnostic production: an administrator can configure
+any valid station name without choosing an operation type. The Production
+Manager selects configured stations, writes task instructions and explicitly
+dispatches successors. PROCESS and TRANSFORM semantics belong to the approved
+task instruction, not the station. Historical classifications and references
+remain historical facts. The previous statements below permitting fixed
+operation types describe earlier decisions and are superseded for current station
+configuration. Machine specifications and capacity management remain excluded.
+See [UAT-11B](../../uat/UAT-11B-STATION-AGNOSTIC.md) for implementation and limits.
+
 ## UAT-12 — Scoped acceptance and machine-capacity boundary
 
 The Owner accepts the verified UAT-12 guillotine workflow within its documented

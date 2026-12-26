@@ -33,7 +33,6 @@ export class PostgresProductionReadStore implements ProductionReadStore {
     const rows = await client.query<{
       station: Station;
       displayName: string;
-      operationType: string;
       active: boolean;
       assignmentId: string | null;
       operatorAccountId: string | null;
@@ -44,7 +43,7 @@ export class PostgresProductionReadStore implements ProductionReadStore {
       stationEntryAt: Date | null;
       pendingTaskCount: number;
     }>(
-      `SELECT s.station_id AS station,s.display_name AS "displayName",s.operation_type AS "operationType",s.active,r.assignment_id AS "assignmentId",r.account_id AS "operatorAccountId",a.username AS "operatorUsername",a.display_name AS "operatorDisplayName",r.assigned_at AS "assignedAt",
+      `SELECT s.station_id AS station,s.display_name AS "displayName",s.active,r.assignment_id AS "assignmentId",r.account_id AS "operatorAccountId",a.username AS "operatorUsername",a.display_name AS "operatorDisplayName",r.assigned_at AS "assignedAt",
       EXISTS(SELECT 1 FROM identity.session se WHERE se.installation_id=$1 AND se.account_id=r.account_id AND se.revoked_at IS NULL AND se.expires_at>clock_timestamp() AND se.last_seen_at>clock_timestamp()-interval '30 minutes') AS "observedSessionActive",
       (SELECT max(f.occurred_at) FROM production.source_fact f JOIN production.operation o ON (o.installation_id,o.authority_scope,o.operation_id)=(f.installation_id,f.authority_scope,f.operation_id) WHERE f.installation_id=$1 AND f.authority_scope=$2 AND f.subject=a.person_id::text AND f.kind='ENTRY' AND o.record->>'station'=s.station_id AND f.occurred_at>=r.assigned_at) AS "stationEntryAt",
       (SELECT count(*)::int FROM production.operation o JOIN production.production_order p USING(installation_id,authority_scope,customer_id,order_id) WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.record->>'station'=s.station_id AND o.state<>'COMPLETED' AND p.state IN ('RELEASED','IN_PROGRESS','PARTIALLY_COMPLETED') AND p.record->'route' @> jsonb_build_array(jsonb_build_object('id',o.operation_id::text))) AS "pendingTaskCount"

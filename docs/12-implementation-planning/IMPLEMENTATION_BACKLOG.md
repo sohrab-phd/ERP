@@ -13,6 +13,13 @@ supersedes: null
 
 # Implementation capability backlog
 
+UAT-11B is Owner accepted within the verified scope and retains instruction-mode
+execution; unrestricted UAT-11B is not a PASS. Migration 0039 is pending development
+application. Manager browser route creation and full optional demo provisioning
+with 0039 remain focused deployment checks. [The delivery record](../uat/UAT-11B-STATION-AGNOSTIC.md) records the
+focused evidence and remaining limits. The type-based UAT-11A/12 descriptions below
+are historical; all existing UAT blocks and unresolved requirements remain open.
+
 The Owner accepted UAT-12 Guillotine within its verified scope and authorized
 UAT-13. Unrestricted UAT-12 remains blocked by the remaining factory requirements,
 verification gaps and independent review. The Production Manager chooses the

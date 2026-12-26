@@ -32,7 +32,7 @@ void test('a configured non-PUNCH station executes work when no PUNCH exists', a
             target: { kind: 'physical-station', id: station },
             payload: {
               displayName: 'Synthetic plasma',
-              operationType: 'PLASMA',
+              description: null,
               active: true,
               expectedRevision: null,
             },
@@ -125,13 +125,13 @@ void test('a configured non-PUNCH station executes work when no PUNCH exists', a
         ),
         'accepted',
       );
-      const catalog = await db.owner.query<{ operation_type: string }>(
+      const catalog = await db.owner.query<{ operation_type: string | null }>(
         'SELECT operation_type FROM production.station_catalog WHERE installation_id=$1',
         [installation],
       );
       assert.deepEqual(
         catalog.rows.map((row) => row.operation_type),
-        ['PLASMA'],
+        [null],
       );
     } finally {
       await h.close();

@@ -29,7 +29,7 @@ void test('two administered same-type physical stations isolate execution and re
               target: { kind: 'physical-station', id: station },
               payload: {
                 displayName: `Synthetic punch ${index + 1}`,
-                operationType: 'PUNCH',
+                description: null,
                 active: true,
                 expectedRevision: null,
               },
@@ -189,7 +189,7 @@ void test('two administered same-type physical stations isolate execution and re
             target: { kind: 'physical-station', id: stationA },
             payload: {
               displayName: 'Renamed station',
-              operationType: 'PUNCH',
+              description: null,
               active: true,
               expectedRevision: 1,
             },

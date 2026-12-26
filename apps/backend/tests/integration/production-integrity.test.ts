@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { withDatabase } from '../support/database-fixture.js';
 import { completed } from '../support/receipt-harness.js';
 import { productionMesRegressionApp } from '../support/production-mes-regression-harness.js';
+import { productionCommand } from '../support/production-harness.js';
 
 function sqlState(code: string) {
   return (error: unknown): boolean =>
@@ -15,6 +16,21 @@ void test('runtime cannot insert already-advanced production lifecycles or alter
     const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare();
+      const operator = await db.owner.query<{ account_id: string }>(
+        'SELECT account_id FROM identity.account WHERE person_id=$1',
+        [h.operator.principal.subject],
+      );
+      completed(
+        await h.run(
+          productionCommand('SetStationResponsibility', randomUUID(), {
+            station: 'PUNCH',
+            operatorAccountId: operator.rows[0]!.account_id,
+            expectedAssignmentId: null,
+          }),
+          h.planner,
+        ),
+        'accepted',
+      );
       completed(await h.run(h.begin(p.ops[0]!), h.operator), 'accepted');
       await assert.rejects(
         db.runtime.query(
@@ -94,6 +110,22 @@ void test('source facts, route snapshots, product batches and MAKE links retain 
     const h = await productionMesRegressionApp(db);
     try {
       const p = await h.prepare();
+      const operator = await db.owner.query<{ account_id: string }>(
+        'SELECT account_id FROM identity.account WHERE person_id=$1',
+        [h.operator.principal.subject],
+      );
+      completed(
+        await h.run(
+          productionCommand('SetStationResponsibility', randomUUID(), {
+            station: 'PUNCH',
+            operatorAccountId: operator.rows[0]!.account_id,
+            expectedAssignmentId: null,
+          }),
+          h.planner,
+        ),
+        'accepted',
+      );
+      completed(await h.run(h.begin(p.ops[0]!), h.operator), 'accepted');
       completed(await h.run(h.confirm(p.ops[0]!, p.source), h.operator), 'accepted');
       const protectedTables = [
         'production.source_fact',
