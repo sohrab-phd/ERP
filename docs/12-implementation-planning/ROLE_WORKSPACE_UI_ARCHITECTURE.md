@@ -1,5 +1,18 @@
 # Role-based workspace UI architecture
 
+## Owner decision: machine suitability and station scope (UAT-12)
+
+Physical station names and counts are configurable within supported operation
+types. For each production order, the Production Manager chooses the appropriate
+stations and their sequence and assesses machine suitability and technical
+capacity. Machine specifications, capacity configuration, automated capacity
+validation and equipment management are outside project scope; the absence of
+capacity configuration is not a product defect or acceptance blocker. No UAT-12A
+is to be initiated. Existing physical station identities, administrator grants,
+manager-controlled responsibility and explicit successor dispatch remain in place.
+See the [Owner decision](../00-governance/registers/DECISIONS.md#uat-12--scoped-acceptance-and-machine-capacity-boundary)
+and [UAT-12 evidence](../uat/UAT-12-GUILLOTINE.md).
+
 ## Factory station configuration principle (UAT-11)
 
 Real accounts, organizational responsibilities, physical stations and permissions

@@ -13,6 +13,22 @@ supersedes: null
 
 # Decision Register
 
+## UAT-12 — Scoped acceptance and machine-capacity boundary
+
+The Owner accepts the verified UAT-12 guillotine workflow within its documented
+scope and authorizes proceeding to UAT-13. Unrestricted UAT-12 acceptance remains
+blocked by its remaining factory requirements, verification gaps and outstanding
+independent review; see [UAT-12](../../uat/UAT-12-GUILLOTINE.md).
+
+Physical station names and counts are configurable within supported operation
+types. The Production Manager determines the appropriate stations and their
+sequence for each production order and is responsible for assessing machine
+suitability and technical capacity. Machine specifications, capacity configuration,
+automated capacity validation and equipment management are outside project scope.
+The absence of machine-capacity configuration is neither a product defect nor an
+acceptance blocker. Do not initiate the proposed UAT-12A. Existing station grants,
+manager-controlled responsibility and explicit dispatch remain in effect.
+
 ## UAT-11 — Factory configuration and disposable fixtures
 
 The Owner confirms that current demo accounts, station definitions, master data

@@ -1,5 +1,12 @@
 # UAT master tracker
 
+The Owner accepted the verified UAT-12 guillotine workflow within its documented
+scope and authorized UAT-13. Unrestricted UAT-12 remains **BLOCKED** by remaining
+factory requirements, coverage and independent-review gaps. Machine-capacity
+configuration is outside project scope and is not a defect or acceptance blocker;
+do not initiate UAT-12A. See [UAT-12](UAT-12-GUILLOTINE.md). UAT-06–08 and the
+recorded UAT-09 through UAT-11A limitations remain unchanged.
+
 The Owner accepted the verified UAT-11 Punch workflow within its documented scope
 and authorized progression to UAT-12.
 Unrestricted UAT-11 remains blocked by the Punch-specific factory requirements,
@@ -212,8 +219,8 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 09 Production Planning | BLOCKED | PENDING |
 | 10 General Operator | BLOCKED | PENDING |
 | 11 Punch | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
-| 12 Guillotine | NOT STARTED | PENDING |
-| 13 Angle Cutting | NOT STARTED | PENDING |
+| 12 Guillotine | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
+| 13 Angle Cutting | AUTHORIZED; NOT STARTED | PENDING |
 | 14 Production Management and Exceptions | NOT STARTED | PENDING |
 | 15 Residual and Scrap | NOT STARTED | PENDING |
 | 16 Coil to Sheet Conversion | NOT STARTED | PENDING |

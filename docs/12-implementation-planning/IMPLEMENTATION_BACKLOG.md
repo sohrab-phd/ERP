@@ -13,12 +13,24 @@ supersedes: null
 
 # Implementation capability backlog
 
+The Owner accepted UAT-12 Guillotine within its verified scope and authorized
+UAT-13. Unrestricted UAT-12 remains blocked by the remaining factory requirements,
+verification gaps and independent review. The Production Manager chooses the
+appropriate stations and sequence per order and assesses machine suitability and
+technical capacity. Station names and counts are configurable within supported
+types. Machine specifications, capacity configuration, automated capacity validation
+and equipment management are outside project scope; missing capacity configuration
+is not a defect or acceptance blocker. Do not initiate UAT-12A. See the
+[Owner decision](../00-governance/registers/DECISIONS.md#uat-12--scoped-acceptance-and-machine-capacity-boundary)
+and [UAT-12](../uat/UAT-12-GUILLOTINE.md). UAT-06–08 remain blocked and UAT-09
+through UAT-11A limitations remain unchanged.
+
 The Owner accepted UAT-11A station instances for the scoped architectural
-checkpoint; migration 0038 is not deployed. The [execution record](../uat/UAT-11A-EXECUTION-PLAN.md)
+checkpoint; migration 0038 was applied to development. The [execution record](../uat/UAT-11A-EXECUTION-PLAN.md)
 details evidence and remaining verification and unrestricted acceptance limits.
 The shared instruction-mode workspace is accepted for this checkpoint; evaluate
 operation-specific UI requirements in the respective UAT suites. Fresh
-initialization without mandatory demo fixtures requires deployment verification.
+initialization without mandatory demo fixtures was verified in isolation.
 UAT-06–08 remain blocked; existing UAT-09–11 limitations remain unless specifically
 resolved by the recorded evidence.
 
@@ -30,8 +42,8 @@ revocation immediately effective. This supersedes older station-filter-only UI
 assumptions for the affected workflow; it does not authorize scheduling or handover.
 See [station responsibility architecture](ROLE_WORKSPACE_UI_ARCHITECTURE.md).
 Implementation and focused PostgreSQL/Chromium evidence are recorded in
-[UAT-10](../uat/UAT-10-GENERAL-OPERATOR.md); migration 0037 is not deployed.
-Independent review and development reset/deployment remain open; the Owner accepted
+[UAT-10](../uat/UAT-10-GENERAL-OPERATOR.md); migration 0037 was applied to development.
+Independent review remains open; the Owner accepted
 the implementation within its verified scope and requires no historical recovery mechanism.
 Do not treat this partial verification as acceptance of UAT-06–08 or unrestricted UAT-09/10.
 
