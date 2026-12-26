@@ -1,5 +1,12 @@
 # UAT master tracker
 
+UAT-11 is **BLOCKED**: isolated Chromium/PostgreSQL verified a newly administered
+non-demo operator and measured Punch-key transformation, but physical station
+instances are fixed keys rather than configurable instances. The Owner accepted
+the two bounded UI corrections within their verified scope; independent review and combined measured completion
+to the manager queue remain open. See [UAT-11](UAT-11-PUNCH.md). UAT-06–08 remain
+blocked and the UAT-09 and UAT-10 limitations are unchanged.
+
 UAT-10 development redeployment on 2026-12-26 completed after correcting the demo
 seed's organizational staff grants. The Owner accepted the corrected provisioning
 and redeployment within the verified scope. All 37 checksums match; 14 credential-file
@@ -193,7 +200,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 08 Material Allocation | BLOCKED | PENDING |
 | 09 Production Planning | BLOCKED | PENDING |
 | 10 General Operator | BLOCKED | PENDING |
-| 11 Punch | NOT STARTED | PENDING |
+| 11 Punch | BLOCKED | PENDING |
 | 12 Guillotine | NOT STARTED | PENDING |
 | 13 Angle Cutting | NOT STARTED | PENDING |
 | 14 Production Management and Exceptions | NOT STARTED | PENDING |

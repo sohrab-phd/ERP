@@ -1100,6 +1100,7 @@ export function createExecution(deps: ExecutionDependencies) {
         invalid(output, 'تراز وزن برقرار نیست؛ مصرف باید برابر خروجی، باقیمانده و ضایعات باشد.');
         return;
       }
+      note('');
       review('ConfirmStationInstruction', operation!.id, {
         revision: instruction.revision,
         inputs,
@@ -1200,8 +1201,9 @@ export function createExecution(deps: ExecutionDependencies) {
     body.append(node('h3', actionNames[command] ?? command));
     if (command === 'ConfirmStationInstruction') {
       body.append(node('p', operation?.instruction?.description ?? ''));
-      const out = payload.output as { kg: string } | undefined;
+      const out = payload.output as { kg: string; pieces?: string } | undefined;
       if (out) line(body, 'وزن خروجی واقعی (کیلوگرم)', out.kg);
+      if (out?.pieces) line(body, 'تعداد قطعات واقعی', out.pieces);
       for (const name of ['inputs', 'remainder', 'scrap'])
         for (const row of (payload[name] as { kg: string }[] | undefined) ?? [])
           line(

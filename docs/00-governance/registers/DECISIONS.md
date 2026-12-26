@@ -13,6 +13,18 @@ supersedes: null
 
 # Decision Register
 
+## UAT-11 — Factory configuration and disposable fixtures
+
+The Owner confirms that current demo accounts, station definitions, master data
+and transactions are disposable test fixtures. The final factory installation
+must support real user accounts, organizational responsibilities, physical station
+definitions and permissions through supported configuration and administration.
+Business logic must not depend on demo usernames, fixture identifiers, fixed
+station names or demo data. Supported operation types may be fixed when justified
+by approved requirements; physical station instances are separately configurable.
+This principle does not itself approve a schema or redesign. The present gap and
+proposed bounded correction are recorded in [UAT-11](../../uat/UAT-11-PUNCH.md).
+
 ## UAT-10 — Disposable development database policy
 
 The Owner revised the development-data policy for the 0037 preflight: all current
@@ -38,9 +50,9 @@ automatic takeover, presence lease or specialized handover is approved.
 Explicit operator completion and task-specific manager dispatch still apply to
 independent parallel branches. [UAT-10](../../uat/UAT-10-GENERAL-OPERATOR.md)
 records implementation and isolated migration evidence. The Owner accepted the
-implementation within its verified scope; independent review remains unavailable
-and development deployment of migration 0037 remains pending. Disposable historical
-tasks do not require a recovery mechanism.
+implementation within its verified scope; independent review remains unavailable.
+Migration 0037 was subsequently applied to development as recorded in UAT-10.
+Disposable historical tasks do not require a recovery mechanism.
 
 ## MAN-01.04 — Initial credentials and username policy
 

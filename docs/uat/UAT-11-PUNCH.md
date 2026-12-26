@@ -1,0 +1,116 @@
+# UAT-11 — Punch station
+
+**Status: BLOCKED; unrestricted UAT-11 acceptance not ready.** The Owner accepts
+the two Punch UI corrections within their verified scope: clearing the stale
+weight-balance validation message and displaying the actual piece count at
+confirmation. This scoped acceptance does not close independent review, the
+station architecture gap or the remaining verification and requirements below.
+Focused verification and the corrections are recorded below. A fundamental physical-station
+configuration gap remains, independent review is unavailable, and the complete
+Punch workflow and factory-specific requirements have not been established.
+UAT-06–08 remain blocked; the documented UAT-09 and UAT-10 limitations remain.
+No manual UAT was restarted, development reset performed or remote push made.
+
+## Scope and architectural finding
+
+The goal is an individually authenticated operator executing a manager-dispatched,
+station-owned Punch task, recording measured actuals and explicitly completing it,
+with inventory, traceability and audit preserved. The administrator controls station
+eligibility; the Production Manager controls responsibility and successor dispatch.
+Parallel paths remain independent. Comprehensive scrap/residual handling, other
+station workflows and production exceptions remain outside this focused suite.
+
+The Owner confirms the [fixture/configuration principle](../00-governance/registers/DECISIONS.md#uat-11--factory-configuration-and-disposable-fixtures).
+Code inspection confirms a material gap: the `Station` union is ten fixed strings
+([contracts](../../apps/backend/src/modules/production/contracts.ts)), route
+validation admits only those strings, and route operations store the same key as
+the physical station. The manager station projection enumerates that array
+([read store](../../apps/backend/src/infrastructure/postgresql/production-read-store.ts));
+administrator station grants and manager responsibilities are keyed by the same
+fixed value and constrained in migrations
+[0026](../../database/migrations/0026_operator_station_grants.sql) and
+[0037](../../database/migrations/0037_production_station_responsibility.sql).
+Current assignment and work reads use account/role/grant and responsibility
+records, not the demo username. The display labels are also code-defined.
+
+Consequently a facility cannot configure its own station names or count, nor give
+two physical Punch stations separate identities, grants, responsibilities, queues
+and routes. Repeating PUNCH in a route represents repeated operations against the
+same key, not separate physical instances. Choosing a fixed supported operation
+type is not itself a defect; conflating it with a physical instance is. The
+individual historical keys are not proof that each is an approved generic
+operation type, and no new operation taxonomy is asserted here. No supported
+creation path for another physical station instance was found, so that scenario
+could not be exercised.
+
+The simplest proposed correction is a production-owned, installation-scoped
+physical station record with stable identity, configurable display name and an
+approved supported operation type. Route steps, grants, responsibilities, dispatch
+and work queries would reference the instance identity. Preserve current ownership,
+explicit dispatch, actor checks and historical trace through a reviewed mapping and
+migration; preserve one responsible operator per instance and one station per
+operator. Provide bounded supported administration and manager workflows, without
+a generic workflow engine. Exact type taxonomy, station lifecycle and migration
+design need review before implementation. This report does not authorize or perform
+the redesign.
+
+## Isolated verification
+
+Windows, pinned Node 24.21.0, isolated PostgreSQL 18.6 with separate owner/runtime
+roles, and actual Chromium at 768 × 1024 were used. The scenario's administrator
+was bootstrapped as test infrastructure; the new non-demo operator was created
+through the supported identity service, given ACT-OP and a PUNCH grant by that
+administrator, completed the mandatory initial password change, and was assigned
+by a manager command. Assignment before the station grant was rejected. The
+operator then logged in under the new username. No demo account was used to perform
+the Punch work. The scenario uses synthetic generic instruction and measurements;
+it does not assert factory Punch dimensions or rules.
+
+Final browser run: `node tools/test/man01-verification.mjs --browser
+tools/test/uat11-punch-chromium.mjs` using the pinned Node executable. Evidence is
+at `artifacts/tests/uat11-punch/run-US8vzN/` and the isolated launcher retains a sanitized
+run log under `artifacts/tests/man01-verification/`. The first sandboxed launch
+could not start PostgreSQL; an authorized local-process run succeeded. An initial
+test fixture authority-scope error was corrected before the successful runs.
+
+- The operator saw the assigned task, synthetic instruction, material identifier
+  and physical weight, started it and explicitly confirmed a result. RTL and no
+  horizontal overflow were checked at the tablet viewport; a review screenshot
+  was visually inspected. This is not a full accessibility or device audit.
+- Required input, invalid fractional piece count and unbalanced weight were
+  rejected in the browser. The tested coil-to-sheet measured path rejected a
+  fractional-kilogram result on the server without creating material facts.
+  Approved quantity-matching and other boundary behavior still need Punch-specific
+  end-to-end coverage. Whole-kg enforcement inspected in production is specific
+  to the coil-to-sheet branch; do not infer a blanket guarantee for other paths.
+- The accepted synthetic result consumed 110 kg and recorded output 100 kg,
+  residual 7 kg and scrap 3 kg; source balance was 390 kg and output balance
+  100 kg. Ledger sums matched both balances. Source facts, operator attribution,
+  accepted start/completion audit events and timestamps were checked. Forward and
+  backward genealogy both connected the source to the output.
+- UAT-10's earlier isolated Chromium evidence covers completion of a process-only
+  PUNCH step and its appearance in the manager pending-dispatch queue without
+  automatic dispatch. It does not prove that the measured transform in this run
+  reaches a successor queue. This run used a single-step transform; combined
+  measured-transform-to-successor coverage remains open.
+
+The earlier UI left a stale balance error on the review screen after a valid
+correction, and omitted the entered piece count from confirmation. The bounded
+change clears that validation message after successful validation and shows the
+actual piece count. The isolated browser scenario checks both. The build and 14
+focused execution UI unit tests passed; the correction is not deployed to the
+running development app. UI skill integrity verification passed. No independent
+engineering/security/database/QA reviewer was available for this change; self
+inspection does not replace that review.
+
+## Remaining work
+
+Resolve the physical-instance gap through a separately reviewed bounded design;
+verify renamed instances, changed counts and multiple instances with independent
+grants, assignments and queues. Exercise measured Punch completion into the
+manager queue, detailed production instructions/specifications and applicable
+required quantity/weight boundaries. Establish any missing factory Punch-specific
+requirements without inventing measurements. Complete independent review and
+targeted regression before seeking unrestricted UAT-11 acceptance. The earlier UAT-10 independent
+review and other recorded limitations remain open. No unrestricted UAT or factory
+installation readiness is claimed.

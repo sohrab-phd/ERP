@@ -1,5 +1,14 @@
 # Role-based workspace UI architecture
 
+## Factory station configuration principle (UAT-11)
+
+Real accounts, organizational responsibilities, physical stations and permissions
+must be supported through administration and configuration, independent of demo
+identities and data. A supported operation type is distinct from a physical station
+instance. The current fixed station keys do not meet that instance requirement;
+see [UAT-11](../uat/UAT-11-PUNCH.md) for scope and proposed correction. This is a
+documented architectural gap, not an implemented configuration capability.
+
 ## Owner-approved operational station responsibility (UAT-10)
 
 Administrator station grants define eligibility. The Production Manager defines
@@ -16,7 +25,7 @@ dedicated station-management page and real compact summary; the operator opens
 the assigned station automatically and receives manager guidance if unassigned.
 Actual isolated Chromium verified assignment, task completion to the pending
 dispatch queue, end-assignment and no-assignment feedback. Independent review is
-pending; migration 0037 is not deployed. The Owner accepted the implementation
+pending; migration 0037 was subsequently applied to development. The Owner accepted the implementation
 within its verified scope; disposable historical tasks require no recovery mechanism.
 
 UAT-09 dispatch correction is Owner-accepted within its verified scope; migration
