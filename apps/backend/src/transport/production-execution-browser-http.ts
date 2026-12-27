@@ -33,6 +33,7 @@ const managerCommands = [
   'CompleteProductionOrder',
   'CloseProductionOrder',
   'ResolveStationInstruction',
+  'ClassifyStationMaterial',
 ];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);

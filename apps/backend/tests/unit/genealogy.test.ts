@@ -240,6 +240,36 @@ void test('partial consumption and WIP finalization annotate the existing Unit; 
   assert.ok(!trace?.edges.some((e) => e.from === e.to || e.factId === id(105)));
 });
 
+void test('inventory scrap traces in both directions while historical scrap remains a terminal fact', async () => {
+  const f = fixture([
+    fact(104, 'SCRAP', {
+      sourceUnitId: id(1),
+      unitId: id(4),
+      kg: '30',
+      disposition: 'SCRAP',
+      productBatchId: batchId,
+    }),
+    fact(105, 'SCRAP', { sourceUnitId: id(1), kg: '5', disposition: 'SCRAP' }),
+  ]);
+  const forward = await f.projection.trace(context, 'TraceForward', unitRef(1));
+  const backward = await f.projection.trace(context, 'TraceBackward', unitRef(4));
+  assert.ok(
+    forward?.edges.some(
+      (e) => e.kind === 'SCRAP' && e.to === `UNIT:${id(4)}` && e.factId === id(104),
+    ),
+  );
+  assert.ok(
+    backward?.edges.some(
+      (e) =>
+        e.kind === 'SCRAP' &&
+        e.from === `UNIT:${id(1)}` &&
+        e.to === `UNIT:${id(4)}` &&
+        e.factId === id(104),
+    ),
+  );
+  assert.ok(forward?.edges.some((e) => e.to === `SCRAP:${id(105)}`));
+});
+
 void test('backward origin traversal and forward lot impact publish only Units with selected-customer relationships', async () => {
   const f = fixture([output(101, 2, [1])], [], [], [origin(1), origin(9)]);
   const backward = await f.projection.trace(context, 'TraceBackward', unitRef(2));

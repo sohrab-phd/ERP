@@ -17,7 +17,12 @@ export const INVENTORY_CURRENT_STATES = [
   'ISSUED_TO_PRODUCTION',
   'PARTIALLY_CONSUMED',
 ] as const;
-export const INVENTORY_READ_STATES = [...INVENTORY_CURRENT_STATES, 'CONSUMED', 'SHIPPED'] as const;
+export const INVENTORY_READ_STATES = [
+  ...INVENTORY_CURRENT_STATES,
+  'CONSUMED',
+  'SHIPPED',
+  'SCRAPPED',
+] as const;
 export type InventoryReadState = (typeof INVENTORY_READ_STATES)[number];
 export type InventoryOrigin = 'LEGACY_RECEIPT' | 'I2_RECEIVING' | 'PRODUCTION';
 export type InventoryReadQuery =
@@ -43,7 +48,7 @@ export interface InventoryFilters {
   internalCode?: string;
   kind?: string;
   locationId?: string;
-  state?: (typeof INVENTORY_CURRENT_STATES)[number];
+  state?: (typeof INVENTORY_CURRENT_STATES)[number] | 'SCRAPPED';
   origin?: InventoryOrigin;
 }
 export interface InventoryReadInput {
@@ -170,7 +175,7 @@ export type InventoryUnitSource =
   | {
       family: 'PRODUCTION';
       productBatchId: string;
-      disposition: 'FINAL' | 'WIP' | 'RESIDUAL';
+      disposition: 'FINAL' | 'WIP' | 'RESIDUAL' | 'SCRAP';
       initialKg: string;
       weightBasis: 'PRODUCTION_POSTED_OUTPUT';
     };
@@ -238,7 +243,7 @@ export function parseInventoryReadInput(
       if (key.endsWith('Id')) {
         if (!validUuid(v) || v.length !== 36) invalid();
       } else if (key === 'state') {
-        if (!INVENTORY_CURRENT_STATES.includes(v as never)) invalid();
+        if (!INVENTORY_CURRENT_STATES.includes(v as never) && v !== 'SCRAPPED') invalid();
       } else if (key === 'origin') {
         if (!['LEGACY_RECEIPT', 'I2_RECEIVING', 'PRODUCTION'].includes(v as string)) invalid();
       } else if (
@@ -476,7 +481,10 @@ function project(
     historical ? onHand !== 0n || reserved !== 0n || claim !== null || issue !== null : onHand <= 0n
   )
     return incompatible();
-  if (row.state === 'AVAILABLE' && (reserved !== 0n || claim !== null || issue !== null))
+  if (
+    ['AVAILABLE', 'SCRAPPED'].includes(row.state) &&
+    (reserved !== 0n || claim !== null || issue !== null)
+  )
     return incompatible();
   if (
     ['RESERVED', 'PACKED'].includes(row.state) &&
@@ -488,6 +496,7 @@ function project(
     (issue === null || claim !== null || reserved !== 0n)
   )
     return incompatible();
+  if ((row.state === 'SCRAPPED') !== (row.productionDisposition === 'SCRAP')) return incompatible();
   if ([row.legacyUnitId, row.i2UnitId, row.productionUnitId].filter((v) => v !== null).length !== 1)
     return incompatible();
   let source: InventoryUnitSource,
@@ -543,13 +552,13 @@ function project(
       row.productionBatchId !== row.lotId ||
       !validUuid(row.productionCustomerId) ||
       row.productionCustomerId !== row.customerScope ||
-      !['FINAL', 'WIP', 'RESIDUAL'].includes(row.productionDisposition as string)
+      !['FINAL', 'WIP', 'RESIDUAL', 'SCRAP'].includes(row.productionDisposition as string)
     )
       return incompatible();
     source = {
       family: 'PRODUCTION',
       productBatchId: id(row.productionBatchId),
-      disposition: row.productionDisposition as 'FINAL' | 'WIP' | 'RESIDUAL',
+      disposition: row.productionDisposition as 'FINAL' | 'WIP' | 'RESIDUAL' | 'SCRAP',
       initialKg: positive(row.productionInitialKg),
       weightBasis: 'PRODUCTION_POSTED_OUTPUT',
     };
@@ -615,7 +624,12 @@ export class InventoryDiscoveryService {
       position = this.cursors.position(query, input, context.actor, binding);
     const rows = await this.store.candidates(context, {
       filters: input.filters,
-      states: query === 'DiscoverInventoryUnits' ? INVENTORY_CURRENT_STATES : INVENTORY_READ_STATES,
+      states:
+        query === 'DiscoverInventoryUnits'
+          ? input.filters.state === 'SCRAPPED'
+            ? ['SCRAPPED']
+            : INVENTORY_CURRENT_STATES
+          : INVENTORY_READ_STATES,
       ...(position.afterUnitId ? { afterUnitId: position.afterUnitId } : {}),
       take: query === 'GetInventoryUnitDetail' ? 1 : input.limit + 1,
     });

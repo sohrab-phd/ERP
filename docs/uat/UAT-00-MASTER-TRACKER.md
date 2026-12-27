@@ -1,5 +1,14 @@
 # UAT master tracker
 
+UAT-15 is **OWNER ACCEPTED within the verified scope**, with unrestricted acceptance
+**BLOCKED**. The repaired Inventory discovery regression passed 32/32; approved
+pre-report discrepancy/correction and paginated manager queue checks passed.
+Execution-specific browser synchronization passed normal and delayed-response
+runs, and final independent review found no blocking code findings within scope.
+Factory order-code identity and accepted-report/posted-stock correction remain
+business decisions. See [UAT-15](UAT-15-RESIDUAL-AND-SCRAP.md). UAT-06–08 and
+unrestricted UAT-09–14 limitations remain unchanged.
+
 UAT-14 remains **BLOCKED** for unrestricted acceptance. The confirmed stale
 blocked-report command defect is corrected locally and verified in focused
 isolated PostgreSQL and Chromium tests; the Owner accepted that correction within
@@ -254,7 +263,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 12 Guillotine | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 13 Angle Cutting | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 14 Production Management and Exceptions | BLOCKED | SCOPED CORRECTION ACCEPTED; unrestricted PENDING |
-| 15 Residual and Scrap | NOT STARTED | PENDING |
+| 15 Residual and Scrap | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 16 Coil to Sheet Conversion | NOT STARTED | PENDING |
 | 17 Final Weighing | NOT STARTED | PENDING |
 | 18 Shipping and Delivery | NOT STARTED | PENDING |

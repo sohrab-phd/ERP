@@ -89,6 +89,11 @@ function material(fact: GenealogyProductionFact): Material {
     identity(data.unitId);
     child = data.unitId;
   }
+  // Historical scrap facts have no Inventory Unit; newer postings do.
+  if (fact.kind === 'SCRAP' && data.unitId !== undefined) {
+    identity(data.unitId);
+    child = data.unitId;
+  }
   if (fact.kind === 'OUTPUT') {
     if (!Array.isArray(data.sourceUnitIds) || !data.sourceUnitIds.length)
       reject('Invalid genealogy material source');
@@ -389,7 +394,7 @@ export class GenealogyProjection {
         node('UNIT', ref.id, { events: [...n.events.filter((e) => e.factId !== f.id), event(m)] });
       }
       for (const parent of m.parents) {
-        const to = f.kind === 'SCRAP' ? key('SCRAP', f.id) : key('UNIT', m.child!);
+        const to = f.kind === 'SCRAP' && !m.child ? key('SCRAP', f.id) : key('UNIT', m.child!);
         const from = key('UNIT', parent);
         publish(
           {

@@ -6,6 +6,7 @@ export class ExecutionInputError extends Error {}
 export type ExecutionCommand =
   | 'BeginStationInstruction'
   | 'ConfirmStationInstruction'
+  | 'ClassifyStationMaterial'
   | 'BlockStationInstruction'
   | 'ResolveStationInstruction'
   | 'StartProductionOrder'
@@ -19,6 +20,7 @@ export type ExecutionCommand =
 const targets: Record<ExecutionCommand, string> = {
   BeginStationInstruction: 'production-operation',
   ConfirmStationInstruction: 'production-operation',
+  ClassifyStationMaterial: 'production-operation',
   BlockStationInstruction: 'production-operation',
   ResolveStationInstruction: 'production-operation',
   StartProductionOrder: 'production-order',
@@ -49,9 +51,12 @@ function ids(v: unknown): v is string[] {
 }
 export function executionRoleAllows(command: ExecutionCommand, role: ExecutionRole): boolean {
   return role === 'ACT-PLAN'
-    ? ['CompleteProductionOrder', 'CloseProductionOrder', 'ResolveStationInstruction'].includes(
-        command,
-      )
+    ? [
+        'CompleteProductionOrder',
+        'CloseProductionOrder',
+        'ResolveStationInstruction',
+        'ClassifyStationMaterial',
+      ].includes(command)
     : ['BeginStationInstruction', 'ConfirmStationInstruction', 'BlockStationInstruction'].includes(
         command,
       );
@@ -80,6 +85,35 @@ export function validExecutionBody(serialized: string, role?: ExecutionRole): bo
       (role !== undefined && !executionRoleAllows(b.command as ExecutionCommand, role))
     )
       return false;
+    if (b.command === 'ClassifyStationMaterial') {
+      const p = b.payload;
+      if (
+        !fields(p, 'expectedResultEventId,residuals,revision,scraps') ||
+        !Number.isSafeInteger(p.revision) ||
+        (p.revision as number) < 1 ||
+        typeof p.expectedResultEventId !== 'string' ||
+        !/^[1-9][0-9]{0,18}$/u.test(p.expectedResultEventId)
+      )
+        return false;
+      for (const name of ['residuals', 'scraps']) {
+        const rows = p[name];
+        if (
+          !Array.isArray(rows) ||
+          rows.length > 16 ||
+          !rows.every(
+            (row) =>
+              object(row) &&
+              fields(row, 'kg,sourceUnitId') &&
+              typeof row.sourceUnitId === 'string' &&
+              uuid.test(row.sourceUnitId) &&
+              typeof row.kg === 'string' &&
+              /^[1-9][0-9]{0,19}$/u.test(row.kg),
+          )
+        )
+          return false;
+      }
+      return true;
+    }
     if (
       [
         'BeginStationInstruction',
@@ -115,16 +149,14 @@ export function validExecutionBody(serialized: string, role?: ExecutionRole): bo
         );
       if (fields(p, 'revision')) return true;
       if (
-        Object.keys(p).some(
-          (k) => !['revision', 'inputs', 'output', 'remainder', 'scrap'].includes(k),
-        ) ||
+        Object.keys(p).some((k) => !['revision', 'inputs', 'output', 'remainder'].includes(k)) ||
         !Array.isArray(p.inputs) ||
         !p.inputs.length ||
         p.inputs.length > 16 ||
         !object(p.output) ||
         !['kg', 'kg,pieces'].includes(Object.keys(p.output).sort().join(',')) ||
         typeof p.output.kg !== 'string' ||
-        !planningKg(p.output.kg) ||
+        !/^[1-9][0-9]{0,19}$/u.test(p.output.kg) ||
         (p.output.pieces !== undefined &&
           (typeof p.output.pieces !== 'string' || !/^[1-9][0-9]{0,19}$/u.test(p.output.pieces)))
       )
@@ -137,13 +169,13 @@ export function validExecutionBody(serialized: string, role?: ExecutionRole): bo
           typeof row.unitId !== 'string' ||
           !uuid.test(row.unitId) ||
           typeof row.kg !== 'string' ||
-          !planningKg(row.kg) ||
+          !/^[1-9][0-9]{0,19}$/u.test(row.kg) ||
           sources.has(row.unitId)
         )
           return false;
         sources.add(row.unitId);
       }
-      for (const name of ['remainder', 'scrap']) {
+      for (const name of ['remainder']) {
         if (p[name] === undefined) continue;
         if (
           !Array.isArray(p[name]) ||
@@ -155,7 +187,7 @@ export function validExecutionBody(serialized: string, role?: ExecutionRole): bo
               typeof row.sourceUnitId === 'string' &&
               sources.has(row.sourceUnitId) &&
               typeof row.kg === 'string' &&
-              !!planningKg(row.kg),
+              /^[1-9][0-9]{0,19}$/u.test(row.kg),
           )
         )
           return false;

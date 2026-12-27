@@ -159,6 +159,9 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
        (SELECT s.instruction || jsonb_build_object('revision',s.revision) FROM production.station_instruction s
         WHERE (s.installation_id,s.authority_scope,s.customer_id,s.order_id,s.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,op.operation_id)
         ORDER BY s.revision DESC LIMIT 1) AS instruction,
+       coalesce((SELECT e.kind='RESULT_REPORTED' FROM production.station_event e
+        WHERE (e.installation_id,e.authority_scope,e.customer_id,e.order_id,e.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,op.operation_id)
+        ORDER BY e.event_no DESC LIMIT 1),false) AS "pendingClassification",
        coalesce((SELECT e.kind='BLOCKED' FROM production.station_event e
         WHERE (e.installation_id,e.authority_scope,e.customer_id,e.order_id,e.operation_id)=(p.installation_id,p.authority_scope,p.customer_id,p.order_id,op.operation_id)
         AND e.kind IN('BLOCKED','RESOLVED','RESULT') ORDER BY e.event_no DESC LIMIT 1),false) AS blocked,
@@ -193,7 +196,7 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
            (prior.installation_id,prior.authority_scope,prior.customer_id,prior.order_id,prior.operation_id) AND f.kind='OUTPUT' AND f.data->>'disposition'='WIP')))
        ELSE false END AS "inputReady" FROM tasks)
        SELECT "operationId","productionOrderId","salesOrderId","itemId","customerId",station,index,state,"orderState",
-       "branchId",instruction,blocked,"predecessorComplete","dispatchAuthorized","inputReady" FROM readiness WHERE $14::text IS NULL OR CASE $14
+       "branchId",instruction,blocked,"pendingClassification","predecessorComplete","dispatchAuthorized","inputReady" FROM readiness WHERE $14::text IS NULL OR CASE $14
        WHEN 'READY' THEN state='PLANNED' AND NOT blocked AND instruction IS NOT NULL AND "predecessorComplete" AND "dispatchAuthorized" AND "inputReady"
        WHEN 'ACTIVE' THEN state='IN_PROGRESS' AND NOT blocked AND "dispatchAuthorized"
        WHEN 'BLOCKED' THEN blocked

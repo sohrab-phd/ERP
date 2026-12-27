@@ -55,10 +55,9 @@ void test('station instructions preserve exact actuals and deny all legacy opera
   const unitId = randomUUID();
   const body = executionCommandBody('ConfirmStationInstruction', randomUUID(), {
     revision: 2,
-    inputs: [{ unitId, kg: '110.000000000000000001' }],
-    output: { kg: '100.000000000000000001' },
-    remainder: [{ sourceUnitId: unitId, kg: '7' }],
-    scrap: [{ sourceUnitId: unitId, kg: '3' }],
+    inputs: [{ unitId, kg: '110' }],
+    output: { kg: '100' },
+    remainder: [{ sourceUnitId: unitId, kg: '10' }],
   });
   assert.equal(validExecutionBody(body, 'ACT-OP'), true);
   assert.equal(validExecutionBody(body, 'ACT-PLAN'), false);
@@ -71,7 +70,22 @@ void test('station instructions preserve exact actuals and deny all legacy opera
     'CloseProductionOrder',
   ] as const)
     assert.equal(executionRoleAllows(command, 'ACT-OP'), false);
-  assert.ok(body.includes('110.000000000000000001'));
+  assert.ok(body.includes('110'));
+  const classify = executionCommandBody('ClassifyStationMaterial', randomUUID(), {
+    revision: 2,
+    expectedResultEventId: '9007199254740993',
+    residuals: [{ sourceUnitId: unitId, kg: '7' }],
+    scraps: [{ sourceUnitId: unitId, kg: '3' }],
+  });
+  assert.equal(validExecutionBody(classify, 'ACT-PLAN'), true);
+  assert.equal(validExecutionBody(classify, 'ACT-OP'), false);
+  assert.throws(() =>
+    executionCommandBody('ConfirmStationInstruction', randomUUID(), {
+      revision: 2,
+      inputs: [{ unitId, kg: '110.5' }],
+      output: { kg: '110.5' },
+    }),
+  );
 });
 void test('execution envelope preserves exact actual kg and existing role/target semantics', () => {
   const body = executionCommandBody('CompleteProductionOperation', randomUUID(), batch());
@@ -246,6 +260,7 @@ function harness(
     waiting?: boolean;
     unassigned?: boolean;
     blockedWork?: boolean;
+    reported?: boolean;
   } = {},
 ) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document'),
@@ -379,6 +394,22 @@ function harness(
               dispatchAuthorized: true,
               customerId,
               instruction,
+              ...(options.reported
+                ? {
+                    latestEvent: {
+                      eventId: '9007199254740993',
+                      kind: 'RESULT_REPORTED',
+                      occurredAt: '2026-11-17T00:00:00Z',
+                      data: {
+                        actuals: {
+                          inputs: [{ unitId, kg: '10' }],
+                          output: { kg: '7' },
+                          remainder: [{ sourceUnitId: unitId, kg: '3' }],
+                        },
+                      },
+                    },
+                  }
+                : {}),
               ...(options.blockedWork
                 ? {
                     blocked: true,
@@ -511,6 +542,40 @@ void test('manager resolution sends observed report identity and gives actionabl
     const sent = JSON.parse(h.sends[0]!) as { payload: { expectedBlockedEventId: string } };
     assert.equal(sent.payload.expectedBlockedEventId, '9007199254740993');
     assert.match(h.find('p5b-status').textContent, /گزارش مشکل.*تازه‌سازی/u);
+  } finally {
+    h.restore();
+  }
+});
+
+void test('manager classification binds the displayed result and requires exact source balance', async () => {
+  const h = harness({ reported: true });
+  try {
+    h.role();
+    h.rejectWrites();
+    await h.open();
+    h.find('p5b-classify-residual-0').value = '2';
+    h.find('p5b-classify-scrap-0').value = '2';
+    const form = h.find('p5b-classify-submit').parent!;
+    form.emit('submit');
+    assert.equal(h.sends.length, 0);
+    assert.match(h.find('p5b-classification-balance').textContent, /تراز برقرار نیست/u);
+    h.find('p5b-classify-scrap-0').value = '1';
+    form.emit('submit');
+    await spin();
+    const command = JSON.parse(h.sends[0]!) as {
+      command: string;
+      payload: Record<string, unknown>;
+    };
+    assert.equal(command.command, 'ClassifyStationMaterial');
+    assert.match(h.find('p5b-status').textContent, /گزارش.*تازه‌سازی/u);
+    await h.click('p5b-refresh-detail');
+    assert.ok(h.find('p5b-classify-residual-0'));
+    assert.deepEqual(command.payload, {
+      revision: 1,
+      expectedResultEventId: '9007199254740993',
+      residuals: [{ sourceUnitId: h.unitId, kg: '2' }],
+      scraps: [{ sourceUnitId: h.unitId, kg: '1' }],
+    });
   } finally {
     h.restore();
   }
@@ -667,8 +732,8 @@ void test('operator sees the piece-count field error until actual pieces match t
   }
 });
 void test('operator cannot review balanced actuals over the exact instruction ceiling for one or multiple sources', async () => {
-  const maxInputKg = '8.000000000000000001';
-  for (const quantities of [['8.000000000000000002'], ['4', '4.000000000000000002']]) {
+  const maxInputKg = '8';
+  for (const quantities of [['9'], ['4', '5']]) {
     const h = harness({ maxInputKg, sourceCount: quantities.length === 1 ? 1 : 2 });
     try {
       await h.open();
@@ -676,7 +741,7 @@ void test('operator cannot review balanced actuals over the exact instruction ce
       const inputs = h.unitIds.map((id) => h.find('p5b-actual-input-' + id));
       inputs.forEach((field, index) => (field.value = quantities[index]!));
       const output = h.find('p5b-actual-output');
-      output.value = '8.000000000000000002';
+      output.value = '9';
       const form = all(h.root).find((element) => element.tagName === 'form')!;
       form.emit('submit');
       const invalid = inputs.find((field) => field.attributes.get('aria-invalid') === 'true');
@@ -688,7 +753,7 @@ void test('operator cannot review balanced actuals over the exact instruction ce
         false,
       );
       assert.equal(h.sends.length, 0);
-      inputs.at(-1)!.value = inputs.length === 1 ? maxInputKg : '4.000000000000000001';
+      inputs.at(-1)!.value = inputs.length === 1 ? maxInputKg : '4';
       output.value = maxInputKg;
       form.emit('submit');
       await h.click('p5b-confirm');
@@ -713,10 +778,10 @@ void test('definitive rejection leaves measured results editable for the same op
     h.find('p5b-actual-input-' + h.unitId).value = '10';
     h.find('p5b-actual-output').value = '9';
     h.find('p5b-actual-pieces').value = '3';
-    const scrap = h.find('p5b-has-scrap-' + h.unitId);
-    scrap.checked = true;
-    scrap.emit('change');
-    h.find('p5b-actual-scrap-' + h.unitId).value = '1';
+    const remainder = h.find('p5b-has-remainder-' + h.unitId);
+    remainder.checked = true;
+    remainder.emit('change');
+    h.find('p5b-actual-remainder-' + h.unitId).value = '1';
     all(h.root)
       .find((element) => element.tagName === 'form')!
       .emit('submit');
@@ -728,8 +793,8 @@ void test('definitive rejection leaves measured results editable for the same op
     assert.equal(h.find('p5b-actual-input-' + h.unitId).value, '10');
     assert.equal(h.find('p5b-actual-output').value, '9');
     assert.equal(h.find('p5b-actual-pieces').value, '3');
-    assert.equal(h.find('p5b-has-scrap-' + h.unitId).checked, true);
-    assert.equal(h.find('p5b-actual-scrap-' + h.unitId).value, '1');
+    assert.equal(h.find('p5b-has-remainder-' + h.unitId).checked, true);
+    assert.equal(h.find('p5b-actual-remainder-' + h.unitId).value, '1');
     assert.equal(h.sends.length, 1);
   } finally {
     h.restore();

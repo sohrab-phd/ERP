@@ -406,8 +406,9 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
           ).rows[0]!.n;
           completed(
             await fixture.run(
-              productionCommand('RecordStationReferral', plan.ops[0]!, {
+              productionCommand('DispatchStationTask', plan.ops[0]!, {
                 nextOperationId: plan.ops[1]!,
+                expectedRouteVersion: 1,
               }),
             ),
             'accepted',
@@ -515,7 +516,6 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
             { filters: [] },
             { filters: { customerId: fixture.people.customerId } },
             { filters: { state: 'CONSUMED' } },
-            { filters: { state: 'SCRAPPED' } },
             { filters: { origin: 'UNKNOWN' } },
             { filters: { kind: '\n' } },
             { filters: { internalCode: '   ' } },
@@ -591,7 +591,20 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
       await t.test(
         'browser read admission denies other roles, role spoofing, CSRF, Origin, Host and bearer misuse',
         async () => {
-          for (const role of ['ACT-PROC', 'ACT-SEC', 'ACT-CUST']) {
+          // Current staff-only Identity explicitly prohibits customer grants.
+          const customerAccount = randomUUID();
+          await db.owner.query(
+            "INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) SELECT $1,$2,$3,'receipt.customer-disabled',password_hash FROM identity.account WHERE installation_id=$1 AND username='receipt.act-wh'",
+            [installation, customerAccount, randomUUID()],
+          );
+          await assert.rejects(
+            db.owner.query(
+              "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$1,'ACT-CUST',$3)",
+              [installation, customerAccount, fixture.people.customerId],
+            ),
+            { code: '23514' },
+          );
+          for (const role of ['ACT-PROC', 'ACT-SEC']) {
             const client = h.client(role);
             await client.login();
             for (const headers of [{}, { 'x-erp-role': 'ACT-WH' }]) {
@@ -620,15 +633,19 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
             "INSERT INTO identity.account(installation_id,account_id,person_id,username,password_hash) SELECT $1,$2,$3,$4,password_hash FROM identity.account WHERE installation_id=$1 AND username='receipt.act-wh'",
             [installation, accountId, personId, username],
           );
-          await db.owner.query(
-            "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$1,'ACT-WH',$3)",
-            [installation, accountId, fixture.people.customerId],
+          await assert.rejects(
+            db.owner.query(
+              "INSERT INTO identity.role_grant(installation_id,account_id,authority_scope_id,actor_role,customer_scope) VALUES($1,$2,$1,'ACT-WH',$3)",
+              [installation, accountId, fixture.people.customerId],
+            ),
+            { code: '23514' },
           );
-          const scoped = h.client('ACT-WH', username);
-          await scoped.login();
-          const denied = await scoped.call(inventoryRoutes.list, {});
-          assert.equal(denied.status, 403);
-          assert.deepEqual(await denied.json(), { error: 'forbidden' });
+          const customerSpoof = await h.wh.call(
+            inventoryRoutes.list,
+            {},
+            { 'x-erp-role': 'ACT-CUST' },
+          );
+          assert.equal(customerSpoof.status, 403);
           for (const headers of [
             { 'x-erp-csrf': '' },
             { origin: 'https://foreign.invalid' },
@@ -763,9 +780,7 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
           stock(beforeIssue, 'AVAILABLE', '110', '0', '110');
           stock(await detail(production.source), 'ISSUED_TO_PRODUCTION', '110', '0', '110');
           completed(
-            await fixture.run(
-              productionCommand('BeginStationInstruction', production.ops[0]!, { revision: 1 }),
-            ),
+            await fixture.run(productionCommand('StartProductionOperation', production.ops[0]!)),
             'accepted',
           );
           const consume = fixture.complete(production.ops[0]!, production.source);
@@ -1024,11 +1039,11 @@ void test('P4a real PostgreSQL browser reads preserve source, quantity, lifecycl
               free.unitId,
             ]);
             const response = await h.wh.call(inventoryRoutes.detail, { unitId: free.unitId });
-            assert.equal(response.status, 404);
-            assert.deepEqual(await response.json(), { error: 'not-found' });
+            assert.equal(response.status, 503);
+            assert.deepEqual(await response.json(), { error: 'unavailable' });
             const lot = await h.wh.call(inventoryRoutes.lot, { lotId: free.lotId });
-            assert.equal(lot.status, 404);
-            assert.deepEqual(await lot.json(), { error: 'not-found' });
+            assert.equal(lot.status, 503);
+            assert.deepEqual(await lot.json(), { error: 'unavailable' });
             assert.deepEqual(rows(await list({ unitId: free.unitId })), []);
           } finally {
             await db.owner.query("UPDATE inventory.unit SET state='AVAILABLE' WHERE unit_id=$1", [

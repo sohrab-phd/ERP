@@ -54,6 +54,7 @@ export interface ExecutionWork {
   instruction?: JsonObject;
   blocked?: boolean;
   inputReady?: boolean;
+  pendingClassification?: boolean;
 }
 export interface ProductionMaterialAuthorization {
   unitId: string;
@@ -525,7 +526,8 @@ export class ExecutionBrowserReads {
         !operationStates.includes(row.state) ||
         !orderStates.includes(row.orderState) ||
         typeof row.predecessorComplete !== 'boolean' ||
-        (row.dispatchAuthorized !== undefined && typeof row.dispatchAuthorized !== 'boolean')
+        (row.dispatchAuthorized !== undefined && typeof row.dispatchAuthorized !== 'boolean') ||
+        (row.pendingClassification !== undefined && typeof row.pendingClassification !== 'boolean')
       )
         unavailable();
     if (ctx.actor.actorRole === 'ACT-OP')

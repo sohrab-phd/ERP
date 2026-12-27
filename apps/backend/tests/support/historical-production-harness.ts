@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { historicalOwners } from './historical-owners.js';
+import { completed } from './receipt-harness.js';
+import { productionCommand } from './production-harness.js';
 import {
   CommandRegistry,
   executeCommand,
@@ -9,13 +13,13 @@ import { PostgresInventoryStore } from '../../src/infrastructure/postgresql/inve
 import { PostgresInventoryProductionStore } from '../../src/infrastructure/postgresql/inventory-production-store.js';
 import { PostgresSalesStore } from '../../src/infrastructure/postgresql/sales-store.js';
 import {
-  ProductionService,
+  type ProductionService,
   productionRole,
   type ProductionContext,
 } from '../../src/modules/production/index.js';
 import {
   InventoryPostingService,
-  InventoryProductionService,
+  type InventoryProductionService,
 } from '../../src/modules/inventory/index.js';
 import { SalesService } from '../../src/modules/sales/index.js';
 import type { DatabaseFixture } from './database-fixture.js';
@@ -30,6 +34,7 @@ import { productionApp } from './production-harness.js';
  */
 export async function historicalProductionApp(db: DatabaseFixture) {
   const h = await productionApp(db);
+  const { Production, InventoryProduction } = await historicalOwners();
   const current = (ctx: ProductionContext) => h.app.identity.isCurrent(ctx.actor, ctx.transaction);
   const inventoryStore = new PostgresInventoryStore();
   const sales = new SalesService(
@@ -51,7 +56,7 @@ export async function historicalProductionApp(db: DatabaseFixture) {
       inventoryProduction.visibleForEffect(ctx, effect, unit),
     validate: (ctx, effect, unit) => inventoryProduction.validateEffect(ctx, effect, unit),
   });
-  const inventoryProduction: InventoryProductionService = new InventoryProductionService(
+  const inventoryProduction: InventoryProductionService = new InventoryProduction(
     new PostgresInventoryProductionStore(),
     inventoryStore,
     inventoryPosting,
@@ -62,7 +67,7 @@ export async function historicalProductionApp(db: DatabaseFixture) {
         (await current(ctx)) && (await production.admittedCompletion(ctx, batch)),
     },
   );
-  const production: ProductionService = new ProductionService(
+  const production: ProductionService = new Production(
     new PostgresProductionStore(),
     inventoryProduction,
     {
@@ -90,21 +95,76 @@ export async function historicalProductionApp(db: DatabaseFixture) {
     legacyCommands.has(request.command) &&
     actor.actorRole === productionRole(request.command) &&
     h.app.identity.isCurrent(actor);
-  return {
-    ...h,
-    run: (
-      request: CommandRequest,
-      actor = productionRole(request.command) === 'ACT-PLAN' ? h.planner : h.operator,
-    ) =>
-      legacyCommands.has(request.command)
-        ? executeCommand(JSON.stringify(request), actor, {
-            registry,
-            transactions: db.transactions,
-            outcomes: db.outcomes,
-            audits: db.audit,
-            authorization: { canExecute: permits, canReplay: permits },
-            recoveryFence: { permitsAdmission: (ctx) => h.app.identity.isCurrent(ctx) },
-          })
-        : h.run(request, actor),
-  };
+  const run = (
+    request: CommandRequest,
+    actor = productionRole(request.command) === 'ACT-PLAN' ? h.planner : h.operator,
+  ) =>
+    legacyCommands.has(request.command)
+      ? executeCommand(JSON.stringify(request), actor, {
+          registry,
+          transactions: db.transactions,
+          outcomes: db.outcomes,
+          audits: db.audit,
+          authorization: { canExecute: permits, canReplay: permits },
+          recoveryFence: { permitsAdmission: (ctx) => h.app.identity.isCurrent(ctx) },
+        })
+      : h.run(request, actor);
+  async function prepare(
+    options: { source?: string; kg?: string; steps?: number; issue?: boolean } = {},
+  ) {
+    const d = await h.demand(),
+      orderId = randomUUID();
+    const source = options.source ?? (await h.stock(options.kg ?? '110'));
+    const ops = Array.from({ length: options.steps ?? 1 }, () => randomUUID());
+    completed(await h.run(productionCommand('DraftProductionOrder', orderId, d)), 'accepted');
+    completed(
+      await h.run(
+        productionCommand('PlanProductionOrder', orderId, {
+          route: ops.map((id, index) => ({
+            id,
+            station: index ? 'GUILLOTINE_3M' : 'HEAVY_ROLL_OPENER',
+          })),
+        }),
+      ),
+      'accepted',
+    );
+    for (const [index, id] of ops.entries())
+      completed(
+        await h.run(
+          productionCommand('SetStationInstruction', id, {
+            expectedRevision: 0,
+            instruction: {
+              description: 'Historical read fixture instruction',
+              mode: 'TRANSFORM',
+              input: { kind: index === 0 ? 'ISSUED' : 'PREDECESSOR' },
+              maxInputKg: options.kg ?? '110',
+              output: { kind: 'SHEET', description: 'Historical result' },
+            },
+          }),
+        ),
+        'accepted',
+      );
+    const allocationId = randomUUID();
+    completed(
+      await h.run(
+        productionCommand('PlanMaterialAllocation', allocationId, {
+          productionOrderId: orderId,
+          kg: options.kg ?? '110',
+        }),
+      ),
+      'accepted',
+    );
+    completed(
+      await h.run(productionCommand('AssignMaterialAllocation', allocationId, { unitId: source })),
+      'accepted',
+    );
+    completed(await h.run(productionCommand('ReleaseProductionOrder', orderId)), 'accepted');
+    const issue = productionCommand('IssueAllocatedMaterial', allocationId);
+    if (options.issue !== false) {
+      completed(await h.run(issue), 'accepted');
+      completed(await run(productionCommand('StartProductionOperation', ops[0]!)), 'accepted');
+    }
+    return { ...d, orderId, ops, source, allocationId, issue };
+  }
+  return { ...h, run, prepare };
 }

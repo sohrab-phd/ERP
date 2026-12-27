@@ -118,7 +118,7 @@ export interface StationInstruction {
   notes?: string;
 }
 export type StationInstructionRevision = StationInstruction & { revision: number };
-export type StationEventKind = 'BLOCKED' | 'RESOLVED' | 'RESULT';
+export type StationEventKind = 'BLOCKED' | 'RESOLVED' | 'RESULT_REPORTED' | 'RESULT';
 export interface StationEvent {
   eventId: string;
   revision: number;
@@ -269,7 +269,7 @@ export interface ProductionOutput extends ProductionInput {
   readonly lotId: string;
   readonly kind: string;
   readonly locationId: string;
-  readonly disposition: 'FINAL' | 'WIP' | 'RESIDUAL';
+  readonly disposition: 'FINAL' | 'WIP' | 'RESIDUAL' | 'SCRAP';
 }
 export interface ProductionBatch {
   readonly productionOrderId: string;

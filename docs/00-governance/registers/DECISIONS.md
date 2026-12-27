@@ -420,6 +420,19 @@ invented. [Actual delivery](../../12-implementation-planning/SLICE_STOCK_DEMAND_
 
 [Accepted engineering mechanism](../adrs/ADR-0019-normal-stock-dispatch.md) within APR-024: Shipping-owned package/dispatch evidence through Inventory owner ports and sole IPS, complete reserved Units, atomic consumed intent/Ledger/Balance/audit/outcome, instance-bound admission and retained outbound allocation coverage. No financial prerequisite, physical split, customer delivery or automatic Sales fulfillment/closure. Actual107 unit/173 PostgreSQL tests and independent engineering/security source review pass; bounded delivery is documented.
 
+## UAT-15 Owner direction — material classification and scrap stock
+
+The Owner directs operator factual reporting followed by Production Manager
+classification for material remaining after a transformation. Inventory maintains
+separate logical, non-allocatable scrap units with individual identities; this
+adds scrap stock-in without a second source stock-out. Whole measured kilograms,
+exact reconciliation, immutable report binding, atomic posting and existing owner
+boundaries remain required. This supersedes the earlier operator-independent
+posting behavior and the fact-only scrap representation for new results, but does
+not authorize historical backfill, a new scrap module, valuation or sale. The
+identity of the factory order code remains unresolved under OQ-004. Implementation
+and its verification limitations are recorded in [UAT-15](../../uat/UAT-15-RESIDUAL-AND-SCRAP.md).
+
 ## ADR-0020 — Atomic routed production
 
 [Engineering mechanism](../adrs/ADR-0020-atomic-routed-production.md) within actual APR-025 Owner policies: per-order immutable route, real ProductBatch/source identities, current authenticated disposition, private owner admissions and sole IPS atomic full/partial consumption/new output. Classified Scrap is included once in full actual consumed-input stock-out, with immutable source evidence; no double subtraction. Exact bounded lineage capacity, WIP restrictions and no-quantity finalization preserve accepted domain rules. Acceptance evidence: [actual delivery](../../12-implementation-planning/SLICE_MAKE_IMPLEMENTATION_STATUS.md); unrelated OQ branches remain open.

@@ -7,6 +7,20 @@ last_reviewed: 2026-10-09
 
 # Customer-demand-linked production
 
+## UAT-15 scoped Owner acceptance
+
+The latest Owner instruction supersedes the MAN-01.06A operator-posting rule for
+material with a remainder: the operator records actual consumed input, output and
+unclassified remainder as an immutable station event. An ACT-PLAN Production
+Manager classifies the exact event; the command completes Production and posts
+residual and separately segregated scrap through Inventory in one transaction.
+No-remainder transformations complete without a separate classification. Explicit
+successor dispatch is unchanged. The public legacy completion command is denied;
+internal completion remains bound to the validated station path. Newly measured
+production batch weights must be whole kilograms. Historical material and manager
+approvals are not backfilled. The [UAT-15 record](../uat/UAT-15-RESIDUAL-AND-SCRAP.md)
+tracks scoped Owner acceptance, evidence and remaining unrestricted UAT blockers.
+
 ## MAN-01.06A Owner amendment
 
 Customer/station-authorized ACT-OP records actual operation outcomes, including

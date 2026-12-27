@@ -59,7 +59,7 @@ export type PostingEffect =
       unitId: string;
       kg: string;
       create?: Omit<Unit, 'id' | 'state'>;
-      nextState?: 'AVAILABLE' | 'ISSUED_TO_PRODUCTION';
+      nextState?: 'AVAILABLE' | 'ISSUED_TO_PRODUCTION' | 'SCRAPPED';
     }
   | {
       type: 'STOCK_OUT';

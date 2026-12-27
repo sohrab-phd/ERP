@@ -111,7 +111,7 @@ function snapshotEffect(effect: PostingEffect): PostingEffect {
     exactNames(effect, ['type', 'source', 'unitId', 'kg', 'create', 'nextState']);
     if (
       effect.nextState !== undefined &&
-      (!['AVAILABLE', 'ISSUED_TO_PRODUCTION'].includes(effect.nextState) ||
+      (!['AVAILABLE', 'ISSUED_TO_PRODUCTION', 'SCRAPPED'].includes(effect.nextState) ||
         effect.create === undefined)
     )
       reject('GUARD_INVARIANT', 'Derived stock state requires a created output');
@@ -331,8 +331,8 @@ export class InventoryPostingService {
           !(
             created &&
             context.request.command === 'CompleteProductionOperation' &&
-            effect.nextState === 'ISSUED_TO_PRODUCTION' &&
-            unit.state === 'ISSUED_TO_PRODUCTION'
+            ['ISSUED_TO_PRODUCTION', 'SCRAPPED'].includes(effect.nextState ?? '') &&
+            unit.state === effect.nextState
           )
         )
           reject('GUARD_STATE', 'Inventory unit is not available for stock-in');

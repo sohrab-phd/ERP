@@ -25,7 +25,7 @@ export interface ProductionOutput extends ProductionInput {
   readonly lotId: string;
   readonly kind: string;
   readonly locationId: string;
-  readonly disposition: 'FINAL' | 'WIP' | 'RESIDUAL';
+  readonly disposition: 'FINAL' | 'WIP' | 'RESIDUAL' | 'SCRAP';
 }
 export interface ProductionBatch {
   readonly productionOrderId: string;
@@ -103,10 +103,10 @@ function snapshot(context: PostingContext): PostingContext {
 function isArray(value: unknown): boolean {
   return Array.isArray(value);
 }
-function identifiers(ids: readonly string[], allowEmpty = false): readonly string[] {
+function identifiers(ids: readonly string[], allowEmpty = false, max = 32): readonly string[] {
   if (
     !isArray(ids) ||
-    ids.length > 32 ||
+    ids.length > max ||
     (!allowEmpty && ids.length === 0) ||
     ids.some((id) => !validUuid(id)) ||
     new Set(ids).size !== ids.length
@@ -116,7 +116,8 @@ function identifiers(ids: readonly string[], allowEmpty = false): readonly strin
 }
 function positive(value: string): string {
   const kg = Kg.parse(value);
-  if (kg.compare(Kg.zero()) <= 0) reject('GUARD_INVARIANT', 'Production kg must be positive');
+  if (kg.compare(Kg.zero()) <= 0 || kg.toString().includes('.'))
+    reject('GUARD_INVARIANT', 'Production measured kg must be positive whole kilograms');
   return kg.toString();
 }
 function batchSnapshot(supplied: ProductionBatch): ProductionBatch {
@@ -126,7 +127,7 @@ function batchSnapshot(supplied: ProductionBatch): ProductionBatch {
     !isArray(supplied.inputs) ||
     !isArray(supplied.outputs) ||
     supplied.inputs.length > 32 ||
-    supplied.outputs.length > 32
+    supplied.outputs.length > 33
   )
     reject('GUARD_INVARIANT', 'Invalid production inventory batch');
   exact(supplied, ['productionOrderId', 'operationId', 'inputs', 'outputs', 'finalizeUnitIds']);
@@ -150,7 +151,7 @@ function batchSnapshot(supplied: ProductionBatch): ProductionBatch {
       !validUnicode(entry.kind) ||
       /[\u0000-\u001f\u007f]/u.test(entry.kind) ||
       new TextEncoder().encode(entry.kind).length > 128 ||
-      !['FINAL', 'WIP', 'RESIDUAL'].includes(entry.disposition)
+      !['FINAL', 'WIP', 'RESIDUAL', 'SCRAP'].includes(entry.disposition)
     )
       reject('GUARD_INVARIANT', 'Invalid production output metadata');
     return Object.freeze({
@@ -170,6 +171,7 @@ function batchSnapshot(supplied: ProductionBatch): ProductionBatch {
   identifiers(
     outputs.map((entry) => entry.unitId),
     true,
+    33,
   );
   if (outputs.length > 0 && inputs.length === 0)
     reject('GUARD_INVARIANT', 'New production stock requires actual consumption');
@@ -235,7 +237,7 @@ export class InventoryProductionService {
       !(operation === 'issue'
         ? context.actor.actorRole === 'ACT-PLAN'
         : operation === 'complete'
-          ? context.actor.actorRole === 'ACT-OP'
+          ? ['ACT-PLAN', 'ACT-OP'].includes(context.actor.actorRole)
           : ['ACT-PLAN', 'ACT-OP'].includes(context.actor.actorRole))
     )
       reject('GUARD_ACTOR', 'Current customer-scoped production authority required');
@@ -358,6 +360,11 @@ export class InventoryProductionService {
     const context = snapshot(supplied),
       batch = batchSnapshot(suppliedBatch);
     if (
+      batch.outputs.some((entry) => entry.disposition === 'SCRAP') &&
+      context.actor.actorRole !== 'ACT-PLAN'
+    )
+      reject('GUARD_ACTOR', 'Scrap posting requires Production Manager');
+    if (
       context.request.command !== 'CompleteProductionOperation' ||
       context.request.contract_version !== 1 ||
       context.request.target.kind !== 'production-operation' ||
@@ -416,7 +423,12 @@ export class InventoryProductionService {
           locationId: entry.locationId,
           customerScope: context.actor.customerScope!,
         },
-        nextState: entry.disposition === 'WIP' ? 'ISSUED_TO_PRODUCTION' : 'AVAILABLE',
+        nextState:
+          entry.disposition === 'WIP'
+            ? 'ISSUED_TO_PRODUCTION'
+            : entry.disposition === 'SCRAP'
+              ? 'SCRAPPED'
+              : 'AVAILABLE',
       });
     }
     for (const id of batch.finalizeUnitIds ?? []) {

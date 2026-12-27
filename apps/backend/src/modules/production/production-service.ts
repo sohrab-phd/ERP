@@ -47,6 +47,7 @@ const instructionCommands = [
   'ConfirmStationInstruction',
   'BlockStationInstruction',
   'ResolveStationInstruction',
+  'ClassifyStationMaterial',
 ];
 const stationBlocks = [
   'MATERIAL_MISMATCH',
@@ -424,7 +425,12 @@ export class ProductionService {
         inputs: record({ unitId: scalar, kg: scalar }),
         output: fields({ kg: scalar, pieces: scalar }),
         remainder: record({ sourceUnitId: scalar, kg: scalar }),
-        scrap: record({ sourceUnitId: scalar, kg: scalar }),
+      },
+      ClassifyStationMaterial: {
+        revision: scalar,
+        expectedResultEventId: scalar,
+        residuals: record({ sourceUnitId: scalar, kg: scalar }),
+        scraps: record({ sourceUnitId: scalar, kg: scalar }),
       },
       BlockStationInstruction: {
         revision: scalar,
@@ -589,6 +595,8 @@ export class ProductionService {
       Object.keys(r.preconditions).length
     )
       reject('GUARD_INVARIANT', 'Invalid Production command');
+    if (r.command === 'CompleteProductionOperation')
+      reject('GUARD_ACTOR', 'Complete through the assigned workstation instruction');
     if (instructionCommands.includes(r.command)) return this.stationCommand(ctx);
     if (responsibilityCommands.includes(r.command)) {
       await this.authorize(ctx, 'ACT-PLAN');
@@ -1215,7 +1223,9 @@ export class ProductionService {
   private async stationCommand(ctx: ProductionContext): Promise<CommandDecision> {
     const command = ctx.request.command;
     const role =
-      command === 'SetStationInstruction' || command === 'ResolveStationInstruction'
+      command === 'SetStationInstruction' ||
+      command === 'ResolveStationInstruction' ||
+      command === 'ClassifyStationMaterial'
         ? 'ACT-PLAN'
         : 'ACT-OP';
     await this.authorize(ctx, role);
@@ -1236,6 +1246,8 @@ export class ProductionService {
     const instruction = await this.store.stationInstruction(ctx, op);
     const event = await this.store.stationEvent(ctx, op);
     const payload = ctx.request.payload;
+    if (event?.kind === 'RESULT_REPORTED' && command !== 'ClassifyStationMaterial')
+      reject('GUARD_STATE', 'Reported material awaits manager classification');
     if (command === 'SetStationInstruction') {
       exact(payload, ['expectedRevision', 'instruction', 'expectedBlockedEventId']);
       const expected = instructionVersion(payload.expectedRevision, true);
@@ -1316,6 +1328,61 @@ export class ProductionService {
           : {}),
       });
       return this.result(ctx, op, 'StationInstructionBlocked');
+    }
+    if (command === 'ClassifyStationMaterial') {
+      exact(payload, ['revision', 'expectedResultEventId', 'residuals', 'scraps']);
+      if (event?.kind !== 'RESULT_REPORTED' || payload.expectedResultEventId !== event.eventId)
+        reject('GUARD_CONFLICT', 'Reported material result changed');
+      const actuals = object(event.data.actuals ?? null);
+      const reported = list(actuals.remainder ?? [], 16).map((raw) => object(raw));
+      const residuals = list(payload.residuals ?? [], 16).map((raw) => object(raw));
+      const scraps = list(payload.scraps ?? [], 16).map((raw) => object(raw));
+      const sumBySource = (rows: readonly JsonObject[]) => {
+        const sums = new Map<string, bigint>();
+        for (const row of rows) {
+          exact(row, ['sourceUnitId', 'kg']);
+          id(row.sourceUnitId);
+          const amount = kg(row.kg);
+          if (amount % scale !== 0n)
+            reject('GUARD_INVARIANT', 'Measured weight must use whole kilograms');
+          sums.set(row.sourceUnitId, (sums.get(row.sourceUnitId) ?? 0n) + amount);
+        }
+        return sums;
+      };
+      const expected = sumBySource(reported),
+        classified = sumBySource([...residuals, ...scraps]);
+      if (
+        expected.size !== classified.size ||
+        [...expected].some(([source, amount]) => classified.get(source) !== amount)
+      )
+        reject(
+          'GUARD_INVARIANT',
+          'Classification must equal the reported remainder for every source',
+        );
+      const materials = await this.stationMaterials(ctx, order, op, operations, instruction);
+      const classifiedContext: ProductionContext = {
+        ...ctx,
+        request: {
+          ...ctx.request,
+          payload: {
+            revision,
+            inputs: actuals.inputs!,
+            output: actuals.output!,
+            remainder: residuals,
+            scrap: scraps,
+          },
+        },
+      };
+      return this.confirmStation(
+        classifiedContext,
+        order,
+        op,
+        operations,
+        instruction,
+        materials,
+        true,
+        event.eventId,
+      );
     }
     const materials = await this.stationMaterials(ctx, order, op, operations, instruction);
     if (command === 'BeginStationInstruction') {
@@ -1434,6 +1501,8 @@ export class ProductionService {
     operations: readonly ProductionOperation[],
     instruction: StationInstructionRevision,
     materials: readonly ProductionMaterial[],
+    classified = false,
+    reportEventId?: string,
   ): Promise<CommandDecision> {
     const payload = ctx.request.payload;
     const final = routeLeaf(order, op.id);
@@ -1481,7 +1550,12 @@ export class ProductionService {
         facts = { ...facts, finalizeUnitIds: wip.map((fact) => fact.data.unitId!) };
       }
     } else {
-      exact(payload, ['revision', 'inputs', 'output', 'remainder', 'scrap']);
+      exact(
+        payload,
+        classified
+          ? ['revision', 'inputs', 'output', 'remainder', 'scrap']
+          : ['revision', 'inputs', 'output', 'remainder'],
+      );
       if (!instruction.output || !instruction.maxInputKg || payload.output === undefined)
         reject('GUARD_INVARIANT', 'Actual transformation result is required');
       const inputs = list(payload.inputs, 16).map((value) => {
@@ -1528,6 +1602,78 @@ export class ProductionService {
             ? { ...result, unitId: randomUUID(), kind: source.kind, locationId: source.locationId }
             : result;
         });
+      if (!classified) {
+        const remainder = leftovers(payload.remainder, false);
+        const measured = [...inputs, { kg: exactKg(observed.kg) }, ...remainder];
+        if (measured.some((row) => kg(row.kg) % scale !== 0n))
+          reject('GUARD_INVARIANT', 'Measured weight must use whole kilograms');
+        if (
+          inputs.reduce((n, row) => n + kg(row.kg), 0n) !==
+          kg(observed.kg) + remainder.reduce((n, row) => n + kg(row.kg), 0n)
+        )
+          reject(
+            'GUARD_INVARIANT',
+            'Production mass balance must equal exactly without unexplained loss',
+          );
+        for (const source of inputs) {
+          if (
+            remainder
+              .filter((row) => row.sourceUnitId === source.unitId)
+              .reduce((n, row) => n + kg(row.kg), 0n) > kg(source.kg)
+          )
+            reject('GUARD_INVARIANT', 'Remainder exceeds its consumed source');
+        }
+        if (new Set(inputs.map((row) => row.unitId)).size !== inputs.length)
+          reject('GUARD_INVARIANT', 'Duplicate consumed Unit');
+        const existingFacts = await this.store.facts(ctx, order.id);
+        const allocations = await this.store.allocations(ctx, order.id);
+        for (const source of inputs) {
+          const material = materialById.get(source.unitId)!;
+          const previous = existingFacts
+            .filter((fact) => fact.kind === 'CONSUMPTION' && fact.data.unitId === source.unitId)
+            .reduce((n, fact) => n + kg(fact.data.kg), 0n);
+          const issued = allocations.filter(
+            (allocation) => allocation.unitId === source.unitId && allocation.state === 'ISSUED',
+          );
+          const wip = existingFacts.find(
+            (fact) =>
+              fact.kind === 'OUTPUT' &&
+              fact.data.unitId === source.unitId &&
+              fact.data.disposition === 'WIP',
+          );
+          const limit = issued.length
+            ? issued.reduce((n, allocation) => n + kg(allocation.kg), 0n)
+            : wip
+              ? kg(wip.data.kg)
+              : 0n;
+          if (previous + kg(source.kg) > limit || kg(source.kg) > kg(material.kg))
+            reject(
+              'GUARD_INVARIANT',
+              'Consumption exceeds its own issued allocation or remaining material',
+            );
+        }
+        validateLineageCapacity(
+          inputs,
+          [{ kg: exactKg(observed.kg), sourceUnitIds: inputs.map((row) => row.unitId) }],
+          remainder,
+        );
+        if (remainder.length === 0)
+          return this.confirmStation(ctx, order, op, operations, instruction, materials, true);
+        const started = await this.startStation(ctx, order, op);
+        if (!this.store.saveStationEvent) throw new TechnicalError('incompatible');
+        await this.store.saveStationEvent(ctx, op, instruction.revision, 'RESULT_REPORTED', {
+          actuals: {
+            revision: instruction.revision,
+            inputs,
+            output: {
+              kg: exactKg(observed.kg),
+              ...(actualPieces !== undefined ? { pieces: actualPieces } : {}),
+            },
+            remainder,
+          },
+        });
+        return this.result(ctx, started, 'StationMaterialReported', op.state);
+      }
       facts = {
         inputs,
         outputs: [
@@ -1553,10 +1699,12 @@ export class ProductionService {
     // The posting command is reachable only through this validated instruction
     // path; retain its exact owner admission and Inventory invariants.
     const result = await this.complete(internal, order, started);
-    await this.authorizeStation(ctx, op);
+    if (reportEventId) await this.authorize(ctx, 'ACT-PLAN');
+    else await this.authorizeStation(ctx, op);
     if (!this.store.saveStationEvent) throw new TechnicalError('incompatible');
     await this.store.saveStationEvent(ctx, op, instruction.revision, 'RESULT', {
       handoffUnitIds: final ? [] : handoffUnitIds,
+      ...(reportEventId ? { reportEventId } : {}),
       ...(instruction.mode === 'TRANSFORM' ? { actuals: ctx.request.payload } : {}),
       ...(actualPieces !== undefined ? { actualPieces } : {}),
     });
@@ -1637,29 +1785,12 @@ export class ProductionService {
     if (new Set(all).size !== all.length)
       reject('GUARD_INVARIANT', 'Production Units must be disjoint');
     if (outputs.length + residuals.length > 32) reject('GUARD_INVARIANT', 'Too many derived Units');
-    // OQ-001 records 1 kg measurements for actual Coil -> Sheet processing only.
-    // The general exact storage capacity remains available to other workflows.
-    if (outputs.some((output) => output.kind === 'SHEET') && inputIds.length) {
-      const materials = await this.inventory.inspect(ctx, order.id, inputIds);
-      const coils = new Set(
-        materials.filter((material) => material.kind === 'COIL').map((material) => material.unitId),
-      );
-      const processedCoils = new Set(
-        outputs
-          .filter((output) => output.kind === 'SHEET')
-          .flatMap((output) => output.sourceUnitIds.filter((source) => coils.has(source))),
-      );
-      const measured = [
-        ...consumed.filter((source) => processedCoils.has(source.unitId)),
-        ...outputs.filter((output) =>
-          output.sourceUnitIds.some((source) => processedCoils.has(source)),
-        ),
-        ...residuals.filter((residual) => processedCoils.has(residual.sourceUnitId)),
-        ...scraps.filter((scrap) => processedCoils.has(scrap.sourceUnitId)),
-      ];
-      if (measured.some((entry) => kg(entry.kg) % scale !== 0n))
-        reject('GUARD_INVARIANT', 'Coil to Sheet measured kg must use whole kilograms');
-    }
+    if (
+      [...consumed, ...outputs, ...residuals, ...scraps].some(
+        (entry) => kg(entry.kg) % scale !== 0n,
+      )
+    )
+      reject('GUARD_INVARIANT', 'Measured weight must use whole kilograms');
     const total = consumed.reduce((n, v) => n + kg(v.kg), 0n),
       result = [...outputs, ...residuals, ...scraps].reduce((n, v) => n + kg(v.kg), 0n);
     if (total !== result)
@@ -1772,8 +1903,26 @@ export class ProductionService {
         disposition: 'RESIDUAL',
       });
     }
-    for (const scrap of scraps)
-      await this.writeFact(ctx, order, op, 'SCRAP', { ...scrap, disposition: 'SCRAP' });
+    for (const scrap of scraps) {
+      const [source] = await this.inventory.inspect(ctx, order.id, [scrap.sourceUnitId]);
+      if (!source) reject('GUARD_INVARIANT', 'Scrap source unavailable');
+      const unitId = randomUUID();
+      const factId = await this.writeFact(ctx, order, op, 'SCRAP', {
+        ...scrap,
+        unitId,
+        disposition: 'SCRAP',
+        productBatchId,
+      });
+      batchOutputs.push({
+        unitId,
+        kg: scrap.kg,
+        kind: source.kind,
+        locationId: source.locationId,
+        factId,
+        lotId: productBatchId,
+        disposition: 'SCRAP',
+      });
+    }
     for (const unitId of finalized) await this.writeFact(ctx, order, op, 'FINALIZED', { unitId });
     const batch: ProductionBatch = frozen({
       productionOrderId: order.id,
@@ -1795,7 +1944,7 @@ export class ProductionService {
         this.admissions.delete(ctx.transaction);
       }
     }
-    await this.authorize(ctx, 'ACT-OP');
+    await this.authorize(ctx, ctx.actor.actorRole === 'ACT-PLAN' ? 'ACT-PLAN' : 'ACT-OP');
     const updated = { ...op, state: 'COMPLETED' as const };
     await this.store.saveOperation(ctx, updated);
     return this.result(ctx, updated, 'ProductionOperationCompleted', op.state);

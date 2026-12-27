@@ -28,6 +28,7 @@ interface Work {
   block?: StationBlock;
   blocked?: boolean;
   inputReady?: boolean;
+  pendingClassification?: boolean;
 }
 interface Operation {
   lastBlocked?: { data: { reason?: string; observations?: string }; occurredAt: string };
@@ -51,8 +52,8 @@ interface Operation {
       observations?: string;
       actuals?: {
         output?: { kg: string; pieces?: string };
-        inputs?: { kg: string }[];
-        remainder?: { kg: string }[];
+        inputs?: { unitId: string; kg: string }[];
+        remainder?: { sourceUnitId: string; kg: string }[];
         scrap?: { kg: string }[];
       };
     };
@@ -124,7 +125,8 @@ const defaultLabels: Record<string, string> = {
 };
 const actionNames: Partial<Record<ExecutionCommand, string>> = {
   BeginStationInstruction: 'شروع انجام دستور',
-  ConfirmStationInstruction: 'تأیید انجام دستور',
+  ConfirmStationInstruction: 'ثبت نتیجه دستور',
+  ClassifyStationMaterial: 'تعیین تکلیف مواد',
   BlockStationInstruction: 'ثبت مشکل',
   ResolveStationInstruction: 'رفع مانع',
   CompleteProductionOrder: 'تکمیل سفارش',
@@ -187,7 +189,7 @@ export function createExecution(deps: ExecutionDependencies) {
         });
     }, 15000);
   }
-  const drafts = new Map<string, { input: string; remainder: string; scrap: string }>();
+  const drafts = new Map<string, { input: string; remainder: string }>();
   let outputKg = '',
     outputPieces = '';
   let draftOperationId: string | undefined;
@@ -246,9 +248,11 @@ export function createExecution(deps: ExecutionDependencies) {
       | 'instruction'
       | 'predecessorComplete'
       | 'inputReady'
+      | 'pendingClassification'
       | 'dispatchAuthorized'
     >,
   ) {
+    if (row.pendingClassification) return 'در انتظار تفکیک مدیر تولید';
     if (row.blocked || row.block) return 'نیازمند بررسی';
     if (row.state === 'IN_PROGRESS' && !row.dispatchAuthorized)
       return 'در انتظار اجازه ادامه مدیر تولید';
@@ -550,7 +554,12 @@ export function createExecution(deps: ExecutionDependencies) {
     summary.tabIndex = -1;
     summary.className = 'mes-status';
     summary.append(
-      node('strong', operationStatus(op)),
+      node(
+        'strong',
+        op.latestEvent?.kind === 'RESULT_REPORTED'
+          ? 'در انتظار تعیین تکلیف مدیر تولید'
+          : operationStatus(op),
+      ),
       node('span', detail.order.customerName ?? selected?.customerName ?? 'سفارش مشتری'),
       technical('ارجاع فنی دستور', op.id),
     );
@@ -678,7 +687,7 @@ export function createExecution(deps: ExecutionDependencies) {
         previous.append(node('p', op.lastBlocked.data.observations));
       body.append(previous);
     }
-    if (op.latestEvent?.kind === 'RESULT') {
+    if (op.latestEvent?.kind === 'RESULT' || op.latestEvent?.kind === 'RESULT_REPORTED') {
       const actual = op.latestEvent.data.actuals;
       if (actual?.output) {
         const result = node('section');
@@ -688,11 +697,18 @@ export function createExecution(deps: ExecutionDependencies) {
         if (actual.output.pieces) line(result, 'تعداد قطعات واقعی', actual.output.pieces);
         for (const [key, title] of [
           ['inputs', 'مصرف واقعی'],
-          ['remainder', 'باقیمانده جداشده'],
+          [
+            'remainder',
+            op.latestEvent.kind === 'RESULT_REPORTED' ? 'باقیمانده تفکیک‌نشده' : 'باقیمانده جداشده',
+          ],
           ['scrap', 'ضایعات'],
         ] as const)
           for (const row of actual[key] ?? []) line(result, title + ' (کیلوگرم)', row.kg);
         body.append(result);
+      }
+      if (op.latestEvent.kind === 'RESULT_REPORTED') {
+        if (deps.role() === 'ACT-PLAN') classificationForm(op);
+        else body.append(node('p', 'نتیجه ثبت شد و در انتظار تعیین تکلیف مدیر تولید است.'));
       }
     }
     if (deps.role() === 'ACT-OP') {
@@ -715,7 +731,7 @@ export function createExecution(deps: ExecutionDependencies) {
             true,
           ),
         );
-      if (op.state === 'IN_PROGRESS' && enabled)
+      if (op.state === 'IN_PROGRESS' && enabled && op.latestEvent?.kind !== 'RESULT_REPORTED')
         operatorActions.append(
           button(
             instruction.mode === 'PROCESS' ? 'تأیید انجام دستور' : 'ثبت نتیجه دستور',
@@ -727,7 +743,13 @@ export function createExecution(deps: ExecutionDependencies) {
             true,
           ),
         );
-      if (instruction && op.state !== 'COMPLETED' && !op.block && op.dispatchAuthorized) {
+      if (
+        instruction &&
+        op.state !== 'COMPLETED' &&
+        !op.block &&
+        op.dispatchAuthorized &&
+        op.latestEvent?.kind !== 'RESULT_REPORTED'
+      ) {
         const reject = button(
           op.state === 'PLANNED' ? 'رد دستور' : 'اعلام عدم امکان تکمیل',
           'p5b-block',
@@ -862,9 +884,10 @@ export function createExecution(deps: ExecutionDependencies) {
           ),
         );
     }
-    const refresh = button('تازه‌سازی وضعیت', 'p5b-refresh-detail', () =>
-      loadDetail(detail!.order.id, op.id),
-    );
+    const refresh = button('تازه‌سازی وضعیت', 'p5b-refresh-detail', () => {
+      if (!leave()) return;
+      return loadDetail(detail!.order.id, op.id);
+    });
     refresh.className = 'secondary';
     body.append(refresh);
     const history = node('details');
@@ -892,7 +915,7 @@ export function createExecution(deps: ExecutionDependencies) {
     el.name = id;
     el.value = value;
     el.dir = 'ltr';
-    el.inputMode = 'decimal';
+    el.inputMode = 'numeric';
     label.append(el);
     parent.append(label);
     return el;
@@ -907,6 +930,116 @@ export function createExecution(deps: ExecutionDependencies) {
     note(text, true);
     el.focus();
     el.scrollIntoView?.({ block: 'center' });
+  }
+  function classificationForm(op: Operation) {
+    const event = op.latestEvent;
+    const actual = event?.data.actuals;
+    if (!op.instruction || !event?.eventId || !actual?.output) return;
+    const reportId = event.eventId;
+    const form = node('form');
+    form.className = 'mes-result-form';
+    form.noValidate = true;
+    form.append(node('h3', 'تعیین تکلیف مواد گزارش‌شده'));
+    const sum = (values: { kg: string }[]) =>
+      values.reduce((total, row) => total + (planningKg(row.kg) ?? 0n), 0n);
+    const inputTotal = sum(actual.inputs ?? []);
+    const accounted = (planningKg(actual.output.kg) ?? 0n) + sum(actual.remainder ?? []);
+    form.append(
+      node(
+        'p',
+        inputTotal > 0n && inputTotal === accounted
+          ? 'تراز گزارش مصرف، خروجی و ماده جداشده برقرار است.'
+          : 'تراز گزارش نیازمند بررسی است.',
+      ),
+    );
+
+    form.append(
+      node(
+        'p',
+        'برای هر ماده جداشده، وزن قابل استفاده و ضایعات را تعیین کنید. مجموع باید برابر وزن گزارش‌شده باشد.',
+      ),
+    );
+    const rows: {
+      sourceUnitId: string;
+      kg: string;
+      residual: HTMLInputElement;
+      scrap: HTMLInputElement;
+    }[] = [];
+    for (const [index, item] of (actual.remainder ?? []).entries()) {
+      const section = node('fieldset');
+      const source = materials.find((row) => row.unitId === item.sourceUnitId);
+      section.append(
+        node('legend', source?.internalCode ?? source?.productCode ?? `ماده ${index + 1}`),
+      );
+      section.append(technical('شناسه ماده مبدأ', item.sourceUnitId));
+      line(section, 'وزن ماده تفکیک‌نشده (کیلوگرم)', item.kg);
+      const residual = field(
+        section,
+        'باقیمانده قابل استفاده (کیلوگرم)',
+        'p5b-classify-residual-' + index,
+      );
+      const scrap = field(section, 'ضایعات (کیلوگرم)', 'p5b-classify-scrap-' + index);
+      residual.inputMode = scrap.inputMode = 'numeric';
+      rows.push({ ...item, residual, scrap });
+      form.append(section);
+    }
+    if (!rows.length) form.append(node('p', 'ماده جداشده‌ای گزارش نشده است.'));
+    const reconciliation = node('p', 'پیش از ثبت، مقادیر و تراز را بررسی کنید.');
+    reconciliation.id = 'p5b-classification-balance';
+    reconciliation.setAttribute('aria-live', 'polite');
+    form.append(reconciliation);
+    const submit = node('button', 'ثبت تعیین تکلیف');
+    submit.id = 'p5b-classify-submit';
+    submit.type = 'submit';
+    form.append(submit);
+    form.addEventListener('input', (event) => {
+      dirty = true;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      target.removeAttribute('aria-invalid');
+      document.getElementById(target.id + '-error')?.remove();
+      target.removeAttribute('aria-describedby');
+      reconciliation.textContent = 'پیش از ثبت، مقادیر و تراز را بررسی کنید.';
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const residuals: { sourceUnitId: string; kg: string }[] = [];
+      const scraps: { sourceUnitId: string; kg: string }[] = [];
+      for (const row of rows) {
+        let total = 0n;
+        for (const [el, destination] of [
+          [row.residual, residuals],
+          [row.scrap, scraps],
+        ] as const) {
+          const value = el.value.trim();
+          if (!value || value === '0') continue;
+          if (!/^[1-9][0-9]{0,19}$/u.test(value)) {
+            invalid(el, 'وزن را به صورت عدد صحیح مثبت یا صفر وارد کنید.');
+            return;
+          }
+          total += BigInt(value);
+          destination.push({ sourceUnitId: row.sourceUnitId, kg: value });
+        }
+        if (total !== BigInt(row.kg)) {
+          reconciliation.textContent =
+            'تراز برقرار نیست؛ مجموع باقیمانده و ضایعات باید با وزن گزارش‌شده همین ماده برابر باشد.';
+          invalid(row.residual, reconciliation.textContent);
+          return;
+        }
+      }
+      reconciliation.textContent = 'تراز وزن برقرار است.';
+      void send(
+        'ClassifyStationMaterial',
+        {
+          revision: op.instruction!.revision,
+          expectedResultEventId: reportId,
+          residuals,
+          scraps,
+        },
+        op.id,
+      ).catch(failed);
+    });
+    body.append(form);
   }
   function resultForm() {
     if (!operation?.instruction || !detail) return;
@@ -944,40 +1077,32 @@ export function createExecution(deps: ExecutionDependencies) {
     const form = node('form');
     form.className = 'mes-result-form';
     form.noValidate = true;
-    const controls = new Map<
-      string,
-      { input: HTMLInputElement; remainder: HTMLInputElement; scrap: HTMLInputElement }
-    >();
+    const controls = new Map<string, { input: HTMLInputElement; remainder: HTMLInputElement }>();
     for (const material of materials) {
       const section = node('fieldset');
       section.append(node('legend', material.internalCode ?? material.productCode ?? 'ماده مجاز'));
       line(section, 'حد مجاز مصرف (کیلوگرم)', material.remainingAuthorizedKg);
-      const draft = drafts.get(material.unitId) ?? { input: '', remainder: '', scrap: '' };
+      const draft = drafts.get(material.unitId) ?? { input: '', remainder: '' };
       const input = field(
         section,
         'مصرف واقعی از این واحد (کیلوگرم)',
         'p5b-actual-input-' + material.unitId,
         draft.input,
       );
-      const extras = {} as { remainder: HTMLInputElement; scrap: HTMLInputElement };
-      for (const name of ['remainder', 'scrap'] as const) {
+      const extras = {} as { remainder: HTMLInputElement };
+      for (const name of ['remainder'] as const) {
         const label = node('label'),
           toggle = node('input');
         toggle.type = 'checkbox';
         toggle.id = 'p5b-has-' + name + '-' + material.unitId;
         toggle.checked = !!draft[name];
-        label.append(
-          toggle,
-          node('span', name === 'remainder' ? 'باقیمانده قابل استفاده جداشده دارد' : 'ضایعات دارد'),
-        );
+        label.append(toggle, node('span', 'ماده جداشده و تعیین‌تکلیف‌نشده دارد'));
         section.append(label);
         const wrapper = node('div');
         wrapper.hidden = !toggle.checked;
         const el = field(
           wrapper,
-          name === 'remainder'
-            ? 'وزن واقعی باقیمانده جداشده (کیلوگرم)'
-            : 'وزن واقعی ضایعات (کیلوگرم)',
+          'وزن واقعی ماده جداشده (کیلوگرم)',
           'p5b-actual-' + name + '-' + material.unitId,
           draft[name],
         );
@@ -1009,7 +1134,7 @@ export function createExecution(deps: ExecutionDependencies) {
     form.append(
       node(
         'p',
-        'مصرف باید دقیقاً با خروجی، باقیمانده جداشده و ضایعات برابر باشد. بخش مصرف‌نشدهٔ ماده ورودی، باقیماندهٔ جدید نیست.',
+        'مصرف باید دقیقاً با خروجی و ماده جداشده برابر باشد. بخش مصرف‌نشدهٔ ماده ورودی، ماده جداشده نیست. تعیین قابل استفاده بودن یا ضایعات با مدیر تولید است.',
       ),
     );
     const submit = node('button', 'بازبینی نتیجه');
@@ -1028,26 +1153,24 @@ export function createExecution(deps: ExecutionDependencies) {
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       const inputs: { unitId: string; kg: string }[] = [],
-        remainder: { sourceUnitId: string; kg: string }[] = [],
-        scrap: { sourceUnitId: string; kg: string }[] = [];
+        remainder: { sourceUnitId: string; kg: string }[] = [];
       let total = 0n,
         secondary = 0n;
       for (const [unitId, row] of controls) {
         drafts.set(unitId, {
           input: row.input.value,
           remainder: row.remainder.value,
-          scrap: row.scrap.value,
         });
         if (!row.input.value.trim()) {
-          if (!row.remainder.disabled || !row.scrap.disabled) {
-            invalid(row.input, 'برای ثبت باقیمانده یا ضایعات، وزن مصرف از همین ماده لازم است.');
+          if (!row.remainder.disabled) {
+            invalid(row.input, 'برای ثبت ماده جداشده، وزن مصرف از همین ماده لازم است.');
             return;
           }
           continue;
         }
         const kg = planningKg(row.input.value.trim());
-        if (!kg) {
-          invalid(row.input, 'وزن مصرف باید عدد مثبت با حداکثر ۱۸ رقم اعشار باشد.');
+        if (!kg || !/^[1-9][0-9]{0,19}$/u.test(row.input.value.trim())) {
+          invalid(row.input, 'وزن مصرف باید عدد صحیح مثبت به کیلوگرم باشد.');
           return;
         }
         const allowed = planningKg(
@@ -1059,15 +1182,15 @@ export function createExecution(deps: ExecutionDependencies) {
         }
         inputs.push({ unitId, kg: row.input.value.trim() });
         total += kg;
-        for (const name of ['remainder', 'scrap'] as const) {
+        for (const name of ['remainder'] as const) {
           const el = row[name];
           if (el.disabled) continue;
           const amount = planningKg(el.value.trim());
-          if (!amount) {
-            invalid(el, 'وزن واقعی مثبت را وارد کنید.');
+          if (!amount || !/^[1-9][0-9]{0,19}$/u.test(el.value.trim())) {
+            invalid(el, 'وزن واقعی صحیح و مثبت را وارد کنید.');
             return;
           }
-          (name === 'remainder' ? remainder : scrap).push({
+          remainder.push({
             sourceUnitId: unitId,
             kg: el.value.trim(),
           });
@@ -1089,8 +1212,8 @@ export function createExecution(deps: ExecutionDependencies) {
       }
       outputPieces = pieces.value.trim();
       const amount = planningKg(outputKg);
-      if (!amount) {
-        invalid(output, 'وزن واقعی خروجی را به صورت عدد مثبت وارد کنید.');
+      if (!amount || !/^[1-9][0-9]{0,19}$/u.test(outputKg)) {
+        invalid(output, 'وزن واقعی خروجی را به صورت عدد صحیح مثبت وارد کنید.');
         return;
       }
       if (outputPieces && !/^[1-9][0-9]{0,19}$/u.test(outputPieces)) {
@@ -1105,7 +1228,10 @@ export function createExecution(deps: ExecutionDependencies) {
         return;
       }
       if (total !== amount + secondary) {
-        invalid(output, 'تراز وزن برقرار نیست؛ مصرف باید برابر خروجی، باقیمانده و ضایعات باشد.');
+        invalid(
+          output,
+          'تراز وزن برقرار نیست؛ مصرف باید برابر خروجی و ماده جداشده باشد. در صورت مغایرت، عدم امکان تکمیل را گزارش کنید.',
+        );
         return;
       }
       note('');
@@ -1114,7 +1240,6 @@ export function createExecution(deps: ExecutionDependencies) {
         inputs,
         output: { kg: outputKg, ...(outputPieces ? { pieces: outputPieces } : {}) },
         ...(remainder.length ? { remainder } : {}),
-        ...(scrap.length ? { scrap } : {}),
       });
     });
     body.append(form);
@@ -1219,19 +1344,17 @@ export function createExecution(deps: ExecutionDependencies) {
       const out = payload.output as { kg: string; pieces?: string } | undefined;
       if (out) line(body, 'وزن خروجی واقعی (کیلوگرم)', out.kg);
       if (out?.pieces) line(body, 'تعداد قطعات واقعی', out.pieces);
-      for (const name of ['inputs', 'remainder', 'scrap'])
+      for (const name of ['inputs', 'remainder'])
         for (const row of (payload[name] as { kg: string }[] | undefined) ?? [])
-          line(
-            body,
-            name === 'inputs' ? 'مصرف واقعی' : name === 'remainder' ? 'باقیمانده جداشده' : 'ضایعات',
-            row.kg,
-          );
+          line(body, name === 'inputs' ? 'مصرف واقعی' : 'ماده جداشده', row.kg);
     }
     body.append(
       node(
         'p',
         command === 'ConfirmStationInstruction'
-          ? 'نتیجهٔ این کار ثبت و به مدیر تولید گزارش می‌شود. وزن‌های ثبت‌شده مبنای مصرف، محصول و باقیمانده خواهند بود.'
+          ? Array.isArray(payload.remainder) && payload.remainder.length
+            ? 'نتیجه به مدیر تولید گزارش می‌شود. تعیین تکلیف ماده و ثبت موجودی پس از بررسی مدیر انجام می‌شود.'
+            : 'نتیجه و مصرف واقعی ثبت می‌شود. اعزام به کار بعدی با مدیر تولید است.'
           : command === 'CloseProductionOrder'
             ? 'دستور تولید بسته می‌شود و امکان ثبت عملیات جدید برای آن وجود نخواهد داشت. این اقدام ارسال کالا نیست.'
             : 'پایان اجرای همهٔ ایستگاه‌ها برای بازبینی نهایی مدیر ثبت می‌شود.',
@@ -1270,7 +1393,11 @@ export function createExecution(deps: ExecutionDependencies) {
         else await queue();
         note(
           command === 'ConfirmStationInstruction'
-            ? 'تکمیل کار ثبت و به مدیر تولید گزارش شد.'
+            ? operation?.instruction?.mode === 'TRANSFORM' &&
+              Array.isArray(payload.remainder) &&
+              payload.remainder.length
+              ? 'نتیجه ثبت شد و در انتظار تعیین تکلیف مدیر تولید است.'
+              : 'تکمیل کار ثبت و به مدیر تولید گزارش شد.'
             : 'عملیات با تأیید سرور ثبت شد.',
         );
       } else
@@ -1279,7 +1406,9 @@ export function createExecution(deps: ExecutionDependencies) {
             ? 'نتیجه هنوز قطعی نیست؛ از بازیابی همان درخواست استفاده کنید.'
             : command === 'ResolveStationInstruction'
               ? 'رفع مانع ثبت نشد. گزارش مشکل ممکن است تغییر کرده باشد؛ جزئیات را تازه‌سازی و دوباره بررسی کنید.'
-              : 'درخواست پذیرفته نشد؛ اطلاعات شما حفظ شد.',
+              : command === 'ClassifyStationMaterial'
+                ? 'تعیین تکلیف ثبت نشد. گزارش ممکن است تغییر کرده باشد؛ وضعیت را تازه‌سازی و دوباره بررسی کنید.'
+                : 'درخواست پذیرفته نشد؛ اطلاعات شما حفظ شد.',
           true,
         );
     } finally {
