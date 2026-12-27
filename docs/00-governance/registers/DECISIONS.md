@@ -13,11 +13,21 @@ supersedes: null
 
 # Decision Register
 
+## UAT-13 — Scoped angle-cutting assessment
+
+The Owner accepts the [UAT-13 assessment](../../uat/UAT-13-ANGLE-CUTTING.md)
+within its documented shared-workflow evidence and authorizes UAT-14. Unrestricted
+UAT-13 remains blocked; unresolved factory requirements and review limitations
+remain open. Carry unverified order-code traceability for cut pieces and associated
+scrap to UAT-15 and UAT-22 as applicable. Preserve the station-agnostic architecture
+and all earlier UAT limitations.
+
 ## UAT-11B — Station identity independent of task behavior
 
 The Owner accepts UAT-11B within the documented verified scope, not as an
 unrestricted PASS. Manager browser route creation and complete optional demo
-provisioning with migration 0039 remain deployment checks. The Owner directs
+provisioning with migration 0039 subsequently passed the focused deployment
+checks recorded in UAT-11B. The Owner directs
 station-agnostic production: an administrator can configure
 any valid station name without choosing an operation type. The Production
 Manager selects configured stations, writes task instructions and explicitly

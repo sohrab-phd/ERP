@@ -1,9 +1,19 @@
 # UAT master tracker
 
+The Owner accepted the [UAT-13 Angle Cutting assessment](UAT-13-ANGLE-CUTTING.md)
+within its documented scope and authorized UAT-14. The station-agnostic workflow evidence is
+reused; complete order-code traceability and factory-specific requirements remain
+open, and unrestricted UAT-13 remains blocked. Carry traceability of cut pieces
+and associated order scrap to UAT-15 and UAT-22 as applicable, without closing
+it in UAT-13. Existing UAT and independent-review limitations remain in force.
+
 UAT-11B station-agnostic correction is **OWNER ACCEPTED within its verified scope**;
-unrestricted UAT-11B is not a PASS. Migration 0039 has not been applied to development.
-Manager browser route creation and full optional demo provisioning with 0039 remain
-focused deployment checks.
+unrestricted UAT-11B is not a PASS. Development deployment applied migration 0039
+and verified all 39 checksums, focused privileges, readiness and role workspaces.
+Isolated checks passed complete repeat demo provisioning and the manager browser
+route editor; the resulting route also passed the manager queue and explicit
+dispatch through the application harness. The backup, evidence and limits are in
+the deployment record.
 See [UAT-11B](UAT-11B-STATION-AGNOSTIC.md). Its shared workflow evidence may inform
 later station suites but does not pass them or remove their outstanding assertions.
 All pre-existing UAT limitations below remain in force.
@@ -228,8 +238,8 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 10 General Operator | BLOCKED | PENDING |
 | 11 Punch | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 12 Guillotine | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
-| 13 Angle Cutting | AUTHORIZED; NOT STARTED | PENDING |
-| 14 Production Management and Exceptions | NOT STARTED | PENDING |
+| 13 Angle Cutting | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
+| 14 Production Management and Exceptions | AUTHORIZED; NOT STARTED | PENDING |
 | 15 Residual and Scrap | NOT STARTED | PENDING |
 | 16 Coil to Sheet Conversion | NOT STARTED | PENDING |
 | 17 Final Weighing | NOT STARTED | PENDING |
