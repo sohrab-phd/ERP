@@ -35,6 +35,21 @@ void test('Only authoritative unfinished piece demand returns completed orders t
         'ACT-OP',
         h.people.customerId,
       );
+      const account = await db.owner.query<{ account_id: string }>(
+        'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+        [installation, 'sales.incoming-piece-operator'],
+      );
+      assert.ok(account.rows[0]);
+      completed(
+        await h.run(
+          productionCommand('SetStationResponsibility', randomUUID(), {
+            station: 'PUNCH',
+            operatorAccountId: account.rows[0].account_id,
+            expectedAssignmentId: null,
+          }),
+        ),
+        'accepted',
+      );
       const seller = await h.app.identity.context(
         h.people.tokens.get('first')!,
         'ACT-SALES',
@@ -132,8 +147,14 @@ void test('Only authoritative unfinished piece demand returns completed orders t
               ).items,
             )[0];
           assert.equal((await state())?.blocked, true);
+          const blocked = await db.owner.query<{ event_no: string }>(
+            "SELECT event_no::text FROM production.station_event WHERE operation_id=$1 AND kind='BLOCKED' ORDER BY event_no DESC LIMIT 1",
+            [op],
+          );
+          assert.ok(blocked.rows[0]);
           await run('ResolveStationInstruction', op, {
             revision: 1,
+            expectedBlockedEventId: blocked.rows[0].event_no,
             reason: 'Fixture ready to proceed',
           });
           assert.equal((await state())?.blocked, false);

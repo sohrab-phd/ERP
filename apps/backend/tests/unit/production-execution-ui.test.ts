@@ -10,6 +10,28 @@ import {
 } from '../../src/operator/execution.js';
 
 const empty = () => ({ inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [] });
+void test('manager resolution binds the displayed blocked report while old saved requests remain replayable', () => {
+  const body = executionCommandBody('ResolveStationInstruction', randomUUID(), {
+    revision: 1,
+    expectedBlockedEventId: '9007199254740993',
+    reason: 'Reviewed the report',
+  });
+  assert.equal(validExecutionBody(body, 'ACT-PLAN'), true);
+  assert.equal(validExecutionBody(body, 'ACT-OP'), false);
+  const parsed = JSON.parse(body) as { payload: { expectedBlockedEventId?: string } };
+  assert.equal(parsed.payload.expectedBlockedEventId, '9007199254740993');
+  assert.throws(() =>
+    executionCommandBody('ResolveStationInstruction', randomUUID(), {
+      revision: 1,
+      reason: 'Reviewed',
+    }),
+  );
+  const old = parsed;
+  delete old.payload.expectedBlockedEventId;
+  assert.equal(validExecutionBody(JSON.stringify(old), 'ACT-PLAN'), true);
+  old.payload.expectedBlockedEventId = '1e3';
+  assert.equal(validExecutionBody(JSON.stringify(old), 'ACT-PLAN'), false);
+});
 function batch() {
   const source = randomUUID(),
     result = randomUUID();
@@ -223,6 +245,7 @@ function harness(
     sourceCount?: 1 | 2;
     waiting?: boolean;
     unassigned?: boolean;
+    blockedWork?: boolean;
   } = {},
 ) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document'),
@@ -316,6 +339,7 @@ function harness(
               dispatchAuthorized: true,
               customerId,
               instruction,
+              blocked: options.blockedWork,
             },
             {
               operationId: nextOpId,
@@ -330,6 +354,7 @@ function harness(
               dispatchAuthorized: true,
               customerId,
               instruction,
+              blocked: options.blockedWork,
             },
           ].filter((row) => !paginateWork || row.operationId === (nextPage ? nextOpId : opId)),
           ...(paginateWork && !nextPage ? { nextCursor: 'page-two' } : {}),
@@ -354,6 +379,17 @@ function harness(
               dispatchAuthorized: true,
               customerId,
               instruction,
+              ...(options.blockedWork
+                ? {
+                    blocked: true,
+                    latestEvent: {
+                      eventId: '9007199254740993',
+                      kind: 'BLOCKED',
+                      occurredAt: '2026-11-17T00:00:00Z',
+                      data: { reasonCode: 'OTHER', reason: 'Blocked task' },
+                    },
+                  }
+                : {}),
             },
           ],
         };
@@ -457,6 +493,28 @@ function harness(
     },
   };
 }
+
+void test('manager resolution sends observed report identity and gives actionable stale feedback', async () => {
+  const h = harness({ blockedWork: true });
+  try {
+    h.role();
+    h.rejectWrites();
+    h.view.show();
+    await spin();
+    await h.click('p5b-tab-blocked');
+    await h.click('p5b-work-' + h.opId);
+    const reason = h.find('p5b-resolve-reason');
+    reason.value = 'Reviewed report';
+    reason.parent!.parent!.emit('submit');
+    await spin();
+    await spin();
+    const sent = JSON.parse(h.sends[0]!) as { payload: { expectedBlockedEventId: string } };
+    assert.equal(sent.payload.expectedBlockedEventId, '9007199254740993');
+    assert.match(h.find('p5b-status').textContent, /گزارش مشکل.*تازه‌سازی/u);
+  } finally {
+    h.restore();
+  }
+});
 
 void test('operator automatically sees the assigned station name without a classification', async () => {
   const h = harness();

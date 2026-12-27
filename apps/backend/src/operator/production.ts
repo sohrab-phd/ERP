@@ -4,7 +4,7 @@ import {
   validSalesReviewReason,
   type SalesReview,
 } from './sales.js';
-import type { StationInstruction } from './work-instruction.js';
+import { stationReasonNames, type StationInstruction } from './work-instruction.js';
 import { workflowStage } from './workflow-progress.js';
 
 export const productionStations = [
@@ -118,7 +118,10 @@ export function validProductionBody(serialized: string): boolean {
       );
     if (b.command === 'SetStationInstruction')
       return (
-        fields(p, 'expectedRevision,instruction') &&
+        (fields(p, 'expectedRevision,instruction') ||
+          (fields(p, 'expectedBlockedEventId,expectedRevision,instruction') &&
+            typeof p.expectedBlockedEventId === 'string' &&
+            /^[1-9][0-9]{0,18}$/u.test(p.expectedBlockedEventId))) &&
         Number.isSafeInteger(p.expectedRevision) &&
         (p.expectedRevision as number) >= 0 &&
         object(p.instruction) &&
@@ -412,6 +415,11 @@ interface OrderDetail {
     station: PlanningStation;
     state: string;
     instruction?: StationInstruction;
+    blockedEventId?: string;
+    blockedReport?: {
+      data: { reasonCode: string; reason: string; observations?: string; started?: boolean };
+      occurredAt: string;
+    };
   }[];
   allocations: { items: Allocation[]; nextCursor?: string };
   referrals: {
@@ -548,6 +556,7 @@ export function createProduction(deps: ProductionDependencies) {
     {
       orderId: string;
       revision: number;
+      blockedEventId?: string;
       values: Map<string, string>;
       unitIds: string[];
     }
@@ -2104,7 +2113,8 @@ export function createProduction(deps: ProductionDependencies) {
       if (
         !current ||
         current.state === 'COMPLETED' ||
-        (current.instruction?.revision ?? 0) !== draft.revision
+        (current.instruction?.revision ?? 0) !== draft.revision ||
+        current.blockedEventId !== draft.blockedEventId
       )
         instructionDrafts.delete(operationId);
     }
@@ -2371,6 +2381,24 @@ export function createProduction(deps: ProductionDependencies) {
         detailRegion.append(section);
         continue;
       }
+      if (op.blockedEventId && op.blockedReport) {
+        const report = op.blockedReport;
+        const reportSection = node('section');
+        reportSection.append(
+          node('h4', 'گزارش مشکل فعلی'),
+          node(
+            'p',
+            'دلیل: ' +
+              (stationReasonNames[report.data.reasonCode as keyof typeof stationReasonNames] ??
+                report.data.reasonCode),
+          ),
+          node('p', report.data.reason),
+          node('p', 'زمان گزارش: ' + localTime(report.occurredAt)),
+        );
+        if (report.data.observations)
+          reportSection.append(node('h4', 'مشاهدات اپراتور'), node('p', report.data.observations));
+        section.append(reportSection);
+      }
       const form = node('form');
       form.className = 'form-grid';
       const labels = new Map<HTMLElement, HTMLElement>();
@@ -2522,6 +2550,7 @@ export function createProduction(deps: ProductionDependencies) {
         instructionDrafts.set(op.id, {
           orderId: editingOrderId,
           revision: previous?.revision ?? 0,
+          ...(op.blockedEventId ? { blockedEventId: op.blockedEventId } : {}),
           values: new Map(
             [...labels.keys()].map((el) => [
               el.id,
@@ -2607,12 +2636,21 @@ export function createProduction(deps: ProductionDependencies) {
             : {}),
           ...(notes.value.trim() ? { notes: notes.value.trim() } : {}),
         };
+        const revisingReleased = !!previous && !['DRAFT', 'PLANNED'].includes(detail!.order.state);
+        if (revisingReleased && (!op.blockedEventId || !op.blockedReport)) {
+          note('برای اصلاح دستور، گزارش مشکل را تازه‌سازی و دوباره بررسی کنید.', true);
+          return;
+        }
         void Promise.resolve()
           .then(() =>
             prepare(
               'SetStationInstruction',
               op.id,
-              { expectedRevision: previous?.revision ?? 0, instruction },
+              {
+                expectedRevision: previous?.revision ?? 0,
+                ...(revisingReleased ? { expectedBlockedEventId: op.blockedEventId } : {}),
+                instruction,
+              },
               submit,
             ),
           )
@@ -3608,7 +3646,12 @@ export function createProduction(deps: ProductionDependencies) {
             '» هنوز مشخص نیست. در پیگیری عملیات، همین درخواست را بازیابی کنید.',
           true,
         );
-      } else
+      } else if (input.command === 'SetStationInstruction')
+        note(
+          'اصلاح دستور ثبت نشد. گزارش مشکل ممکن است تغییر کرده باشد؛ جزئیات را تازه‌سازی و دوباره بررسی کنید.',
+          true,
+        );
+      else
         note(
           '«' + actionNames[input.command] + '» ثبت نشد. جزئیات خطا و وضعیت جاری را بررسی کنید.',
           true,

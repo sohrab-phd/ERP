@@ -42,6 +42,7 @@ interface Operation {
   block?: StationBlock;
   blocked?: boolean;
   latestEvent?: {
+    eventId?: string;
     kind: string;
     data: {
       reason?: string;
@@ -1170,6 +1171,8 @@ export function createExecution(deps: ExecutionDependencies) {
     body.append(form);
   }
   function resolutionForm() {
+    const blockedEventId =
+      operation?.latestEvent?.kind === 'BLOCKED' ? operation.latestEvent.eventId : undefined;
     const form = node('form'),
       label = node('label', 'شرح اقدام مدیر برای رفع مانع'),
       reason = node('textarea');
@@ -1187,8 +1190,13 @@ export function createExecution(deps: ExecutionDependencies) {
         invalid(reason, 'اقدام انجام‌شده برای رفع مانع را شرح دهید.');
         return;
       }
+      if (!blockedEventId) {
+        note('گزارش مشکل را تازه‌سازی کنید و پیش از رفع مانع دوباره بررسی کنید.', true);
+        return;
+      }
       void send('ResolveStationInstruction', {
         revision: operation!.instruction!.revision,
+        expectedBlockedEventId: blockedEventId,
         reason: reason.value.trim(),
       }).catch(failed);
     });
@@ -1269,7 +1277,9 @@ export function createExecution(deps: ExecutionDependencies) {
         note(
           outcome === 'uncertain'
             ? 'نتیجه هنوز قطعی نیست؛ از بازیابی همان درخواست استفاده کنید.'
-            : 'درخواست پذیرفته نشد؛ اطلاعات شما حفظ شد.',
+            : command === 'ResolveStationInstruction'
+              ? 'رفع مانع ثبت نشد. گزارش مشکل ممکن است تغییر کرده باشد؛ جزئیات را تازه‌سازی و دوباره بررسی کنید.'
+              : 'درخواست پذیرفته نشد؛ اطلاعات شما حفظ شد.',
           true,
         );
     } finally {

@@ -235,6 +235,19 @@ function instructionVersion(value: unknown, allowZero = false): number {
     reject('GUARD_INVARIANT', 'Invalid work instruction revision');
   return value;
 }
+function requireBlockedEvent(
+  value: unknown,
+  event: { kind: string; eventId: string } | undefined,
+): void {
+  if (
+    typeof value !== 'string' ||
+    !/^[1-9][0-9]{0,18}$/u.test(value) ||
+    (value.length === 19 && value > '9223372036854775807') ||
+    event?.kind !== 'BLOCKED' ||
+    event.eventId !== value
+  )
+    reject('GUARD_CONFLICT', 'Blocked work report changed; refresh and review it again');
+}
 function parseStationInstruction(value: JsonValue | undefined): StationInstruction {
   if (value === undefined) reject('GUARD_INVARIANT', 'Work instruction required');
   const raw = object(value);
@@ -389,6 +402,7 @@ export class ProductionService {
       AuthorizeStationTaskResumption: { nextOperationId: scalar, expectedRouteVersion: scalar },
       SetStationInstruction: {
         expectedRevision: scalar,
+        expectedBlockedEventId: scalar,
         instruction: fields({
           description: scalar,
           mode: scalar,
@@ -418,7 +432,11 @@ export class ProductionService {
         reason: scalar,
         observations: scalar,
       },
-      ResolveStationInstruction: { revision: scalar, reason: scalar },
+      ResolveStationInstruction: {
+        revision: scalar,
+        reason: scalar,
+        expectedBlockedEventId: scalar,
+      },
       CompleteProductionOperation: {
         inputs: record({ unitId: scalar, kg: scalar }),
         outputs: record({
@@ -1219,18 +1237,14 @@ export class ProductionService {
     const event = await this.store.stationEvent(ctx, op);
     const payload = ctx.request.payload;
     if (command === 'SetStationInstruction') {
-      exact(payload, ['expectedRevision', 'instruction']);
+      exact(payload, ['expectedRevision', 'instruction', 'expectedBlockedEventId']);
       const expected = instructionVersion(payload.expectedRevision, true);
       if (expected !== (instruction?.revision ?? 0))
         reject('GUARD_CONFLICT', 'Work instruction revision changed');
       if (op.state === 'COMPLETED' || ['COMPLETED', 'CLOSED'].includes(order.state))
         reject('GUARD_STATE', 'Completed work instructions are immutable');
       if (!['DRAFT', 'PLANNED'].includes(order.state)) {
-        if (instruction && event?.kind !== 'BLOCKED')
-          reject(
-            'GUARD_STATE',
-            'Released instruction can change only as a blocked-work correction',
-          );
+        if (instruction) requireBlockedEvent(payload.expectedBlockedEventId, event);
         const facts = await this.store.facts(ctx, order.id);
         if (
           facts.some(
@@ -1268,8 +1282,8 @@ export class ProductionService {
     )
       reject('GUARD_STATE', 'Open released workstation operation required');
     if (command === 'ResolveStationInstruction') {
-      exact(payload, ['revision', 'reason']);
-      if (event?.kind !== 'BLOCKED') reject('GUARD_STATE', 'No blocked instruction to resolve');
+      exact(payload, ['revision', 'reason', 'expectedBlockedEventId']);
+      requireBlockedEvent(payload.expectedBlockedEventId, event);
       await this.store.saveStationEvent(ctx, op, revision, 'RESOLVED', {
         reason: stationText(payload.reason),
       });

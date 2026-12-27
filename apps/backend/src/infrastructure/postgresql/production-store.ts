@@ -250,7 +250,7 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
     const result = await transactionClient(c.transaction).query<
       Omit<StationEvent, 'occurredAt'> & { occurredAt: Date }
     >(
-      `SELECT revision,kind,data,occurred_at AS "occurredAt",jsonb_build_object('issuer',issuer,'subject',subject,'role',actor_role) AS actor
+      `SELECT event_no::text AS "eventId",revision,kind,data,occurred_at AS "occurredAt",jsonb_build_object('issuer',issuer,'subject',subject,'role',actor_role) AS actor
        FROM production.station_event
        WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND order_id=$4 AND operation_id=$5
        ORDER BY event_no DESC LIMIT 1`,

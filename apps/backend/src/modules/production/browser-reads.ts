@@ -3,6 +3,7 @@ import {
   validUnicode,
   type ExecutionContext,
   type TransactionContext,
+  type JsonObject,
 } from '@navard/shared-kernel';
 import {
   validStationIdentity,
@@ -83,7 +84,13 @@ export interface ProductionReadStore {
   operations(
     ctx: ProductionReadContext,
     ids: readonly string[],
-  ): Promise<readonly (ProductionOperation & { instruction?: StationInstructionRevision })[]>;
+  ): Promise<
+    readonly (ProductionOperation & {
+      instruction?: StationInstructionRevision;
+      blockedEventId?: string;
+      blockedReport?: { data: JsonObject; occurredAt: string };
+    })[]
+  >;
   allocations(
     ctx: ProductionReadContext,
     id: string,
@@ -1037,6 +1044,8 @@ export class ProductionBrowserReads {
         ...(r.branchId ? { branchId: r.branchId } : {}),
         state: op.state,
         ...(op.instruction ? { instruction: op.instruction } : {}),
+        ...(op.blockedEventId ? { blockedEventId: op.blockedEventId } : {}),
+        ...(op.blockedReport ? { blockedReport: op.blockedReport } : {}),
       };
     });
     const allocations = await this.store.allocations(ctx, o.id, input.limit + 1, afterId);

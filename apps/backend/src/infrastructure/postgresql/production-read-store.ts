@@ -272,11 +272,17 @@ export class PostgresProductionReadStore implements ProductionReadStore {
   async operations(ctx: ProductionReadContext, ids: readonly string[]) {
     return (
       await transactionClient(ctx.transaction).query<{
-        record: ProductionOperation & { instruction?: StationInstructionRevision };
+        record: ProductionOperation & {
+          instruction?: StationInstructionRevision;
+          blockedEventId?: string;
+        };
       }>(
         `SELECT op.record || coalesce((SELECT jsonb_build_object('instruction',s.instruction || jsonb_build_object('revision',s.revision))
          FROM production.station_instruction s WHERE (s.installation_id,s.authority_scope,s.customer_id,s.order_id,s.operation_id)=
-         (op.installation_id,op.authority_scope,op.customer_id,op.order_id,op.operation_id) ORDER BY s.revision DESC LIMIT 1),'{}'::jsonb) AS record
+         (op.installation_id,op.authority_scope,op.customer_id,op.order_id,op.operation_id) ORDER BY s.revision DESC LIMIT 1),'{}'::jsonb)
+         || coalesce((SELECT CASE WHEN e.kind='BLOCKED' THEN jsonb_build_object('blockedEventId',e.event_no::text,'blockedReport',jsonb_build_object('data',e.data,'occurredAt',e.occurred_at)) ELSE '{}'::jsonb END
+         FROM production.station_event e WHERE (e.installation_id,e.authority_scope,e.customer_id,e.order_id,e.operation_id)=
+         (op.installation_id,op.authority_scope,op.customer_id,op.order_id,op.operation_id) ORDER BY e.event_no DESC LIMIT 1),'{}'::jsonb) AS record
          FROM production.operation op WHERE op.installation_id=$1 AND op.authority_scope=$2 AND op.customer_id=$3
          AND op.operation_id=ANY($4::uuid[]) LIMIT 17`,
         [...scope(ctx), ids],

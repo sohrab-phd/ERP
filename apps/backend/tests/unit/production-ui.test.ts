@@ -10,6 +10,22 @@ import {
   type ProductionDependencies,
 } from '../../src/operator/production.js';
 
+void test('planning correction stores exact blocked report identity and retains legacy recovery validation', () => {
+  const instruction = { description: 'test', mode: 'PROCESS', input: { kind: 'ISSUED' } };
+  const body = productionCommandBody('SetStationInstruction', randomUUID(), {
+    expectedRevision: 1,
+    expectedBlockedEventId: '9007199254740993',
+    instruction,
+  });
+  assert.equal(validProductionBody(body), true);
+  const parsed = JSON.parse(body) as { payload: { expectedBlockedEventId?: string } };
+  assert.equal(parsed.payload.expectedBlockedEventId, '9007199254740993');
+  delete parsed.payload.expectedBlockedEventId;
+  assert.equal(validProductionBody(JSON.stringify(parsed)), true);
+  parsed.payload.expectedBlockedEventId = '01';
+  assert.equal(validProductionBody(JSON.stringify(parsed)), false);
+});
+
 void test('Planning retains the command byte bound for combined multi-material and Persian basis input', () => {
   assert.throws(
     () =>
@@ -239,6 +255,16 @@ function harness({
     executionOpened = 0;
   let uncertainBody: string | undefined;
   const instructions = new Map<string, Record<string, unknown>>();
+  const blockedReports = new Map<
+    string,
+    {
+      blockedEventId: string;
+      blockedReport: {
+        data: { reasonCode: string; reason: string; observations?: string };
+        occurredAt: string;
+      };
+    }
+  >();
   let order:
     | {
         id: string;
@@ -356,6 +382,7 @@ function harness({
             index,
             state: index === 0 ? firstOperationState : 'PLANNED',
             ...(instructions.has(r.id) ? { instruction: instructions.get(r.id) } : {}),
+            ...(blockedReports.get(r.id) ?? {}),
           })),
           allocations: {
             items: allocations.map((row) => ({
@@ -501,6 +528,7 @@ function harness({
     itemId,
     unitId,
     instructions,
+    blockedReports,
     click,
     input,
     confirm,
@@ -767,6 +795,58 @@ void test('Planning can author approved output on a final PROCESS instruction wi
     assert.equal(instruction.maxInputKg, undefined);
     assert.deepEqual(instruction.input, { kind: 'PREDECESSOR' });
     assert.deepEqual(instruction.output, { kind: 'SHEET', description: output.value });
+  } finally {
+    h.cleanup();
+  }
+});
+void test('manager reviews the current blocked report before submitting its bound correction', async () => {
+  const h = harness();
+  try {
+    h.view.show();
+    await spin();
+    await h.click('p5a-select-demand');
+    await h.click('p5a-review-inventory');
+    await h.click('p5a-review-select-material');
+    await h.click('p5a-draft');
+    await h.click('p5a-add-route');
+    await h.click('p5a-save-route');
+    const route = h.commands.find((command) => command.command === 'PlanProductionOrder')!.payload
+      .route as { id: string }[];
+    const op = route[0]!.id;
+    h.instructions.set(op, {
+      revision: 1,
+      description: 'Existing task',
+      mode: 'PROCESS',
+      input: { kind: 'ISSUED' },
+      output: { kind: 'SHEET', description: 'Existing output' },
+    });
+    h.blockedReports.set(op, {
+      blockedEventId: '37',
+      blockedReport: {
+        data: {
+          reasonCode: 'MACHINE_FAILURE',
+          reason: 'Distinct current report',
+          observations: 'Observed detail',
+        },
+        occurredAt: '2026-11-17T00:00:00Z',
+      },
+    });
+    h.orderState('IN_PROGRESS');
+    await h.click('p5a-refresh-order');
+    await h.click('p5a-stage-route');
+    assert.ok(h.root.textContent.includes('گزارش مشکل فعلی'));
+    assert.ok(h.root.textContent.includes('خرابی دستگاه'));
+    assert.ok(h.root.textContent.includes('Distinct current report'));
+    assert.ok(h.root.textContent.includes('Observed detail'));
+    assert.ok(h.root.textContent.includes('زمان گزارش'));
+    h.input('p5a-instruction-description-' + op, 'Corrected task');
+    all(h.root, true)
+      .find((el) => el.id === 'p5a-instruction-description-' + op)!
+      .parent!.parent!.emit('submit');
+    await spin();
+    await h.confirm();
+    const correction = h.commands.find((command) => command.command === 'SetStationInstruction');
+    assert.equal(correction?.payload.expectedBlockedEventId, '37');
   } finally {
     h.cleanup();
   }

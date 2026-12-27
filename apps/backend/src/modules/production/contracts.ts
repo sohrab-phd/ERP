@@ -120,6 +120,7 @@ export interface StationInstruction {
 export type StationInstructionRevision = StationInstruction & { revision: number };
 export type StationEventKind = 'BLOCKED' | 'RESOLVED' | 'RESULT';
 export interface StationEvent {
+  eventId: string;
   revision: number;
   kind: StationEventKind;
   data: JsonObject;

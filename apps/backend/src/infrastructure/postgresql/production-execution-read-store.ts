@@ -70,7 +70,7 @@ export class PostgresProductionExecutionReadStore implements ExecutionReadStore 
        LEFT JOIN LATERAL(SELECT s.instruction || jsonb_build_object('revision',s.revision) AS instruction FROM production.station_instruction s
          WHERE s.installation_id=$1 AND s.authority_scope=$2 AND s.customer_id=$3 AND s.order_id=$4 AND s.operation_id=targeted.operation_id
          ORDER BY s.revision DESC LIMIT 1) instruction ON true
-       LEFT JOIN LATERAL(SELECT jsonb_strip_nulls(jsonb_build_object('kind',e.kind,'data',e.data,'occurredAt',e.occurred_at,'operator',a.username)) AS evidence
+       LEFT JOIN LATERAL(SELECT jsonb_strip_nulls(jsonb_build_object('eventId',e.event_no::text,'kind',e.kind,'data',e.data,'occurredAt',e.occurred_at,'operator',a.username)) AS evidence
          FROM production.station_event e LEFT JOIN identity.account a ON a.installation_id=e.installation_id AND a.person_id::text=e.subject
          WHERE e.installation_id=$1 AND e.authority_scope=$2 AND e.customer_id=$3 AND e.order_id=$4 AND e.operation_id=targeted.operation_id
          ORDER BY e.event_no DESC LIMIT 1) event ON true`,

@@ -1,5 +1,14 @@
 # UAT master tracker
 
+UAT-14 remains **BLOCKED** for unrestricted acceptance. The confirmed stale
+blocked-report command defect is corrected locally and verified in focused
+isolated PostgreSQL and Chromium tests; the Owner accepted that correction within
+its verified scope. Production
+stop/cancel capabilities and factory procedures remain incomplete. See
+[UAT-14](UAT-14-PRODUCTION-MANAGEMENT-EXCEPTIONS.md). UAT-06–08 and all prior
+limitations remain in force. Carry residual/scrap to UAT-15, coil-to-sheet to
+UAT-16, traceability to UAT-22 and comprehensive security/performance to UAT-23.
+
 The Owner accepted the [UAT-13 Angle Cutting assessment](UAT-13-ANGLE-CUTTING.md)
 within its documented scope and authorized UAT-14. The station-agnostic workflow evidence is
 reused; complete order-code traceability and factory-specific requirements remain
@@ -239,7 +248,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 11 Punch | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 12 Guillotine | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 13 Angle Cutting | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
-| 14 Production Management and Exceptions | AUTHORIZED; NOT STARTED | PENDING |
+| 14 Production Management and Exceptions | BLOCKED | SCOPED CORRECTION ACCEPTED; unrestricted PENDING |
 | 15 Residual and Scrap | NOT STARTED | PENDING |
 | 16 Coil to Sheet Conversion | NOT STARTED | PENDING |
 | 17 Final Weighing | NOT STARTED | PENDING |

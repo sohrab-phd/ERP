@@ -106,7 +106,13 @@ export function validExecutionBody(serialized: string, role?: ExecutionRole): bo
           reason(p.reason)
         );
       if (b.command === 'ResolveStationInstruction')
-        return fields(p, 'reason,revision') && reason(p.reason);
+        return (
+          (fields(p, 'reason,revision') ||
+            (fields(p, 'expectedBlockedEventId,reason,revision') &&
+              typeof p.expectedBlockedEventId === 'string' &&
+              /^[1-9][0-9]{0,18}$/u.test(p.expectedBlockedEventId))) &&
+          reason(p.reason)
+        );
       if (fields(p, 'revision')) return true;
       if (
         Object.keys(p).some(
@@ -253,6 +259,12 @@ export function executionCommandBody(
   targetId: string,
   payload: Record<string, unknown> = {},
 ): string {
+  if (
+    command === 'ResolveStationInstruction' &&
+    (typeof payload.expectedBlockedEventId !== 'string' ||
+      !/^[1-9][0-9]{0,18}$/u.test(payload.expectedBlockedEventId))
+  )
+    throw new ExecutionInputError('گزارش مشکل را تازه‌سازی کنید و دوباره بررسی کنید.');
   const body = JSON.stringify({
     command,
     contract_version: 1,

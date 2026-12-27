@@ -74,7 +74,13 @@ export interface ExecutionStationEvidence {
   lastBlocked?: { data: JsonObject; occurredAt: string } | null;
   operationId: string;
   instruction: JsonObject | null;
-  latestEvent: { kind: string; data: JsonObject; occurredAt: string; operator?: string } | null;
+  latestEvent: {
+    eventId: string;
+    kind: string;
+    data: JsonObject;
+    occurredAt: string;
+    operator?: string;
+  } | null;
   arrivalRecorded: boolean;
 }
 export interface ExecutionReadStore {

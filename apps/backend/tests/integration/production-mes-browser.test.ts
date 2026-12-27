@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { CommandRequest } from '@navard/shared-kernel';
-import { withDatabase } from '../support/database-fixture.js';
+import { withDatabase, type DatabaseFixture } from '../support/database-fixture.js';
 import {
   blockedReason,
   mesAccounts,
@@ -17,11 +17,37 @@ import {
   planningRows,
 } from '../support/production-planning-browser-harness.js';
 import { productionCommand } from '../support/production-harness.js';
+import { completed, installation } from '../support/receipt-harness.js';
+
+async function assignStations(
+  db: DatabaseFixture,
+  h: Awaited<ReturnType<typeof mesBrowserHarness>>,
+  count: number,
+) {
+  for (const [index, account] of mesAccounts.slice(0, count).entries()) {
+    const operator = await db.owner.query<{ account_id: string }>(
+      'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+      [installation, 'sales.' + account],
+    );
+    assert.ok(operator.rows[0]);
+    completed(
+      await h.run(
+        productionCommand('SetStationResponsibility', randomUUID(), {
+          station: ['PUNCH', 'GUILLOTINE_1M', 'ANGLE_SHEAR'][index]!,
+          operatorAccountId: operator.rows[0].account_id,
+          expectedAssignmentId: null,
+        }),
+      ),
+      'accepted',
+    );
+  }
+}
 
 void test('station MES gates permanent scope, preserves a rejected instruction, and hands original and measured WIP to the right successors', async () =>
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h, 3);
       const f = await h.released();
       const [punch, guillotine, angle] = f.operations;
       assert.ok(punch && guillotine && angle);
@@ -158,10 +184,25 @@ void test('station MES gates permanent scope, preserves a rejected instruction, 
         -1,
         productionCommand('ResolveStationInstruction', punch.id, {
           revision: 1,
+          expectedBlockedEventId: String(
+            planningObject(
+              planningRows(details.operations).find((row) => row.id === punch.id)?.latestEvent,
+            ).eventId,
+          ),
           reason: resolvedReason,
         }),
       );
       await execute(0, productionCommand('ConfirmStationInstruction', punch.id, { revision: 1 }));
+      assert.equal((await stationWork(1)).length, 0);
+      completed(
+        await h.run(
+          productionCommand('DispatchStationTask', punch.id, {
+            nextOperationId: guillotine.id,
+            expectedRouteVersion: 1,
+          }),
+        ),
+        'accepted',
+      );
       assert.equal((await stationWork(1))[0]?.predecessorComplete, true);
       assert.deepEqual(await mesFacts(db, f.orderId), []);
       assert.deepEqual(await mesInventory(db, f.source.unitId), initial);
@@ -209,6 +250,7 @@ void test('station MES gates permanent scope, preserves a rejected instruction, 
         -1,
         productionCommand('ResolveStationInstruction', guillotine.id, {
           revision: 1,
+          expectedBlockedEventId: String(blockEvidence.eventId),
           reason: resolvedReason,
         }),
       );
@@ -254,6 +296,16 @@ void test('station MES gates permanent scope, preserves a rejected instruction, 
         kg: '390',
         ledger: 2,
       });
+      assert.equal((await stationWork(2)).length, 0);
+      completed(
+        await h.run(
+          productionCommand('DispatchStationTask', guillotine.id, {
+            nextOperationId: angle.id,
+            expectedRouteVersion: 1,
+          }),
+        ),
+        'accepted',
+      );
       assert.equal((await stationWork(2))[0]?.predecessorComplete, true);
       const nextMaterials = planningRows(
         (
@@ -307,6 +359,7 @@ void test('MES preserves exact weighing, optional offcut and scrap variants with
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h, 1);
       const punch = h.client('sales.' + mesAccounts[0]);
       await punch.login();
       for (const [output, remainder, scrap] of [

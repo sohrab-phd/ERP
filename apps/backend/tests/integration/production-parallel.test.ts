@@ -308,6 +308,9 @@ void test('independent dimensional branches conserve demand and physical custody
       const bResult = await read('work/detail', { productionOrderId: orderId });
       const bMeasured = planningRows(bResult.operations).find((row) => row.id === b0.id)!;
       assert.equal(bMeasured.branchId, branchB.id);
+      const aBlocked = planningRows(bResult.operations).find((row) => row.id === a0.id);
+      const blockedEventId = planningObject(aBlocked?.latestEvent).eventId;
+      assert.equal(typeof blockedEventId, 'string');
       await run('ConfirmStationInstruction', b1.id, { revision: 1 }, punch);
       await run('CompleteProductionOrder', orderId, {}, undefined, false);
       assert.deepEqual(await mesInventory(db, sourceA.unitId), {
@@ -318,6 +321,7 @@ void test('independent dimensional branches conserve demand and physical custody
       });
       await run('ResolveStationInstruction', a0.id, {
         revision: 1,
+        expectedBlockedEventId: blockedEventId as string,
         reason: 'Approved continuation after synthetic repair',
       });
       await run('ConfirmStationInstruction', a0.id, { revision: 1 }, punch);
