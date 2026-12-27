@@ -64,6 +64,7 @@ const files = [
   'production-planning-reads',
   'production-execution-browser',
   'production-mes-browser',
+  'uat14-blocked-event',
   'production-mes-revocation',
   'production-parallel',
   'production-execution-reads',

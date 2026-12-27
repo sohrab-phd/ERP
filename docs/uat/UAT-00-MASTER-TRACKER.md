@@ -3,8 +3,13 @@
 UAT-14 remains **BLOCKED** for unrestricted acceptance. The confirmed stale
 blocked-report command defect is corrected locally and verified in focused
 isolated PostgreSQL and Chromium tests; the Owner accepted that correction within
-its verified scope. Production
-stop/cancel capabilities and factory procedures remain incomplete. See
+its verified scope. The accepted checkout was restarted in development; all 39
+migration checksums matched, HTTP readiness and a minimal Chromium Production
+Manager workspace smoke passed. The Owner accepted this deployment and the
+verified integration-runner registration within their documented scope. The
+committed regression is registered once; the successful suite was not repeated.
+Production stop/cancel capabilities, factory procedures and the documented
+verification limits remain unresolved. See
 [UAT-14](UAT-14-PRODUCTION-MANAGEMENT-EXCEPTIONS.md). UAT-06–08 and all prior
 limitations remain in force. Carry residual/scrap to UAT-15, coil-to-sheet to
 UAT-16, traceability to UAT-22 and comprehensive security/performance to UAT-23.

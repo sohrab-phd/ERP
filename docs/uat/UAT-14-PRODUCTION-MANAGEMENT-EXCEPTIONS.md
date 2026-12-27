@@ -4,7 +4,7 @@
 `85fda1c968afee394c3954b6254eccc5838e69cf`. This is a focused assessment,
 not an unrestricted suite pass or manual UAT. The stale-report correction below
 is implemented locally and accepted by the Owner within its verified scope; it
-has not been deployed.
+was deployed to the existing development environment as recorded below.
 
 ## Stale blocked-report correction
 
@@ -58,6 +58,25 @@ owner/runtime roles:
 The first new legacy-outcome fixture run failed due to a test SQL parameter type
 ambiguity; the fixture was corrected and the final run above passed. Original
 investigation failures and evidence are retained below as historical context.
+
+## Development deployment and regression registration — 2026-12-27
+
+The Owner accepted the successful development deployment and verified runner
+registration within the scope recorded here. Unrestricted UAT-14 remains blocked.
+The standard integration runner registers the committed `uat14-blocked-event`
+test once; its mapping to the compiled test was verified after the build. The
+successful stale-report regression suite was not repeated.
+
+The supported Windows development launcher stopped and restarted the existing
+installation and built the accepted checkout using pinned Node 24.21.0. The
+checkout-specific development target was authenticated as PostgreSQL 18.6,
+UTF8, on port 56449. All 39 applied migration checksums matched the frozen
+inventory and none were pending. The root URL and `/health/ready` returned HTTP
+200; readiness returned `{"status":"ready"}`. A local Chromium smoke signed in
+as the configured demo Production Manager and observed the rendered workspace;
+no business commands were submitted. This smoke does not reverify the stale-event
+flow, the planning editor, or the wider UAT-14 assertions. No development data
+reset or manual UAT was performed.
 
 ## Scope and requirements
 
@@ -138,7 +157,7 @@ distinct report without an intervening instruction revision. This is distinct
 from same-key replay, which passed. See the
 [service checks](../../apps/backend/src/modules/production/production-service.ts)
 and the focused log above. The implementation and limits of its verification
-are recorded in the correction section. No deployment is claimed.
+are recorded in the correction section. The later development deployment is recorded below.
 
 ## Missing capabilities and decisions
 
@@ -175,4 +194,4 @@ The Owner accepted the correction within the verified scope above; this does
 not establish unrestricted UAT-14 acceptance. Obtain the missing factory
 procedures before claiming stop/cancel/resume or disposition support, and retain
 the other coverage and review limitations above.
-No new manual UAT, development deployment, commit or push was performed.
+No new manual UAT, commit or push was performed during the development deployment.
