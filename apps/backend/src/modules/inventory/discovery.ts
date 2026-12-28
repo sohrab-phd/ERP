@@ -24,7 +24,8 @@ export const INVENTORY_READ_STATES = [
   'SCRAPPED',
 ] as const;
 export type InventoryReadState = (typeof INVENTORY_READ_STATES)[number];
-export type InventoryOrigin = 'LEGACY_RECEIPT' | 'I2_RECEIVING' | 'PRODUCTION';
+export type InventoryOrigin =
+  'LEGACY_RECEIPT' | 'I2_RECEIVING' | 'PRODUCTION' | 'INTERNAL_CONVERSION';
 export type InventoryReadQuery =
   'DiscoverInventoryUnits' | 'GetInventoryUnitDetail' | 'ListInventoryLotUnits';
 export class InventoryReadError extends Error {
@@ -73,6 +74,9 @@ export interface InventorySelection {
 }
 /** Internal typed read evidence, never a transport projection. */
 export interface InventoryCandidate {
+  conversionUnitId?: string | null;
+  conversionInitialKg?: string | null;
+  conversionDisposition?: string | null;
   salesMaterialName?: string | null;
   salesWidthM?: string | null;
   salesThicknessMm?: string | null;
@@ -156,6 +160,12 @@ export interface InventoryUnitSummary {
   quantities: { onHandKg: string; reservedKg: string; unreservedKg: string };
 }
 export type InventoryUnitSource =
+  | {
+      family: 'INTERNAL_CONVERSION';
+      disposition: 'FINAL' | 'RESIDUAL' | 'SCRAP';
+      initialKg: string;
+      weightBasis: 'MEASURED_INTERNAL_CONVERSION';
+    }
   | {
       family: 'LEGACY_RECEIPT';
       receiptId: string;
@@ -245,7 +255,12 @@ export function parseInventoryReadInput(
       } else if (key === 'state') {
         if (!INVENTORY_CURRENT_STATES.includes(v as never) && v !== 'SCRAPPED') invalid();
       } else if (key === 'origin') {
-        if (!['LEGACY_RECEIPT', 'I2_RECEIVING', 'PRODUCTION'].includes(v as string)) invalid();
+        if (
+          !['LEGACY_RECEIPT', 'I2_RECEIVING', 'PRODUCTION', 'INTERNAL_CONVERSION'].includes(
+            v as string,
+          )
+        )
+          invalid();
       } else if (
         typeof v !== 'string' ||
         !validUnicode(v) ||
@@ -496,15 +511,36 @@ function project(
     (issue === null || claim !== null || reserved !== 0n)
   )
     return incompatible();
-  if ((row.state === 'SCRAPPED') !== (row.productionDisposition === 'SCRAP')) return incompatible();
-  if ([row.legacyUnitId, row.i2UnitId, row.productionUnitId].filter((v) => v !== null).length !== 1)
+  if (
+    (row.state === 'SCRAPPED') !==
+    (row.productionDisposition === 'SCRAP' || row.conversionDisposition === 'SCRAP')
+  )
+    return incompatible();
+  if (
+    [row.legacyUnitId, row.i2UnitId, row.productionUnitId, row.conversionUnitId].filter(
+      (v) => v != null,
+    ).length !== 1
+  )
     return incompatible();
   let source: InventoryUnitSource,
     internalCode: string | null = null,
     productCode: string | null = null,
     productNumber: string | null = null,
     materialId: string | null = null;
-  if (row.legacyUnitId !== null) {
+  if (row.conversionUnitId != null) {
+    if (
+      row.conversionUnitId !== row.unitId ||
+      row.customerScope !== '' ||
+      !['FINAL', 'RESIDUAL', 'SCRAP'].includes(row.conversionDisposition as string)
+    )
+      return incompatible();
+    source = {
+      family: 'INTERNAL_CONVERSION',
+      disposition: row.conversionDisposition as 'FINAL' | 'RESIDUAL' | 'SCRAP',
+      initialKg: positive(row.conversionInitialKg ?? null),
+      weightBasis: 'MEASURED_INTERNAL_CONVERSION',
+    };
+  } else if (row.legacyUnitId !== null) {
     if (
       row.legacyUnitId !== row.unitId ||
       row.legacyLotId !== row.lotId ||

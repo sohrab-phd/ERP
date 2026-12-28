@@ -104,6 +104,21 @@ export interface GenealogyShippingSources {
 }
 /** Local structural contracts: no imports of another module's internal records. */
 export interface GenealogySourcePorts {
+  readonly conversions?: {
+    facts(
+      context: GenealogyContext,
+      unitId: string,
+    ): Promise<
+      readonly {
+        id: string;
+        parentId: string;
+        unitId: string;
+        kind: 'OUTPUT' | 'RESIDUAL' | 'SCRAP';
+        kg: string;
+        occurredAt: string;
+      }[]
+    >;
+  };
   readonly inventory: {
     unit(context: GenealogyContext, id: string): Promise<GenealogyUnit | undefined>;
     origins(

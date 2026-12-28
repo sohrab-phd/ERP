@@ -22,6 +22,27 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
+  async conversionEligible(c: ProductionContext, stationId: string, operator: boolean) {
+    const db = transactionClient(c.transaction);
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify(['station-catalog', c.actor.installationId, c.actor.authorityScopeId]),
+    ]);
+    const station = await db.query(
+      `SELECT s.station_id FROM production.station_catalog s WHERE s.installation_id=$1 AND s.authority_scope=$2 AND s.station_id=$3 AND s.active AND NOT EXISTS(SELECT 1 FROM production.operation o WHERE o.installation_id=s.installation_id AND o.authority_scope=s.authority_scope AND o.record->>'station'=s.station_id AND o.state='IN_PROGRESS')`,
+      [c.actor.installationId, c.actor.authorityScopeId, stationId],
+    );
+    if (!station.rowCount) return false;
+    if (!operator) return true;
+    return (
+      (
+        await db.query(
+          `SELECT r.assignment_id FROM production.station_responsibility r JOIN identity.account a ON a.installation_id=r.installation_id AND a.account_id=r.account_id JOIN identity.operator_station_grant g ON g.installation_id=r.installation_id AND g.authority_scope_id=r.authority_scope AND g.account_id=r.account_id AND g.station_key=r.station WHERE r.installation_id=$1 AND r.authority_scope=$2 AND r.station=$3 AND r.ended_at IS NULL AND a.person_id::text=$4 AND a.enabled FOR SHARE OF r`,
+          [c.actor.installationId, c.actor.authorityScopeId, stationId, c.actor.principal.subject],
+        )
+      ).rowCount === 1
+    );
+  }
+
   async validateActiveStations(c: ProductionContext, stationIds: readonly string[]) {
     const client = transactionClient(c.transaction);
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
@@ -410,6 +431,23 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
   }
   async saveOperation(c: ProductionContext, o: Operation, create = false) {
     const client = transactionClient(c.transaction);
+    if (o.state === 'IN_PROGRESS') {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
+        JSON.stringify(['station-catalog', c.actor.installationId, c.actor.authorityScopeId]),
+      ]);
+      if (
+        (
+          await client.query(
+            "SELECT instruction_id FROM inventory.conversion_instruction WHERE installation_id=$1 AND authority_scope=$2 AND station_id=$3 AND state<>'COMPLETED'",
+            [c.actor.installationId, c.actor.authorityScopeId, o.station],
+          )
+        ).rowCount
+      )
+        throw new BusinessRejection({
+          family: 'GUARD_CONFLICT',
+          message: 'Station has unfinished internal conversion',
+        });
+    }
     if (create)
       await client.query(
         'INSERT INTO production.operation(installation_id,authority_scope,customer_id,operation_id,order_id,record,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)',

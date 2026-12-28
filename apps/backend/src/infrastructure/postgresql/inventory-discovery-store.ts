@@ -105,7 +105,7 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       'u.installation_id=$1',
       'u.authority_scope=$2',
       'u.state=ANY($3::text[])',
-      '(l.unit_id IS NOT NULL OR i.unit_id IS NOT NULL OR p.unit_id IS NOT NULL)',
+      '(l.unit_id IS NOT NULL OR i.unit_id IS NOT NULL OR p.unit_id IS NOT NULL OR c.unit_id IS NOT NULL)',
     ];
     const parameter = (value: unknown) => {
       values.push(value);
@@ -124,8 +124,13 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
     if (f.state !== undefined) where.push('u.state=' + parameter(f.state));
     if (f.origin !== undefined)
       where.push(
-        (f.origin === 'LEGACY_RECEIPT' ? 'l' : f.origin === 'I2_RECEIVING' ? 'i' : 'p') +
-          '.unit_id IS NOT NULL',
+        (f.origin === 'LEGACY_RECEIPT'
+          ? 'l'
+          : f.origin === 'I2_RECEIVING'
+            ? 'i'
+            : f.origin === 'INTERNAL_CONVERSION'
+              ? 'c'
+              : 'p') + '.unit_id IS NOT NULL',
       );
     if (f.materialId !== undefined) {
       const value = parameter(f.materialId);
@@ -152,7 +157,10 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
         ['lengthM', 'length_m'],
       ] as const) {
         const value = specifications[dimension];
-        if (value !== undefined) where.push(`r.${column}::numeric=${parameter(value)}::numeric`);
+        if (value !== undefined)
+          where.push(
+            `coalesce(r.${column}::numeric,${dimension === 'thicknessMm' ? "(s.dimensions_mm->>'thickness')::numeric" : dimension === 'widthM' ? "(s.dimensions_mm->>'width')::numeric/1000" : "(s.dimensions_mm->>'length')::numeric/1000"})=${parameter(value)}::numeric`,
+          );
       }
       if (specifications.grade !== undefined)
         where.push(`r.grade COLLATE "C"=${parameter(specifications.grade)} COLLATE "C"`);
@@ -166,12 +174,15 @@ export class PostgresInventoryDiscoveryStore implements InventoryDiscoveryStore 
       SELECT u.unit_id AS "unitId",u.lot_id AS "lotId",u.kind,u.location_id AS "locationId",u.customer_scope AS "customerScope",u.state,
       l.unit_id AS "legacyUnitId",l.lot_id AS "legacyLotId",l.material_id AS "legacyMaterialId",l.internal_code AS "legacyInternalCode",l.product_code AS "legacyProductCode",l.receipt_id AS "legacyReceiptId",l.measured_kg::text AS "legacyInitialKg",l.count::text AS "legacyCount",l.type AS "legacyType",l.location_id AS "legacyLocationId",
       i.unit_id AS "i2UnitId",i.lot_id AS "i2LotId",i.material_id AS "i2MaterialId",i.internal_system_code AS "i2InternalCode",i.product_number AS "i2ProductNumber",i.received_unit_id AS "i2ReceivedUnitId",i.arrival_id AS "i2ArrivalId",i.accepted_unit_weight_kg_text AS "i2InitialKg",i.material_type_option_id AS "i2MaterialTypeOptionId",i.classification_profile AS "i2ClassificationProfile",i.weight_basis AS "i2WeightBasis",i.type AS "i2Type",i.location_id AS "i2LocationId",
-      p.unit_id AS "productionUnitId",p.product_batch_id AS "productionBatchId",p.customer_id AS "productionCustomerId",p.kg::text AS "productionInitialKg",p.disposition AS "productionDisposition"
-      ${specifications ? `,r.width_m AS "salesWidthM",r.thickness_mm AS "salesThicknessMm",r.length_m AS "salesLengthM",r.grade AS "salesGrade",r.color AS "salesColor",r.material_name AS "salesMaterialName"` : ''}
+      p.unit_id AS "productionUnitId",p.product_batch_id AS "productionBatchId",p.customer_id AS "productionCustomerId",p.kg::text AS "productionInitialKg",p.disposition AS "productionDisposition",
+      c.unit_id AS "conversionUnitId",c.kg::text AS "conversionInitialKg",CASE WHEN c.kind='SHEET' THEN 'FINAL' ELSE c.kind END AS "conversionDisposition"
+      ${specifications ? `,coalesce(r.width_m,((s.dimensions_mm->>'width')::numeric/1000)::text) AS "salesWidthM",coalesce(r.thickness_mm,s.dimensions_mm->>'thickness') AS "salesThicknessMm",coalesce(r.length_m,((s.dimensions_mm->>'length')::numeric/1000)::text) AS "salesLengthM",r.grade AS "salesGrade",r.color AS "salesColor",r.material_name AS "salesMaterialName"` : ''}
       FROM inventory.unit u
       LEFT JOIN inventory.material_lot l ON (l.installation_id,l.authority_scope,l.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       LEFT JOIN inventory.inbound_unit_origin i ON (i.installation_id,i.authority_scope,i.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       LEFT JOIN inventory.production_origin p ON (p.installation_id,p.authority_scope,p.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
+      LEFT JOIN inventory.conversion_fact c ON (c.installation_id,c.authority_scope,c.unit_id)=(u.installation_id,u.authority_scope,u.unit_id) AND c.kind<>'CONSUMPTION'
+      LEFT JOIN inventory.conversion_sheet s ON (s.installation_id,s.authority_scope,s.unit_id)=(u.installation_id,u.authority_scope,u.unit_id)
       ${specifications ? 'LEFT JOIN procurement.sales_source_specs r ON (r.installation_id,r.authority_scope,r.arrival_id,r.received_unit_id)=(i.installation_id,i.authority_scope,i.arrival_id,i.received_unit_id)' : ''}
       WHERE ${where.join(' AND ')} ORDER BY u.unit_id LIMIT ${limit}`,
         values,

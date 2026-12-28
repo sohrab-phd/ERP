@@ -329,7 +329,38 @@ export class GenealogyProjection {
     const related = async (id: string) => {
       const facts = await production('UNIT', id),
         sources = await shipments('UNIT', id);
-      return facts.length > 0 || shippingMatches(sources, 'UNIT', id);
+      return (
+        facts.length > 0 ||
+        shippingMatches(sources, 'UNIT', id) ||
+        (await conversions(id)).length > 0
+      );
+    };
+    const conversionCache = new Map<
+      string,
+      Awaited<ReturnType<NonNullable<GenealogySourcePorts['conversions']>['facts']>>
+    >();
+    const conversions = async (id: string) => {
+      if (!conversionCache.has(id)) {
+        const rows = this.ports.conversions
+          ? await call(() => this.ports.conversions!.facts(context, id))
+          : [];
+        bounded(rows.length <= limits.rows);
+        for (const row of rows) {
+          identity(row.id);
+          identity(row.parentId);
+          identity(row.unitId);
+          kg(row.kg);
+          timestamp(row.occurredAt);
+          if (
+            row.parentId === row.unitId ||
+            ![row.parentId, row.unitId].includes(id) ||
+            !['OUTPUT', 'RESIDUAL', 'SCRAP'].includes(row.kind)
+          )
+            reject('Invalid conversion genealogy');
+        }
+        conversionCache.set(id, rows);
+      }
+      return conversionCache.get(id)!;
     };
     const origins = async (ref: 'UNIT' | 'LOT' | 'RECEIPT' | 'RECEIVING_UNIT', id: string) => {
       const rows = await call(() => this.ports.inventory.origins(context, ref, id));
@@ -527,6 +558,20 @@ export class GenealogyProjection {
         text(unit.state);
         node('UNIT', ref.id, { state: unit.state, materialKind: unit.kind, lotId: unit.lotId });
         for (const f of await production('UNIT', ref.id)) productionEdges(f, ref, depth);
+        for (const f of await conversions(ref.id))
+          publish(
+            {
+              key: `CONVERSION:${f.id}`,
+              from: key('UNIT', f.parentId),
+              to: key('UNIT', f.unitId),
+              kind: f.kind,
+              kg: f.kg,
+              kgMeaning: f.kind === 'SCRAP' ? 'SCRAP_TOTAL' : 'RESULT_TOTAL',
+              factId: f.id,
+            },
+            ref,
+            depth,
+          );
         shippingEdges(await shipments('UNIT', ref.id), ref, depth);
         for (const o of await origins('UNIT', ref.id)) originEdges(o, ref, depth);
       } else if (ref.kind === 'LOT' || ref.kind === 'RECEIPT' || ref.kind === 'RECEIVING_UNIT') {

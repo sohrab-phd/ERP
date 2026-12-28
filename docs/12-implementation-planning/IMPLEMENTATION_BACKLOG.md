@@ -1063,8 +1063,10 @@ durable replay, audit, concurrency and compensating-correction contracts.
 - **Out of scope/residuals:** OQ-003 lifecycle/routing model (B), OQ-009 disposition
   record and consumption semantics (B), output/WIP/process-loss policy (B for
   affected behavior), OQ-004 identity catalogue (B/C/D). Warehouse opened-Coil
-  remainder to Sheet conversion remains a separate unresolved FACT-03/C-07
-  transaction; it cannot be folded into completion. Current QC stays F.
+  remainder to Sheet conversion is the separately Owner-authorized FACT-03/C-07
+  transaction under [ADR-0021](../00-governance/adrs/ADR-0021-internal-coil-conversion.md);
+  it is not folded into customer-order completion. Implementation verification is
+  recorded in [UAT-16](../uat/UAT-16-COIL-TO-SHEET.md). Current QC stays F.
 
 ## 7. Genealogy projection and trace capability
 

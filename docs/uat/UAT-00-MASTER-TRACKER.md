@@ -1,5 +1,17 @@
 # UAT master tracker
 
+UAT-16's bounded correction is **OWNER ACCEPTED within the verified scope**.
+Forward migration 0042 adds explicit opening custody and independent internal
+conversion instructions without fictitious customer Production Orders. Individual
+measured sheets, per-coil sequences, classification, sole-IPS atomic posting,
+Warehouse/Sales discovery, allocation and parent genealogy passed focused
+PostgreSQL and actual manager/operator Chromium verification. The five older
+production fixtures were corrected and passed. Full static gates retain the
+documented baseline lint/boundary failures; unrestricted acceptance remains blocked.
+See [UAT-16 delivery and evidence](UAT-16-COIL-TO-SHEET.md).
+Prior UAT-06–08 and unrestricted UAT-09–15 limitations remain in force; carry
+broader traceability and security to UAT-22 and UAT-23.
+
 UAT-15 is **OWNER ACCEPTED within the verified scope**, with unrestricted acceptance
 **BLOCKED**. The repaired Inventory discovery regression passed 32/32; approved
 pre-report discrepancy/correction and paginated manager queue checks passed.
@@ -264,7 +276,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 13 Angle Cutting | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 14 Production Management and Exceptions | BLOCKED | SCOPED CORRECTION ACCEPTED; unrestricted PENDING |
 | 15 Residual and Scrap | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
-| 16 Coil to Sheet Conversion | NOT STARTED | PENDING |
+| 16 Coil to Sheet Conversion | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 17 Final Weighing | NOT STARTED | PENDING |
 | 18 Shipping and Delivery | NOT STARTED | PENDING |
 | 19 Invoicing | NOT STARTED | PENDING |

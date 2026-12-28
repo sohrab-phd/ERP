@@ -1,4 +1,5 @@
 import { createExecution, validExecutionBody } from './execution.js';
+import { createCoilConversion } from './coil-conversion.js';
 import { createDesktopWorkspace } from './desktop-workspace.js';
 import { attachJalaliPicker } from './jalali-picker.js';
 import {
@@ -183,6 +184,7 @@ let productionTerminal: { intent: ProductionIntent; outcome: 'accepted' | 'rejec
 let lockedProductionPending = false;
 let productionWriteOwner: symbol | undefined;
 let executionView: ReturnType<typeof createExecution> | undefined;
+let conversionView: ReturnType<typeof createCoilConversion> | undefined;
 let executionCustomer: string | undefined;
 let executionPending: ExecutionIntent | undefined;
 let executionTerminal: { intent: ExecutionIntent; outcome: 'accepted' | 'rejected' } | undefined;
@@ -209,6 +211,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  conversionView?.clear();
+  conversionView = undefined;
   invoiceEvidenceView?.clear();
   invoiceEvidenceView = undefined;
   purchaseEvidenceView?.clear();
@@ -1282,12 +1286,14 @@ function navigate(panel: string, userNavigation = false) {
       (reservationView && !reservationView.canLeave()) ||
       (shippingView && !shippingView.canLeave()) ||
       (productionView && !productionView.canLeave()) ||
-      (executionView && !executionView.canLeave()))
+      (executionView && !executionView.canLeave()) ||
+      (conversionView && !conversionView.canLeave()))
   )
     return;
   if (panel !== 'shipping-panel') shippingView?.hide();
   if (panel !== 'production-panel') productionView?.hide();
   if (panel !== 'execution-panel') executionView?.hide();
+  if (panel !== 'execution-panel') conversionView?.hide();
   inventoryView?.hide();
   if (panel !== 'genealogy-panel') genealogyView?.hide();
   if (panel !== 'purchase-evidence-panel') purchaseEvidenceView?.hide();
@@ -1573,6 +1579,26 @@ function navigate(panel: string, userNavigation = false) {
           : 'اطلاعات اجرا اکنون در دسترس نیست؛ وضعیت را دوباره بازخوانی کنید.',
     });
     executionView.show();
+    conversionView ??= createCoilConversion({
+      root: el('conversion-workbench'),
+      canUse: () =>
+        !!self &&
+        (role === 'ACT-OP' || role === 'ACT-PLAN') &&
+        permissions().has(role) &&
+        !checkLocalExpiry(),
+      role: () => (role === 'ACT-PLAN' ? 'ACT-PLAN' : 'ACT-OP'),
+      writeBlocked,
+      recoveryKey: () =>
+        `navard-conversion:${self?.browser.installationId}:${self?.accountId}:${role}`,
+      recoverySecret: () => self?.browser.recoveryKey,
+      api: <T>(path: string, body?: string | object, customerId?: string) =>
+        api<T>(path, body, role, undefined, customerId).catch((error: unknown) => {
+          if (error instanceof ApiError && [400, 409, 422].includes(error.status))
+            return error.outcome as T;
+          throw error;
+        }),
+    });
+    void conversionView.show();
   }
   if (panel === 'inventory-panel') {
     if (role !== 'ACT-WH' || !operationalIntake() || !self) {

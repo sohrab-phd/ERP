@@ -47,6 +47,7 @@ const inventory = [
   '0039_station_agnostic_catalog.sql',
   '0040_inventory_scrap.sql',
   '0041_production_material_report.sql',
+  '0042_internal_coil_conversion.sql',
 ];
 export async function loadMigrations(
   directory = fileURLToPath(new URL('../../database/migrations/', import.meta.url)),

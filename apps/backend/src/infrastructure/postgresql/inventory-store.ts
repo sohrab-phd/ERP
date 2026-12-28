@@ -50,6 +50,30 @@ function ledgerRow(row: StoredLedger | undefined): LedgerRow | undefined {
 
 /** Internal ACT-IPS persistence; caller owns the one transaction and its outcome. */
 export class PostgresInventoryStore implements InventoryStore, InventoryTraceSourcePort {
+  /** Customer-filtered owner source facts; never used by the organizational Warehouse projection. */
+  async traceConversions(context: InventoryTraceContext, id: string) {
+    if (!validUuid(context.customerId) || !validUuid(id))
+      throw new BusinessRejection({ family: 'GUARD_ACTOR', message: 'Trace customer required' });
+    return (
+      await transactionClient(context.transaction).query<{
+        id: string;
+        parentId: string;
+        unitId: string;
+        kind: 'OUTPUT' | 'RESIDUAL' | 'SCRAP';
+        kg: string;
+        occurredAt: string;
+      }>(
+        `SELECT f.fact_id AS id,f.coil_id AS "parentId",f.unit_id AS "unitId",
+       CASE WHEN f.kind='SHEET' THEN 'OUTPUT' ELSE f.kind END AS kind,
+       f.kg::text AS kg,to_char(f.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "occurredAt"
+       FROM inventory.conversion_fact f JOIN inventory.opened_coil c USING(installation_id,authority_scope,coil_id)
+       WHERE f.installation_id=$1 AND f.authority_scope=$2 AND c.customer_id=$3
+       AND f.kind<>'CONSUMPTION' AND (f.coil_id=$4 OR f.unit_id=$4)
+       ORDER BY f.fact_id LIMIT 257`,
+        [context.actor.installationId, context.actor.authorityScopeId, context.customerId, id],
+      )
+    ).rows;
+  }
   async traceUnit(context: InventoryTraceContext, id: string): Promise<Unit | undefined> {
     if (!validUuid(context.customerId))
       throw new BusinessRejection({ family: 'GUARD_ACTOR', message: 'Trace customer required' });

@@ -59,6 +59,13 @@ export async function grantRuntime(client, runtimeRole) {
   await client.query('GRANT SELECT,INSERT,UPDATE ON inventory.production_issue TO ' + role);
   await client.query('GRANT USAGE ON SCHEMA inventory TO ' + role);
   await client.query(
+    'GRANT SELECT,INSERT,UPDATE ON inventory.opened_coil,inventory.conversion_instruction TO ' +
+      role,
+  );
+  await client.query(
+    'GRANT SELECT,INSERT ON inventory.conversion_fact,inventory.conversion_sheet TO ' + role,
+  );
+  await client.query(
     'GRANT SELECT,INSERT,UPDATE ON inventory.unit,inventory.balance,inventory.reservation TO ' +
       role,
   );

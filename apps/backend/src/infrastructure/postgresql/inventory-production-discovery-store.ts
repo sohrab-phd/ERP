@@ -8,9 +8,10 @@ import type {
 import { transactionClient } from './transaction.js';
 
 const materialDetails = `coalesce(p.internal_system_code,l.internal_code) AS "internalCode",
-  coalesce(p.product_number,l.product_code) AS "productCode",r.width_m AS "widthM",r.thickness_mm AS "thicknessMm",r.length_m AS "lengthM",r.grade,r.color`;
+  coalesce(p.product_number,l.product_code) AS "productCode",coalesce(r.width_m,((s.dimensions_mm->>'width')::numeric/1000)::text) AS "widthM",coalesce(r.thickness_mm,s.dimensions_mm->>'thickness') AS "thicknessMm",coalesce(r.length_m,((s.dimensions_mm->>'length')::numeric/1000)::text) AS "lengthM",r.grade,r.color`;
 const materialOrigins = `LEFT JOIN inventory.material_lot l USING(installation_id,authority_scope,unit_id)
   LEFT JOIN inventory.inbound_unit_origin p USING(installation_id,authority_scope,unit_id)
+  LEFT JOIN inventory.conversion_sheet s USING(installation_id,authority_scope,unit_id)
   LEFT JOIN procurement.sales_source_specs r ON (r.installation_id,r.authority_scope,r.arrival_id,r.received_unit_id)=(p.installation_id,p.authority_scope,p.arrival_id,p.received_unit_id)`;
 const ledgerEvidence = `LEFT JOIN LATERAL (SELECT sum(l.on_hand_delta) AS on_hand,sum(l.reserved_delta) AS reserved,count(*) AS n
   FROM (SELECT on_hand_delta,reserved_delta FROM inventory.ledger

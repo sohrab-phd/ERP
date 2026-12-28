@@ -1,4 +1,4 @@
-type Origin = 'LEGACY_RECEIPT' | 'I2_RECEIVING' | 'PRODUCTION';
+type Origin = 'LEGACY_RECEIPT' | 'I2_RECEIVING' | 'PRODUCTION' | 'INTERNAL_CONVERSION';
 type State =
   | 'AVAILABLE'
   | 'RESERVED'
@@ -57,6 +57,7 @@ const origins: Record<Origin, string> = {
   LEGACY_RECEIPT: 'رسید قدیمی',
   I2_RECEIVING: 'دریافت انبار',
   PRODUCTION: 'تولید',
+  INTERNAL_CONVERSION: 'تبدیل موجودی',
 };
 const filterNames = {
   internalCode: 'کد داخلی',
@@ -760,7 +761,7 @@ export function createInventory(deps: Dependencies) {
         if (stockView === 'scrap') {
           if (
             unit.state !== 'SCRAPPED' ||
-            unit.origin !== 'PRODUCTION' ||
+            !['PRODUCTION', 'INTERNAL_CONVERSION'].includes(unit.origin) ||
             unit.source.disposition !== 'SCRAP'
           )
             throw new Error('Invalid scrap origin');
@@ -853,6 +854,19 @@ export function createInventory(deps: Dependencies) {
           detailField(source, 'شناسه ورود', unit.source.arrivalId!, true);
           detailField(source, 'شناسه نوع کالای اولیه', unit.source.materialTypeOptionId!, true);
           detailField(source, 'پروفایل طبقه‌بندی اولیه', unit.source.classificationProfile!, true);
+        } else if (unit.origin === 'INTERNAL_CONVERSION') {
+          detailField(source, 'مبنای وزن اولیه', 'وزن واقعی ثبت‌شده در تبدیل موجودی');
+          detailField(
+            source,
+            'طبقه اولیه خروجی',
+            (
+              {
+                FINAL: 'ورق تولیدشده',
+                RESIDUAL: 'باقیمانده قابل استفاده',
+                SCRAP: 'ضایعات',
+              } as Record<string, string>
+            )[unit.source.disposition!]!,
+          );
         } else {
           detailField(source, 'مبنای وزن اولیه', 'وزن خروجی ثبت‌شدهٔ تولید');
           detailField(source, 'شناسه بچ تولید', unit.source.productBatchId!, true);

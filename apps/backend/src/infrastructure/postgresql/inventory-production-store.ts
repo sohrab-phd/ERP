@@ -13,6 +13,15 @@ const scope = (context: PostingContext) => [
   context.actor.customerScope,
 ];
 export class PostgresInventoryProductionStore implements InventoryProductionStore {
+  async closeConvertedIssue(context: PostingContext, unitId: string) {
+    if (context.request.command !== 'ClassifyCoilConversion')
+      throw new TechnicalError('incompatible');
+    const result = await transactionClient(context.transaction).query(
+      "UPDATE inventory.production_issue i SET state='COMPLETED',completed_at=clock_timestamp() WHERE i.installation_id=$1 AND i.authority_scope=$2 AND i.unit_id=$3 AND i.state='ACTIVE' AND EXISTS(SELECT 1 FROM inventory.opened_coil c WHERE c.installation_id=i.installation_id AND c.authority_scope=i.authority_scope AND c.coil_id=i.unit_id AND c.production_order_id=i.production_order_id AND c.customer_id=i.customer_id)",
+      [context.actor.installationId, context.actor.authorityScopeId, unitId],
+    );
+    if (result.rowCount !== 1) throw new TechnicalError('incompatible');
+  }
   async activeIssue(context: PostingContext, unitId: string): Promise<ProductionIssue | undefined> {
     return (
       await transactionClient(context.transaction).query<ProductionIssue>(

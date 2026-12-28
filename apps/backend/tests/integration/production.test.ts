@@ -6,16 +6,42 @@ import { withDatabase } from '../support/database-fixture.js';
 import {
   mesBrowserHarness,
   mesAccounts,
+  mesStations,
   mesFacts,
   mesInventory,
 } from '../support/mes-browser-harness.js';
 import { productionCommand, productionCounts } from '../support/production-harness.js';
-import { completed } from '../support/receipt-harness.js';
+import { completed, installation } from '../support/receipt-harness.js';
+
+// Station grants do not confer operational responsibility. Exercise the current
+// manager-issued assignment instead of bypassing authorizeStation's custody guard.
+async function assignStations(
+  db: Parameters<typeof mesBrowserHarness>[0],
+  h: Awaited<ReturnType<typeof mesBrowserHarness>>,
+) {
+  for (const [index, station] of mesStations.entries()) {
+    const account = await db.owner.query<{ account_id: string }>(
+      'SELECT account_id FROM identity.account WHERE installation_id=$1 AND username=$2',
+      [installation, 'sales.' + mesAccounts[index]],
+    );
+    completed(
+      await h.run(
+        productionCommand('SetStationResponsibility', randomUUID(), {
+          station,
+          operatorAccountId: account.rows[0]!.account_id,
+          expectedAssignmentId: null,
+        }),
+      ),
+      'accepted',
+    );
+  }
+}
 
 void test('instruction result consumes source once and commits measured final/offcut/scrap with IPS, audit and exact replay', async () =>
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h);
       const f = await h.released(['PUNCH'], 'MES-EXACT-110', '110'),
         op = f.operations[0]!.id;
       const actor = await h.app.identity.context(
@@ -27,7 +53,10 @@ void test('instruction result consumes source once and commits measured final/of
         'SELECT actor_role FROM identity.role_grant WHERE installation_id=$1 AND account_id=(SELECT account_id FROM identity.account WHERE installation_id=$1 AND person_id=$2)',
         [actor.installationId, actor.principal.subject],
       );
-      assert.deepEqual(grants.rows.map((row) => row.actor_role), ['ACT-OP']);
+      assert.deepEqual(
+        grants.rows.map((row) => row.actor_role),
+        ['ACT-OP'],
+      );
       const allocation = await h.run(
         productionCommand('AllocateProductionMaterial', randomUUID(), {
           productionOrderId: f.orderId,
@@ -41,10 +70,26 @@ void test('instruction result consumes source once and commits measured final/of
         revision: 1,
         inputs: [{ unitId: f.source.unitId, kg: '110' }],
         output: { kg: '70' },
-        remainder: [{ sourceUnitId: f.source.unitId, kg: '20' }],
-        scrap: [{ sourceUnitId: f.source.unitId, kg: '20' }],
+        remainder: [{ sourceUnitId: f.source.unitId, kg: '40' }],
       });
       const accepted = completed(await h.run(request, actor), 'accepted');
+      assert.deepEqual(await mesFacts(db, f.orderId), []);
+      const event = await db.owner.query<{ event_no: string }>(
+        "SELECT event_no::text FROM production.station_event WHERE operation_id=$1 AND kind='RESULT_REPORTED'",
+        [op],
+      );
+      // UAT-15 moved residual/scrap classification from the operator to the manager.
+      completed(
+        await h.run(
+          productionCommand('ClassifyStationMaterial', op, {
+            revision: 1,
+            expectedResultEventId: event.rows[0]!.event_no,
+            residuals: [{ sourceUnitId: f.source.unitId, kg: '20' }],
+            scraps: [{ sourceUnitId: f.source.unitId, kg: '20' }],
+          }),
+        ),
+        'accepted',
+      );
       const before = await productionCounts(db);
       const facts = await mesFacts(db, f.orderId);
       assert.equal(facts.length, 4);
@@ -72,6 +117,7 @@ void test('processing passes original identity; actual WIP lineage and final kg 
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h);
       const f = await h.released(undefined, 'MES-PARTIAL-110', '110', '70');
       const actors = await Promise.all(
         mesAccounts.map((name) =>
@@ -87,6 +133,15 @@ void test('processing passes original identity; actual WIP lineage and final kg 
       completed(await run(0, { revision: 1 }), 'accepted');
       assert.equal((await productionCounts(db)).ledger, before);
       completed(
+        await h.run(
+          productionCommand('DispatchStationTask', f.operations[0]!.id, {
+            nextOperationId: f.operations[1]!.id,
+            expectedRouteVersion: 1,
+          }),
+        ),
+        'accepted',
+      );
+      completed(
         await run(1, {
           revision: 1,
           inputs: [{ unitId: f.source.unitId, kg: '70' }],
@@ -98,6 +153,15 @@ void test('processing passes original identity; actual WIP lineage and final kg 
         .unitId as string;
       assert.equal((await mesInventory(db, f.source.unitId))?.kg, '40');
       assert.equal((await mesInventory(db, wip))?.state, 'ISSUED_TO_PRODUCTION');
+      completed(
+        await h.run(
+          productionCommand('DispatchStationTask', f.operations[1]!.id, {
+            nextOperationId: f.operations[2]!.id,
+            expectedRouteVersion: 1,
+          }),
+        ),
+        'accepted',
+      );
       completed(
         await run(2, { revision: 1, inputs: [{ unitId: wip, kg: '70' }], output: { kg: '70' } }),
         'accepted',
@@ -119,6 +183,7 @@ void test('unexplained mass rejection is durable and payload/manager claims cann
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h);
       const f = await h.released(['PUNCH'], 'MES-INVALID-110', '110'),
         actor = await h.app.identity.context(
           h.people.tokens.get(mesAccounts[0])!,
@@ -179,6 +244,7 @@ void test('Coil to Sheet actual kg rejects fractions without rounding and normal
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h);
       const f = await h.released(['PUNCH'], 'MES-WHOLE-110', '110'),
         actor = await h.app.identity.context(
           h.people.tokens.get(mesAccounts[0])!,
@@ -198,17 +264,27 @@ void test('Coil to Sheet actual kg rejects fractions without rounding and normal
           output: { kg: '109.5' },
           remainder: [{ sourceUnitId: f.source.unitId, kg: '0.5' }],
         },
-        {
-          revision: 1,
-          inputs: [{ unitId: f.source.unitId, kg: '110' }],
-          output: { kg: '109.5' },
-          scrap: [{ sourceUnitId: f.source.unitId, kg: '0.5' }],
-        },
       ] as JsonObject[]) {
         const command = productionCommand('ConfirmStationInstruction', op, payload);
         completed(await h.run(command, actor), 'rejected', 'GUARD_INVARIANT');
         assert.equal(completed(await h.run(command, actor), 'rejected').replayed, true);
       }
+      // Operators cannot submit a scrap classification, even for fractional kg;
+      // the public payload guard rejects it before durable material validation.
+      assert.equal(
+        (
+          await h.run(
+            productionCommand('ConfirmStationInstruction', op, {
+              revision: 1,
+              inputs: [{ unitId: f.source.unitId, kg: '110' }],
+              output: { kg: '109.5' },
+              scrap: [{ sourceUnitId: f.source.unitId, kg: '0.5' }],
+            }),
+            actor,
+          )
+        ).status,
+        'admission-denied',
+      );
       assert.deepEqual(await mesFacts(db, f.orderId), []);
       completed(
         await h.run(
@@ -230,6 +306,7 @@ void test('draft revisions retain snapshots, release requires current instructio
   withDatabase(async (db) => {
     const h = await mesBrowserHarness(db);
     try {
+      await assignStations(db, h);
       const demand = await h.makeOrder([], { mode: 'MAKE', type: 'SHEET', kg: '110' }),
         orderId = randomUUID(),
         old = randomUUID(),
@@ -337,6 +414,7 @@ void test('draft revisions retain snapshots, release requires current instructio
         'accepted',
       );
       assert.equal((await productionCounts(db)).ledger, before);
+      await run('DispatchStationTask', first, { nextOperationId: last, expectedRouteVersion: 2 });
       completed(
         await h.run(
           productionCommand('ConfirmStationInstruction', last, {

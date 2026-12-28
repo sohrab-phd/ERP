@@ -295,7 +295,9 @@ export class InventoryPostingService {
       if (duplicate)
         reject(
           // DATA-TX-001 retains CONFLICT for a new-key duplicate production completion.
-          context.request.command !== 'CompleteProductionOperation' && duplicate.binding === binding
+          !['CompleteProductionOperation', 'ClassifyCoilConversion'].includes(
+            context.request.command,
+          ) && duplicate.binding === binding
             ? 'GUARD_IDEMPOTENT_DUP'
             : 'GUARD_CONFLICT',
           'Inventory source effect already posted',
@@ -307,7 +309,7 @@ export class InventoryPostingService {
       if (
         effect.type === 'STOCK_IN' &&
         effect.nextState !== undefined &&
-        context.request.command !== 'CompleteProductionOperation'
+        !['CompleteProductionOperation', 'ClassifyCoilConversion'].includes(context.request.command)
       )
         reject('GUARD_INVARIANT', 'Production output state requires its owner completion');
       if (!unit) {
@@ -330,7 +332,9 @@ export class InventoryPostingService {
           unit.state !== 'AVAILABLE' &&
           !(
             created &&
-            context.request.command === 'CompleteProductionOperation' &&
+            ['CompleteProductionOperation', 'ClassifyCoilConversion'].includes(
+              context.request.command,
+            ) &&
             ['ISSUED_TO_PRODUCTION', 'SCRAPPED'].includes(effect.nextState ?? '') &&
             unit.state === effect.nextState
           )
@@ -348,7 +352,11 @@ export class InventoryPostingService {
       } else if (effect.type === 'STOCK_OUT') {
         if (parsedStored(initial.reserved).compare(Kg.zero()) !== 0)
           reject('GUARD_CONFLICT', 'Active claim must be consumed or released before stock exit');
-        if (context.request.command === 'CompleteProductionOperation') {
+        if (
+          ['CompleteProductionOperation', 'ClassifyCoilConversion'].includes(
+            context.request.command,
+          )
+        ) {
           if (
             !['ISSUED_TO_PRODUCTION', 'PARTIALLY_CONSUMED'].includes(unit.state) ||
             effect.nextState === 'SHIPPED'

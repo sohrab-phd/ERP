@@ -34,6 +34,7 @@ const assets = new Map([
   ['/operator/production.js', ['production.js', 'text/javascript; charset=utf-8']],
   ['/operator/production-intent.js', ['production-intent.js', 'text/javascript; charset=utf-8']],
   ['/operator/execution.js', ['execution.js', 'text/javascript; charset=utf-8']],
+  ['/operator/coil-conversion.js', ['coil-conversion.js', 'text/javascript; charset=utf-8']],
   ['/operator/execution-command.js', ['execution-command.js', 'text/javascript; charset=utf-8']],
   ['/operator/station-execution.js', ['station-execution.js', 'text/javascript; charset=utf-8']],
   ['/operator/work-instruction.js', ['work-instruction.js', 'text/javascript; charset=utf-8']],
@@ -72,6 +73,7 @@ export function createBrowserHandler(
     shipping?: Handler;
     production?: Handler;
     execution?: Handler;
+    conversions?: Handler;
     genealogy?: Handler;
   },
 ) {
@@ -207,6 +209,9 @@ export function createBrowserHandler(
           '/production-execution/v1/activity/query',
           '/production-execution/v1/commands',
         ].includes(route);
+      const conversions =
+        handlers.conversions !== undefined &&
+        ['/production/conversions', '/production/conversions/commands'].includes(route);
       const production =
         handlers.production !== undefined &&
         [
@@ -235,6 +240,7 @@ export function createBrowserHandler(
         !shipping &&
         !production &&
         !execution &&
+        !conversions &&
         !genealogy
       ) {
         respond(response, 404, { error: 'not-found' });
@@ -271,9 +277,11 @@ export function createBrowserHandler(
                             ? handlers.shipping!
                             : execution
                               ? handlers.execution!
-                              : production
-                                ? handlers.production!
-                                : handlers.receiving
+                              : conversions
+                                ? handlers.conversions!
+                                : production
+                                  ? handlers.production!
+                                  : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

@@ -13,6 +13,18 @@ supersedes: null
 
 # Inventory Posting Kernel and Alternatives
 
+## UAT-16 internal conversion extension
+
+The Owner-approved [ADR-0021](../00-governance/adrs/ADR-0021-internal-coil-conversion.md)
+adds an Inventory-owned internal instruction for explicitly confirmed opened-coil
+remainders. It does not relax ordinary customer Production Order associations.
+Migration 0042 preserves historical facts, enforces opening custody, immutable
+individual measured sheets, per-coil sequence and deferred fact/Ledger mass
+reconciliation. ACT-IPS remains the only quantity poster. Instruction completion,
+consumption, sheet/residual/scrap stock, audit and durable outcome share one
+transaction. [UAT-16](../uat/UAT-16-COIL-TO-SHEET.md) owns actual verification and
+limits; this does not authorize corrections, new role grants or wider disclosure.
+
 Implementation note (2026-10-07): the Owner-authorized SLICE-IPS delivery selects
 the application-owned option already recorded by OQ-017. Physical quantity,
 locking and persistence decisions are in

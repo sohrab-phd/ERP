@@ -69,6 +69,7 @@ const files = [
   'uat15-atomicity',
   'uat15-batch-bound',
   'uat15-verification',
+  'uat16-coil-conversion',
   'production-mes-revocation',
   'production-parallel',
   'production-execution-reads',

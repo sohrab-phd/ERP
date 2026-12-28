@@ -114,7 +114,13 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     );
     await owner.query(`GRANT SELECT,INSERT ON identity.security_event TO ${quotedRole}`);
     await owner.query(
-      'TRUNCATE production.station_responsibility,production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
+      `GRANT SELECT,INSERT,UPDATE ON inventory.opened_coil,inventory.conversion_instruction TO ${quotedRole}`,
+    );
+    await owner.query(
+      `GRANT SELECT,INSERT ON inventory.conversion_fact,inventory.conversion_sheet TO ${quotedRole}`,
+    );
+    await owner.query(
+      'TRUNCATE inventory.conversion_sheet,inventory.conversion_fact,inventory.conversion_instruction,inventory.opened_coil,production.station_responsibility,production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
     );
     await owner.query(`GRANT USAGE ON SCHEMA production TO ${quotedRole}`);
     await owner.query(
@@ -189,10 +195,10 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       'TRUNCATE finance.invoice_evidence,sales.make_reference,sales.order_review,sales.sales_order,sales.fulfillment_assessment,sales.customer',
     );
     await owner.query(
-      'TRUNCATE inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',
+      'TRUNCATE inventory.conversion_sheet,inventory.conversion_fact,inventory.conversion_instruction,inventory.opened_coil,inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',
     );
     await owner.query(
-      'TRUNCATE production.station_catalog,production.station_responsibility,identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
+      'TRUNCATE inventory.conversion_sheet,inventory.conversion_fact,inventory.conversion_instruction,inventory.opened_coil,production.station_catalog,production.station_responsibility,identity.security_event,identity.session,identity.operator_station_grant,identity.role_grant,identity.account',
     );
     await owner.query('CREATE SCHEMA IF NOT EXISTS envelope_test');
     await owner.query(

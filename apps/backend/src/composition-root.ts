@@ -1,3 +1,6 @@
+import { InternalConversionService } from './modules/inventory/index.js';
+import { PostgresInternalConversionStore } from './infrastructure/postgresql/internal-conversion-store.js';
+import { createInternalConversionHandler } from './transport/internal-conversion-http.js';
 import { readAdministrationInvoices } from './infrastructure/postgresql/invoice-evidence-store.js';
 import {
   readAdministrationShipping,
@@ -380,24 +383,28 @@ export function compose(config: Readonly<Config>) {
         ? inventoryProduction.visibleForEffect(ctx, effect, unit)
         : inventoryShipping.visibleForEffect(ctx, effect, unit),
     authorize: (ctx) =>
-      ctx.request.command === 'CompleteProductionOperation'
-        ? productionCurrent(ctx)
-        : ctx.request.command === 'DispatchShipment'
-          ? shipCurrent(ctx)
-          : ctx.request.command === 'ActivateReservation'
-            ? Promise.resolve(
-                ctx.actor.temporary !== true &&
-                  (ctx.actor.actorRole === 'ACT-SALES'
-                    ? validUuid(ctx.actor.customerScope)
-                    : ctx.actor.actorRole === 'ACT-WH' && org(ctx.actor)) &&
-                  identity.isCurrent(ctx.actor, ctx.transaction),
-              )
-            : ['PostGoodsReceipt', 'ConfirmPurchaseReceiving'].includes(ctx.request.command)
-              ? canPost(ctx)
-              : ['GetInventoryUnit', 'GetLot'].includes(ctx.request.command)
-                ? canRead(ctx)
-                : Promise.resolve(false),
+      ctx.request.command === 'ClassifyCoilConversion'
+        ? internalConversions.allowed(ctx)
+        : ctx.request.command === 'CompleteProductionOperation'
+          ? productionCurrent(ctx)
+          : ctx.request.command === 'DispatchShipment'
+            ? shipCurrent(ctx)
+            : ctx.request.command === 'ActivateReservation'
+              ? Promise.resolve(
+                  ctx.actor.temporary !== true &&
+                    (ctx.actor.actorRole === 'ACT-SALES'
+                      ? validUuid(ctx.actor.customerScope)
+                      : ctx.actor.actorRole === 'ACT-WH' && org(ctx.actor)) &&
+                    identity.isCurrent(ctx.actor, ctx.transaction),
+                )
+              : ['PostGoodsReceipt', 'ConfirmPurchaseReceiving'].includes(ctx.request.command)
+                ? canPost(ctx)
+                : ['GetInventoryUnit', 'GetLot'].includes(ctx.request.command)
+                  ? canRead(ctx)
+                  : Promise.resolve(false),
     validate: (ctx, effect, unit) => {
+      if (ctx.request.command === 'ClassifyCoilConversion')
+        return internalConversions.validates(ctx, effect);
       if (ctx.request.command === 'CompleteProductionOperation')
         return inventoryProduction.validateEffect(ctx, effect, unit);
       if (ctx.request.command === 'DispatchShipment')
@@ -430,6 +437,61 @@ export function compose(config: Readonly<Config>) {
         ? canRead(ctx)
         : Promise.resolve(false),
   });
+  const internalConversions = new InternalConversionService(
+    new PostgresInternalConversionStore(inventoryStore, new PostgresInventoryProductionStore(), {
+      eligible: (ctx, id, operator) => productionStore.conversionEligible(ctx, id, operator),
+      order: async (ctx, id) => {
+        const order = await productionStore.order(ctx, id);
+        return !!order && ['RELEASED', 'IN_PROGRESS', 'PARTIALLY_COMPLETED'].includes(order.state);
+      },
+      stations: async (ctx) =>
+        (
+          await stationCatalog.list(
+            ctx.transaction,
+            ctx.actor.installationId,
+            ctx.actor.authorityScopeId,
+          )
+        )
+          .filter((s) => s.active)
+          .map((s) => ({ id: s.stationId, label: s.displayName })),
+      finish: (ctx, id) => new PostgresInventoryProductionStore().closeConvertedIssue(ctx, id),
+    }),
+    inventoryStore,
+    inventory,
+    (ctx) => identity.isCurrent(ctx.actor, ctx.transaction),
+  );
+  const internalConversionQuery = async (actor: ExecutionContext) => {
+    // Current Identity validation locks the session; use a read-only application
+    // operation in a normal transaction, as with other owner query ports.
+    const tx = await transactions.begin();
+    try {
+      const data = await internalConversions.query({
+        actor,
+        transaction: tx.context,
+        request: {
+          command: 'QueryCoilConversions',
+          contract_version: 1,
+          idempotency_key: randomUUID(),
+          target: { kind: 'query', id: randomUUID() },
+          payload: {},
+          preconditions: {},
+        },
+      });
+      await tx.commit();
+      await tx.release();
+      if (!(await identity.isCurrent(actor)))
+        throw new BusinessRejection({
+          family: 'GUARD_ACTOR',
+          message: 'Current identity required',
+        });
+      return data;
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    } finally {
+      await tx.release();
+    }
+  };
   const receivingReadAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
   const receivingStore = new PostgresReceivingStore();
   const receivingOriginStore = new PostgresInventoryInboundReceivingStore();
@@ -827,6 +889,7 @@ export function compose(config: Readonly<Config>) {
   }));
   const ports: ExecutionPorts = {
     registry: new CommandRegistry([
+      ...internalConversions.contracts(),
       receipts.contract(),
       receiving.contract(),
       ...purchases.contracts(),
@@ -842,6 +905,21 @@ export function compose(config: Readonly<Config>) {
     outcomes: new PostgresOutcomes(),
     audits: new PostgresAudit(),
     authorization: new IdentityAuthorization(identity, [
+      ...internalConversions.contracts().map((contract) => ({
+        command: contract.command,
+        version: 1,
+        roles:
+          contract.command === 'ReportCoilConversion' ? ['ACT-OP' as const] : ['ACT-PLAN' as const],
+        canTarget: (actor: ExecutionContext, request: CommandRequest) =>
+          Promise.resolve(
+            request.target.kind === 'inventory-conversion' &&
+              !actor.temporary &&
+              (request.command === 'ConfirmCoilOpening'
+                ? validUuid(actor.customerScope)
+                : actor.customerScope === undefined),
+          ),
+        canDisclose: () => Promise.resolve(true),
+      })),
       {
         command: 'ConfirmPurchaseReceiving',
         version: 1,
@@ -1247,6 +1325,7 @@ export function compose(config: Readonly<Config>) {
         ...(kind === 'RECEIPT' ? [] : await receivingOriginStore.traceSources(ctx, kind, id)),
       ],
     },
+    conversions: { facts: (ctx, id) => inventoryStore.traceConversions(ctx, id) },
     production: { facts: (ctx, kind, id) => productionStore.traceSources(ctx, kind, id) },
     shipping: { sources: (ctx, kind, id) => shippingStore.traceSources(ctx, kind, id) },
   });
@@ -2574,6 +2653,16 @@ export function compose(config: Readonly<Config>) {
       return data;
     },
   });
+  const conversionHandler = createInternalConversionHandler({
+    identity,
+    command,
+    query: internalConversionQuery,
+  });
+  const legacyProductionHandler = createProductionHandler({
+    identity,
+    command,
+    query: productionQuery,
+  });
   const server = createHttpHost({
     ...(config.browser
       ? {
@@ -2581,6 +2670,7 @@ export function compose(config: Readonly<Config>) {
             { ...config.browser, installationId: config.installationId },
             {
               identity: identityHandler,
+              conversions: conversionHandler,
               administration: administrationHandler,
               purchaseEvidence: purchaseHandler,
               invoiceEvidence: invoiceHandler,
@@ -2607,7 +2697,10 @@ export function compose(config: Readonly<Config>) {
       : {}),
     ping: () => pingDatabase(pool),
     identity: identityHandler,
-    production: createProductionHandler({ identity, command, query: productionQuery }),
+    production: async (req, res) => {
+      if (req.url?.startsWith('/production/conversions')) return conversionHandler(req, res);
+      return legacyProductionHandler(req, res);
+    },
     genealogy: createGenealogyHandler({ identity, query: genealogyQuery }),
     receipt: createReceiptHandler({ identity, command, query }),
     purchase: purchaseHandler,
@@ -2620,6 +2713,8 @@ export function compose(config: Readonly<Config>) {
   });
   return {
     server,
+    internalConversions,
+    internalConversionQuery,
     registry: ports.registry,
     production,
     productionQuery,

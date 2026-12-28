@@ -433,6 +433,15 @@ not authorize historical backfill, a new scrap module, valuation or sale. The
 identity of the factory order code remains unresolved under OQ-004. Implementation
 and its verification limitations are recorded in [UAT-15](../../uat/UAT-15-RESIDUAL-AND-SCRAP.md).
 
+## ADR-0021 — Internal opened-coil conversion
+
+The Owner authorizes the separate order-independent conversion transaction,
+explicit opening custody, individual measured sheets and forward migrations under
+[ADR-0021](../adrs/ADR-0021-internal-coil-conversion.md). Ordinary customer
+Production Orders remain customer-bound. No role grants, Warehouse disclosure
+expansion, historical opening inference or correction policy is authorized.
+Actual verification remains recorded in [UAT-16](../../uat/UAT-16-COIL-TO-SHEET.md).
+
 ## ADR-0020 — Atomic routed production
 
 [Engineering mechanism](../adrs/ADR-0020-atomic-routed-production.md) within actual APR-025 Owner policies: per-order immutable route, real ProductBatch/source identities, current authenticated disposition, private owner admissions and sole IPS atomic full/partial consumption/new output. Classified Scrap is included once in full actual consumed-input stock-out, with immutable source evidence; no double subtraction. Exact bounded lineage capacity, WIP restrictions and no-quantity finalization preserve accepted domain rules. Acceptance evidence: [actual delivery](../../12-implementation-planning/SLICE_MAKE_IMPLEMENTATION_STATUS.md); unrelated OQ branches remain open.
