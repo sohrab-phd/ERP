@@ -281,3 +281,51 @@ UAT-02 carry-forwards: investigate the unresolved catalogue pagination timeout i
 UAT-03 carry-forward: investigate the unresolved procurement browser timeout in UAT-23.
 
 UAT-04 carry-forward: assess trusted runtime database Balance DML privileges against the threat model and least privilege in UAT-23.
+
+## UAT-15 development deployment — 2026-12-27
+
+The accepted implementation was deployed to the local development instance with
+a readable pre-migration backup, migrations 0040–0041, 41 verified checksums,
+focused runtime privilege checks and HTTP readiness. Chromium opened the four
+requested role workspaces and the empty manager execution queue; optional demo
+provisioning passed in an isolated database. The Inventory workspace has no
+separate scrap presentation or SCRAPPED filter, so that requested presentation
+smoke remains open. See [deployment evidence and limits](UAT-15-RESIDUAL-AND-SCRAP.md#development-deployment--2026-12-27).
+Unrestricted UAT-15 remains **BLOCKED**; all earlier UAT limitations remain in
+force. No manual UAT restart, commit or push occurred.
+
+## Scrap Inventory workspace follow-up — 2026-12-28
+
+A separate read-only scrap view has been made available in development, with
+focused UI and isolated PostgreSQL/Chromium verification. It shows separately
+identified scrap and weights, with source tracing through the existing
+customer-scoped genealogy flow. Source, event date and order associations are not
+populated automatically in the list because the existing Inventory projection
+lacks them; this requested presentation remains incomplete. See the [follow-up
+and evidence](UAT-15-RESIDUAL-AND-SCRAP.md#scrap-inventory-workspace-follow-up--2026-12-28).
+Unrestricted UAT-15 remains **BLOCKED** and all prior limitations remain in force.
+
+## Scrap projection authorization blocker — follow-up
+
+The existing development scrap view remains available. Automatic source,
+registration-date and order-association enrichment is blocked by the approved
+organizational Warehouse Inventory disclosure whitelist; customer-scoped genealogy
+is a separate permission boundary. Independent source reviews and the proposed
+narrow reconciliation are recorded in the [UAT-15 assessment](UAT-15-RESIDUAL-AND-SCRAP.md#scrap-projection-authorization-assessment--follow-up).
+No new projection or cross-customer test was performed. Unrestricted UAT-15 and
+all prior limitations remain blocked or outstanding as previously recorded.
+
+## Owner scoped acceptance — UAT-15 scrap view
+
+The Owner accepts the implemented scrap Inventory view and its development
+deployment within the recorded verification scope. Unrestricted UAT-15 remains
+**BLOCKED**. Direct source-material references, registration dates and order
+associations remain outstanding; extending Warehouse disclosure requires an
+explicit authorization amendment. Factory business order-code identity and
+correction procedures for accepted reports and posted inventory remain unresolved.
+
+UAT-22 carries forward source-to-scrap traceability, multiple or missing source
+references and permitted order associations. UAT-23 carries forward the disclosure
+authorization decision, customer-scope isolation and negative-access verification.
+These carry-forwards and all prior limitations remain open. See the [acceptance
+record](UAT-15-RESIDUAL-AND-SCRAP.md#owner-scoped-acceptance--scrap-inventory-view).

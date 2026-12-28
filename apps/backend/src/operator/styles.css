@@ -1376,6 +1376,10 @@ footer {
 #inventory-panel .inventory-toolbar {
   justify-content: flex-start;
 }
+#inventory-panel .inventory-views button[aria-current='page'] {
+  background: var(--workspace-action);
+  color: var(--workspace-surface);
+}
 #inventory-panel .inventory-filter-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
 }

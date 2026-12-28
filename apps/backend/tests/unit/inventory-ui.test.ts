@@ -173,6 +173,7 @@ async function harness() {
     allowed: true,
     reply: { data: page() } as unknown,
     failure: undefined as Error | undefined,
+    trace: undefined as unknown,
   };
   const context = createContext({
     document: {
@@ -189,6 +190,9 @@ async function harness() {
     AbortController,
     root,
     canUse: () => state.allowed,
+    trace: (value: unknown) => {
+      state.trace = value;
+    },
     api: async (path: string, body: Record<string, unknown>, signal: AbortSignal) => {
       calls.push({ path, body, signal });
       if (state.failure) throw state.failure;
@@ -201,7 +205,7 @@ async function harness() {
   );
   new Script(
     source.replace(/^export /gmu, '') +
-      '\nglobalThis.inventory = createInventory({root,api,canUse});',
+      '\nglobalThis.inventory = createInventory({root,api,canUse,trace});',
   ).runInContext(context);
   const run = <T = unknown>(s: string): T => new Script(s).runInContext(context) as T;
   const element = (id: string) => {
@@ -233,6 +237,70 @@ void test('actual Inventory component discovers without UUID, renders exact quan
   h.element('inventory-previous').dispatch('click');
   await flush();
   assert.equal(h.calls[2]!.body.cursor, undefined);
+});
+
+void test('scrap view isolates discovery, exact weight, pagination and empty state from ordinary stock', async () => {
+  const h = await harness();
+  h.run('inventory.show()');
+  await flush();
+  h.state.reply = {
+    data: page(
+      [
+        {
+          ...unit,
+          state: 'SCRAPPED',
+          quantities: { onHandKg: '30', reservedKg: '0', unreservedKg: '30' },
+        },
+      ],
+      'scrap-next',
+    ),
+  };
+  h.element('inventory-view-scrap').dispatch('click');
+  await flush();
+  assert.equal((h.calls[1]!.body.filters as Record<string, string>).state, 'SCRAPPED');
+  assert.match(h.root.textContent, /۳۰/u);
+  assert.match(h.root.textContent, /شناسه فنی واحد/u);
+  assert.match(h.root.textContent, /قابل تخصیص نیست/u);
+  h.element('inventory-scrap-trace-' + unitId).dispatch('click');
+  assert.equal((h.state.trace as { direction: string }).direction, 'backward');
+  const kind = h.element('inventory-filter-kind');
+  kind.value = 'BEAM';
+  kind.dispatch('input');
+  h.element('inventory-filters').dispatch('submit');
+  await flush();
+  assert.equal((h.calls[2]!.body.filters as Record<string, string>).kind, 'BEAM');
+  assert.equal((h.calls[2]!.body.filters as Record<string, string>).state, 'SCRAPPED');
+  h.state.reply = { data: page([]) };
+  h.element('inventory-next').dispatch('click');
+  await flush();
+  assert.equal(h.calls[3]!.body.cursor, 'scrap-next');
+  assert.match(h.root.textContent, /ضایعاتی با این فیلتر پیدا نشد/u);
+  h.state.reply = { data: page() };
+  h.element('inventory-view-ordinary').dispatch('click');
+  await flush();
+  assert.equal(Object.keys(h.calls[4]!.body.filters as object).length, 0);
+  assert.equal(h.calls[4]!.body.cursor, undefined);
+  assert.match(h.root.textContent, /رزرو نشده به معنی مجوز/u);
+});
+
+void test('switching Inventory views preserves cursor and its bound page size', async () => {
+  const h = await harness();
+  h.state.reply = { data: page([unit], 'ordinary-next') };
+  h.run('inventory.show()');
+  await flush();
+  h.element('inventory-next').dispatch('click');
+  await flush();
+  h.element('inventory-view-scrap').dispatch('click');
+  await flush();
+  const size = h.element('inventory-page-size');
+  size.value = '10';
+  size.dispatch('change');
+  await flush();
+  h.element('inventory-view-ordinary').dispatch('click');
+  await flush();
+  const call = h.calls.at(-1)!;
+  assert.equal(call.body.limit, 25);
+  assert.equal(call.body.cursor, 'ordinary-next');
 });
 
 void test('actual component validates filters, keeps exact business text and never renders it as HTML', async () => {
@@ -409,4 +477,8 @@ void test('actual component cursor restart and read-limit errors never claim unc
   await flush();
   assert.match(h.root.textContent, /فیلتر این مشکل را حل نمی‌کند/u);
   assert.doesNotMatch(h.root.textContent, /نتیجهٔ عملیات ثبت ممکن است هنوز نامعلوم/u);
+  h.state.failure = Object.assign(new Error('forbidden'), { status: 403 });
+  h.element('inventory-refresh').dispatch('click');
+  await flush();
+  assert.match(h.root.textContent, /دسترسی به موجودی معتبر نیست/u);
 });

@@ -5,6 +5,7 @@ type State =
   | 'PACKED'
   | 'ISSUED_TO_PRODUCTION'
   | 'PARTIALLY_CONSUMED'
+  | 'SCRAPPED'
   | 'CONSUMED'
   | 'SHIPPED';
 interface UnitSummary {
@@ -40,7 +41,7 @@ interface Dependencies {
   api<T>(path: string, body: object, signal: AbortSignal): Promise<T>;
   canUse(): boolean;
   location?: { id: string; label: string };
-  trace?(seed: { kind: 'UNIT'; id: string; label?: string }): void;
+  trace?(seed: { kind: 'UNIT'; id: string; label?: string; direction?: 'backward' }): void;
 }
 export const inventoryStates: Readonly<Record<State, string>> = {
   AVAILABLE: 'آزاد',
@@ -48,6 +49,7 @@ export const inventoryStates: Readonly<Record<State, string>> = {
   PACKED: 'بسته‌بندی‌شده',
   ISSUED_TO_PRODUCTION: 'تحویل تولید',
   PARTIALLY_CONSUMED: 'بخشی مصرف‌شده',
+  SCRAPPED: 'ضایعات',
   CONSUMED: 'مصرف‌شده',
   SHIPPED: 'ارسال‌شده',
 };
@@ -140,12 +142,19 @@ export function createInventory(deps: Dependencies) {
   let generation = 0;
   let controller: AbortController | undefined;
   let active = false;
+  let stockView: 'ordinary' | 'scrap' = 'ordinary';
   let view: 'list' | 'detail' | 'lot' = 'list';
   let draft: Filters = {};
   let applied: Filters = {};
   let limit = 25;
   let pageIndex = 0;
   let cursors: (string | undefined)[] = [undefined];
+  const savedViews: Partial<
+    Record<
+      'ordinary' | 'scrap',
+      { applied: Filters; pageIndex: number; cursors: (string | undefined)[]; limit: number }
+    >
+  > = {};
   let nextCursor: string | null = null;
   let unitId = '';
   let detailReturn: 'list' | 'lot' = 'list';
@@ -229,7 +238,12 @@ export function createInventory(deps: Dependencies) {
           }).format(at),
       ),
       make('p', 'ممکن است موجودی پس از این زمان تغییر کرده باشد. هر صفحه مشاهدهٔ مستقل دارد.'),
-      make('p', 'رزرو نشده به معنی مجوز فروش، ارسال یا مصرف نیست.'),
+      make(
+        'p',
+        stockView === 'scrap'
+          ? 'ضایعات برای تخصیص، رزرو یا مصرف در تولید در دسترس نیستند.'
+          : 'رزرو نشده به معنی مجوز فروش، ارسال یا مصرف نیست.',
+      ),
     );
     result.append(container);
   }
@@ -241,13 +255,15 @@ export function createInventory(deps: Dependencies) {
     status.textContent =
       e.status === 404
         ? 'این مورد در دسترس نیست.'
-        : e.status === 400 && e.outcome?.error === 'invalid-cursor'
-          ? 'اعتبار صفحه پایان یافته است؛ جست‌وجو را از ابتدا اجرا کنید.'
-          : e.status === 400
-            ? 'فیلتر معتبر نیست؛ قالب و طول مقادیر را بررسی کنید.'
-            : e.status === 422
-              ? 'خواندن از حد مجاز عبور کرد. برای فهرست، فیلتر دقیق‌تری انتخاب کنید. اگر یک واحد از حد سابقه عبور کرده باشد، فیلتر این مشکل را حل نمی‌کند؛ با پشتیبانی پیگیری کنید.'
-              : 'اطلاعات تازه دریافت نشد. ارتباط را بررسی کنید و دوباره تلاش کنید.';
+        : e.status === 403
+          ? 'دسترسی به موجودی معتبر نیست؛ با مدیر سامانه پیگیری کنید.'
+          : e.status === 400 && e.outcome?.error === 'invalid-cursor'
+            ? 'اعتبار صفحه پایان یافته است؛ جست‌وجو را از ابتدا اجرا کنید.'
+            : e.status === 400
+              ? 'فیلتر معتبر نیست؛ قالب و طول مقادیر را بررسی کنید.'
+              : e.status === 422
+                ? 'خواندن از حد مجاز عبور کرد. برای فهرست، فیلتر دقیق‌تری انتخاب کنید. اگر یک واحد از حد سابقه عبور کرده باشد، فیلتر این مشکل را حل نمی‌کند؛ با پشتیبانی پیگیری کنید.'
+                : 'اطلاعات تازه دریافت نشد. ارتباط را بررسی کنید و دوباره تلاش کنید.';
     lastFailed = retry;
     result.replaceChildren();
     const restart = button(
@@ -385,6 +401,77 @@ export function createInventory(deps: Dependencies) {
     tableNode.append(head, body);
     result.append(tableNode);
   }
+  function scrapTable(items: UnitSummary[]) {
+    if (!result) return;
+    if (!items.length) {
+      result.append(
+        make('p', 'ضایعاتی با این فیلتر پیدا نشد. فیلتر را تغییر دهید یا دوباره جست‌وجو کنید.'),
+      );
+      return;
+    }
+    const tableNode = make('table');
+    tableNode.className = 'inventory-table';
+    tableNode.append(make('caption', 'واحدهای جداگانه ضایعات در این صفحه'));
+    const head = make('thead'),
+      header = make('tr'),
+      body = make('tbody');
+    for (const label of [
+      'شناسه فنی واحد',
+      'نوع ثبت‌شده',
+      'موجودی فعلی (کیلوگرم)',
+      'وضعیت',
+      'منشأ و سفارش',
+    ]) {
+      const th = make('th', label);
+      th.scope = 'col';
+      header.append(th);
+    }
+    head.append(header);
+    for (const unit of items) {
+      const row = make('tr');
+      cell(row, 'شناسه فنی واحد', isolated(unit.unitId, 'ltr'));
+      cell(row, 'نوع ثبت‌شده', isolated(unit.kind));
+      cell(
+        row,
+        'موجودی فعلی (کیلوگرم)',
+        isolated(formatInventoryKg(unit.quantities.onHandKg), 'ltr'),
+      );
+      cell(row, 'وضعیت', 'ضایعات؛ قابل تخصیص نیست');
+      const action = make('div');
+      action.append(
+        make(
+          'p',
+          'برای مشاهده منشأ، زمان ثبت و ارتباط سفارش، مشتری را انتخاب و ردیابی رو به عقب را اجرا کنید.',
+        ),
+      );
+      const detail = button(
+        'جزئیات وزن',
+        () => openUnit(unit.unitId, 'list'),
+        'inventory-scrap-detail-' + unit.unitId,
+      );
+      detail.setAttribute('aria-label', 'جزئیات وزن واحد ضایعات با شناسه فنی ' + unit.unitId);
+      action.append(detail);
+      if (deps.trace) {
+        const trace = button(
+          'ردیابی ضایعات',
+          () =>
+            deps.trace?.({
+              kind: 'UNIT',
+              id: unit.unitId,
+              label: 'واحد ضایعات',
+              direction: 'backward',
+            }),
+          'inventory-scrap-trace-' + unit.unitId,
+        );
+        trace.setAttribute('aria-label', 'ردیابی واحد ضایعات با شناسه فنی ' + unit.unitId);
+        action.append(trace);
+      } else action.append(make('p', 'ردیابی برای این حساب در دسترس نیست.'));
+      cell(row, 'منشأ و سفارش', action);
+      body.append(row);
+    }
+    tableNode.append(head, body);
+    result.append(tableNode);
+  }
   function paging(isLot: boolean) {
     if (!result) return;
     const navigation = make('nav');
@@ -428,7 +515,9 @@ export function createInventory(deps: Dependencies) {
     form.id = 'inventory-filters';
     form.noValidate = true;
     const fields = make('fieldset');
-    fields.append(make('legend', 'جست‌وجو و فیلتر دقیق موجودی'));
+    fields.append(
+      make('legend', stockView === 'scrap' ? 'جست‌وجوی ضایعات' : 'جست‌وجو و فیلتر دقیق موجودی'),
+    );
     const grid = make('div');
     grid.className = 'grid inventory-filter-grid';
     const advanced = make('details');
@@ -438,7 +527,9 @@ export function createInventory(deps: Dependencies) {
     advanced.append(advancedGrid);
     const fieldControls = new Map<Filter, HTMLInputElement | HTMLSelectElement>();
     const fieldErrors = new Map<Filter, HTMLElement>();
-    for (const key of Object.keys(filterNames) as Filter[]) {
+    for (const key of (stockView === 'scrap'
+      ? ['kind', 'unitId']
+      : Object.keys(filterNames)) as Filter[]) {
       const wrapper = make('div'),
         label = make('label', filterNames[key]);
       const control = key === 'state' || key === 'origin' ? make('select') : make('input');
@@ -485,7 +576,9 @@ export function createInventory(deps: Dependencies) {
     }
     const help = make(
       'p',
-      'کد و نوع عیناً مقایسه می‌شوند؛ فاصله، حروف و رقم‌ها تغییر نمی‌کنند. شناسه برای شروع لازم نیست.',
+      stockView === 'scrap'
+        ? 'نوع عیناً مقایسه می‌شود. شناسه فنی برای شروع لازم نیست.'
+        : 'کد و نوع عیناً مقایسه می‌شوند؛ فاصله، حروف و رقم‌ها تغییر نمی‌کنند. شناسه برای شروع لازم نیست.',
     );
     const summary = make('div');
     summary.id = 'inventory-filter-errors';
@@ -567,13 +660,53 @@ export function createInventory(deps: Dependencies) {
     // before rendering so an unsubmitted draft cannot describe different rows.
     draft = { ...applied };
     view = 'list';
-    const title = frame('موجودی فعلی');
+    const title = frame(stockView === 'scrap' ? 'موجودی ضایعات' : 'موجودی فعلی');
+    const navigation = make('nav');
+    navigation.className = 'actions inventory-views';
+    navigation.setAttribute('aria-label', 'نمای موجودی');
+    for (const [mode, label] of [
+      ['ordinary', 'موجودی فعلی'],
+      ['scrap', 'موجودی ضایعات'],
+    ] as const) {
+      const choice = button(
+        label,
+        () => {
+          if (stockView === mode) return;
+          savedViews[stockView] = {
+            applied: { ...applied },
+            pageIndex,
+            cursors: [...cursors],
+            limit,
+          };
+          stockView = mode;
+          const saved = savedViews[mode];
+          applied = { ...saved?.applied };
+          draft = { ...applied };
+          pageIndex = saved?.pageIndex ?? 0;
+          cursors = saved ? [...saved.cursors] : [undefined];
+          limit = saved?.limit ?? 25;
+          void loadList();
+        },
+        'inventory-view-' + mode,
+      );
+      if (stockView === mode) choice.setAttribute('aria-current', 'page');
+      else choice.className = 'secondary';
+      navigation.append(choice);
+    }
+    deps.root.insertBefore(navigation, status!);
+    if (stockView === 'scrap') {
+      const note = make(
+        'p',
+        'ضایعات جدا از موجودی قابل استفاده نگهداری می‌شوند و برای تخصیص یا رزرو در دسترس نیستند.',
+      );
+      deps.root.insertBefore(note, status!);
+    }
     filters();
     const cursor = cursors[pageIndex];
     await request<Page>(
       '/inventory/v1/units/query',
       {
-        filters: { ...applied },
+        filters: stockView === 'scrap' ? { ...applied, state: 'SCRAPPED' } : { ...applied },
         limit,
         ...(cursor ? { cursor } : {}),
       },
@@ -581,7 +714,8 @@ export function createInventory(deps: Dependencies) {
         result!.replaceChildren();
         nextCursor = page.nextCursor;
         fresh(page.freshness);
-        table(page.items, 'list');
+        if (stockView === 'scrap') scrapTable(page.items);
+        else table(page.items, 'list');
         paging(false);
         status!.textContent = page.items.length
           ? 'اطلاعات این صفحه دریافت شد.'
@@ -590,7 +724,10 @@ export function createInventory(deps: Dependencies) {
       () => void loadList(),
       () =>
         restoreUnit
-          ? (deps.root.querySelector<HTMLElement>('#inventory-unit-' + restoreUnit) ?? title)
+          ? (deps.root.querySelector<HTMLElement>(
+              (stockView === 'scrap' ? '#inventory-scrap-detail-' : '#inventory-unit-') +
+                restoreUnit,
+            ) ?? title)
           : title,
     );
   }
@@ -620,6 +757,26 @@ export function createInventory(deps: Dependencies) {
         const unit = data.unit;
         result!.replaceChildren();
         fresh(data.freshness);
+        if (stockView === 'scrap') {
+          if (
+            unit.state !== 'SCRAPPED' ||
+            unit.origin !== 'PRODUCTION' ||
+            unit.source.disposition !== 'SCRAP'
+          )
+            throw new Error('Invalid scrap origin');
+          const scrap = make('dl');
+          detailField(scrap, 'شناسه فنی واحد', unit.unitId, true);
+          detailField(scrap, 'وضعیت', 'ضایعات؛ قابل تخصیص نیست');
+          detailField(
+            scrap,
+            'وزن ثبت‌شده در تولید (کیلوگرم)',
+            formatInventoryKg(unit.source.initialKg!),
+          );
+          detailField(scrap, 'موجودی فعلی (کیلوگرم)', formatInventoryKg(unit.quantities.onHandKg));
+          result!.append(scrap);
+          status!.textContent = 'جزئیات ضایعات دریافت شد.';
+          return;
+        }
         result!.append(make('h3', 'موجودی جاری و وضعیت واحد'));
         if (deps.trace)
           result!.append(
@@ -761,6 +918,9 @@ export function createInventory(deps: Dependencies) {
     clear() {
       active = false;
       invalidate();
+      stockView = 'ordinary';
+      delete savedViews.ordinary;
+      delete savedViews.scrap;
       draft = {};
       applied = {};
       limit = 25;

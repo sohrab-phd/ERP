@@ -127,3 +127,150 @@ queue and historical Inventory regression corrections. **Unrestricted UAT-15: BL
 identity and an approved accepted-report/posted-stock correction procedure.
 No deployment, development reset, manual UAT restart or push occurred.
 All earlier UAT limitations remain in force.
+
+## Development deployment — 2026-12-27
+
+The Owner-authorized target was the checkout-specific development installation:
+configuration root matched this checkout, HTTP port 56310 and PostgreSQL port
+56449. The supported Stop completed, and the project cluster helper authenticated
+PostgreSQL 18.6 against its configured data directory and loopback port. A
+pre-migration custom-format [backup](../../artifacts/backups/uat15-pre-migration-2026-12-27T21-27-15.811Z.dump)
+was created (302,459 bytes); `pg_restore -l` and a full decode to `NUL` succeeded.
+It was not restored. No reset or data cleanup occurred.
+
+The supported development Start rebuilt the application and applied
+`0040_inventory_scrap.sql` and `0041_production_material_report.sql` with the
+normal migration and runtime-grant workflow. The migration runner verified all
+**41** committed checksums and reported no pending migrations. Before migration,
+production orders, operations, source facts, product batches, station events,
+Inventory production origins, units and ledger rows each numbered zero. Thus no
+historical manager approval or scrap inventory needed conversion or backfill;
+this check does not establish compatibility of arbitrary nonempty historical data.
+Other existing development records were retained.
+
+Focused privilege checks passed: runtime can SELECT/INSERT station events and
+production origins but cannot UPDATE them; it can SELECT/INSERT/UPDATE units and
+SELECT/INSERT ledger entries; it cannot SELECT the migration ledger or CREATE in
+production schema and has no superuser, createdb or createrole attribute. This is
+not a complete privilege audit. `/health/ready` returned HTTP 200 at
+`http://127.0.0.1:56310/`. Read-only Chromium opened administrator, Production
+Manager, operator and Inventory workspaces and the manager active execution queue.
+The queue was empty, so a pending classification was not exercised on this
+installation; reuse the earlier isolated UAT-15 classification browser evidence.
+The Inventory state selector has no `SCRAPPED` option and no separate scrap view
+was found in that screen. Backend separate discovery and segregation have prior
+isolated verification, but a usable separate scrap Inventory presentation was
+**not verified and is currently absent from that workspace**. This pre-existing
+accepted-implementation gap remains open; it was not treated as a deployment
+failure or silently expanded into a frontend redesign.
+
+The existing optional demo provisioning check passed on a fresh isolated
+PostgreSQL 18.6 cluster with all 41 migrations: invalid provisioning rolled back,
+initial and repeat provisioning succeeded without changing account/grant
+snapshots, and all 14 configured credentials matched their stored hashes. This
+used isolated synthetic data. No production write verification or manual UAT was
+performed on development; accepted UAT-15 isolated write evidence remains the
+basis for classification and stock behavior. The factory order-code and
+accepted-report/posted-stock correction decisions remain unresolved, all prior
+UAT limitations remain in force, and unrestricted UAT-15 remains **BLOCKED**.
+No commit or push was performed. Earlier statements in this report that no
+deployment occurred describe their historical checkpoints.
+
+## Scrap Inventory workspace follow-up — 2026-12-28
+
+A separate Persian RTL scrap view is available within Warehouse Inventory. It
+queries the existing `SCRAPPED` discovery state, keeping those units separate
+from ordinary stock, and provides exact-kind/technical-unit search, signed-cursor
+paging, loading, empty, retry and permission feedback. Each row explicitly labels
+its UUID as a **technical unit identifier**, not a factory or business code,
+and displays current ledger-backed weight and non-allocatable status. Its weight
+detail shows the original posted production weight separately. The existing
+customer-scoped backward genealogy action is available per unit. It requires the
+user to choose the correct authorized customer when that scope is not already
+selected. No total is inferred from a page, and no new role, stock writer, sale,
+valuation or order-number rule was introduced.
+
+**Remaining presentation limitation:** Inventory discovery does not return the
+source unit, customer, registration timestamp or order associations. Those fields
+are therefore not populated automatically in the scrap list. The authorized
+backward trace can show the source's intake code when one exists, the recorded
+scrap event time, and technical order associations after selection of the correct
+customer; it does not provide a confirmed factory order code. A produced source
+may itself lack a business code. Automatically presenting all requested fields
+would need an appropriately scoped projection and authorization review. Do not
+interpret this follow-up as completing that remaining requirement.
+
+Focused evidence: [isolated PostgreSQL 18.6 and Chromium log](../../artifacts/tests/man01-verification/1798447151201-browser/browser.log)
+covered eleven synthetic scrap units, empty and populated views, two real cursor
+pages, exact 30 kg posted detail, source-code trace, recorded event date and
+technical order association, Sales denial and exclusion from ordinary inventory.
+The [focused browser script](../../tools/test/uat15-scrap-inventory-chromium.mjs)
+uses the existing isolated harness. Eleven affected Inventory UI unit tests,
+TypeScript build and targeted ESLint passed. Independent review identified and
+confirmed fixes for trace direction, measured-versus-current weight, accessible
+row actions, per-view cursor/page-size state and return focus. This was not an
+exhaustive security or usability audit.
+
+The supported development launcher rebuilt and restarted the local instance; HTTP
+readiness and the empty Warehouse scrap view passed. On restart its PostgreSQL
+listener was absent and the recorded PID no longer existed; the stale process
+record was removed after matching the configured development data path and port.
+No database reset or operational fixture was used. The existing unrestricted
+UAT-15 block, unresolved factory order-code and post-posting correction decisions,
+and all prior UAT limitations remain. No manual UAT restart, commit or push occurred.
+
+## Scrap projection authorization assessment — follow-up
+
+The requested direct source, stock-registration date and order-association
+projection remains **blocked under the currently approved disclosure rules**.
+The [customer isolation policy](../06-security-rbac-audit/CUSTOMER_ISOLATION.md#p4a-inventory-only-organizational-warehouse-exception--apr-048)
+limits organizational Warehouse Inventory reads to the P4a whitelist and excludes
+production-order, operation and source-document access. The [approved Inventory
+contract](../12-implementation-planning/P4A_INVENTORY_READ_CONTRACT_DESIGN.md#exact-response-whitelist)
+sets an exact detail whitelist that omits these additional fields, including
+registration time. The later staff-only policy permits factory-wide activity for
+approved actions; it does not clearly amend this narrower exception. UAT-15's
+scrap-stock direction does not itself record such a disclosure amendment.
+
+Independent authorization and data-source reviews confirmed that the same live
+organizational Warehouse grant can technically obtain a customer-scoped genealogy
+context, but deriving that context automatically from an Inventory unit and
+returning trace data via the organizational Inventory exception would expand the
+approved disclosure boundary. Technical feasibility is not approval. No projection,
+role or access control was changed and no new isolation or browser test is claimed.
+The existing manual customer-scoped genealogy flow remains available. The previously
+implemented development scrap view was confirmed available: readiness HTTP 200 and
+an empty Warehouse scrap view passed; no operational test records were inserted.
+
+A potential narrowly bounded reconciliation would authorize a current personal
+organizational Warehouse user, for one selected scrap unit only, to read its
+actual registration time, verified source-material business references where
+available, and specifically named order-association fields. It would derive the
+customer from the verified unit, obtain the normal Identity-issued scoped context,
+use the customer-filtered bounded genealogy/source-owner ports, recheck both
+permissions before disclosure, reject mismatched or incomplete ancestry, and avoid
+per-row list expansion. This is a review proposal, **not an authorization**. The
+Owner would need to specify which order reference may be disclosed and how it is
+labeled; the Sales `SO-` reference is not assumed to be the unresolved factory
+order code. Missing source codes must remain explicitly unavailable. Once the
+boundary is resolved, isolated cross-customer, unauthorized, missing-data and
+Chromium checks remain required. Prior UAT limitations and unrestricted UAT-15's
+**BLOCKED** status remain unchanged; no reset, manual UAT restart, commit or push.
+
+## Owner scoped acceptance — scrap Inventory view
+
+The Owner accepts the implemented segregated scrap Inventory workspace and its
+successful development deployment within the documented verification scope. This
+acceptance does not resolve the direct presentation of source-material business
+references, registration dates or order associations. An explicit authorization
+amendment is required before extending Warehouse disclosure beyond the existing
+whitelist. Factory business order-code identity and authorized correction procedures
+for accepted reports and posted inventory remain unresolved. No policy, projection
+or business decision is changed by this acceptance.
+
+Carry source-to-scrap traceability, multiple/missing source references and permitted
+order associations into UAT-22. Carry the disclosure authorization decision,
+customer-scope isolation and negative-access verification into UAT-23. Neither
+carry-forward is closed. Prior verification and UAT limitations remain in force;
+unrestricted UAT-15 acceptance remains **BLOCKED**. References above to no commit
+or deployment describe the historical checkpoints at which they were recorded.
