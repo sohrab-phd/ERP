@@ -62,7 +62,8 @@ records; they are database adapter privileges, not operational role grants.
 The verified 0042 working copy used CRLF bytes; the staged and canonical checkout
 uses LF under the repository attributes. SQL content is unchanged, but migration
 checksums cover raw bytes, so the isolated verification did not exercise the exact
-LF checksum that a clean checkout will apply. Development has not applied 0042.
+LF checksum that a clean checkout will apply. Development had not applied 0042
+at that verification checkpoint; see the later deployment record below.
 
 Inventory discovery recognizes `INTERNAL_CONVERSION` using the existing source
 projection positions (family, measured initial kg, disposition and weight basis).
@@ -170,5 +171,65 @@ Factory order-code identity and authorized correction/withdrawal of accepted
 reports or posted inventory remain open. Internal UUIDs and Sales numbers are not
 relabeled as factory codes. UAT-06–08 and unrestricted UAT-09–15 limitations remain
 in force. Carry wider traceability to UAT-22 and security/isolation/performance to
-UAT-23 without closing outstanding requirements. No deployment, development reset,
-manual UAT restart, commit or push was performed.
+UAT-23 without closing outstanding requirements. At that checkpoint no deployment,
+development reset, manual UAT restart, commit or push had been performed.
+
+## Development deployment — 2026-12-28
+
+The Owner accepts the successful UAT-16 development deployment within the
+verification scope recorded here. This scoped acceptance does not resolve the
+remaining requirements or constitute unrestricted UAT-16 acceptance.
+
+The Owner authorized deployment to the checkout-specific development installation.
+Its configuration root matched this checkout, with PostgreSQL on loopback port
+56449 and HTTP on port 56310. The supported Stop completed. The cluster helper
+authenticated the configured data directory and PostgreSQL 18.6 identity. No reset,
+cleanup, historical opening backfill or fabricated inventory conversion was performed.
+
+The committed 0042 blob and launcher working file were byte-identical: 12,744 bytes,
+127 LF line endings, no CRLF, and SHA-256
+`3771c0ac9185faae6989bf3f6d87e1e41bdf9d6e5e87a3b05be17a5c8c183d2e`.
+Converting that LF file to CRLF and back reproduces the committed bytes; the
+reconstructed CRLF SHA-256 is
+`c4d9217d5e27946066d3bf4a70dbd7e1cc4e1e588b4906e625fa954d0fa9d4a8`.
+The earlier verification record states that its tested CRLF SQL content was
+unchanged. Its exact original CRLF bytes or hash were not found in retained evidence,
+so independent comparison to that original file is not claimed. The launcher reads
+the verified working file directly through the supported migration loader.
+
+An isolated PostgreSQL 18.6 run used the committed LF file through the normal
+provisioning/migration workflow: all 42 ledger checksums matched; failed provisioning
+rolled back, repeat provisioning succeeded and all 14 configured credentials matched
+their stored hashes. PostgreSQL startup inside the execution sandbox failed with
+Windows restricted-token error 87; the isolated check succeeded outside that sandbox.
+The prior UAT-16 write and Chromium suites were not repeated.
+
+Before development migration, the runner checked all 41 existing checksums and
+reported only 0042 pending. The custom-format [backup](../../artifacts/backups/uat16-pre-migration-2026-12-28T22-41-19.324Z.dump)
+is 304,928 bytes; `pg_restore -l` and full decoding succeeded. It was not restored.
+The normal migration and runtime-grant workflow applied 0042. A subsequent runner
+check found no pending migrations and verified **all 42 checksums** against the
+loaded files; the 0042 ledger checksum is the LF SHA-256 above. Existing development
+records were retained.
+
+Focused runtime privilege checks found SELECT/INSERT/UPDATE and no DELETE on
+`inventory.opened_coil` and `inventory.conversion_instruction`; SELECT/INSERT and
+no UPDATE/DELETE on `inventory.conversion_fact` and `inventory.conversion_sheet`.
+The runtime role cannot SELECT the migration ledger or CREATE in the Inventory
+schema and has no superuser, createdb or createrole attribute. This is not a full
+privilege audit. The [deployment verification script](../../artifacts/tests/uat16-deploy-local.mjs)
+contains the exact checks.
+
+The supported development launcher rebuilt and restarted the application at
+`http://127.0.0.1:56310/`; `/health/ready` returned HTTP 200. Headless Chromium
+opened the Production Manager and operator conversion workspaces and the Inventory
+and Sales workspaces using existing demo accounts. Four conversion HTTP responses
+were 200 and no browser runtime exception was observed. The [smoke script](../../artifacts/tests/uat16-deploy-browser.mjs)
+used no operational fixtures; availability on empty screens does not repeat the
+isolated write scenarios or prove arbitrary historical-data compatibility.
+
+Unrestricted UAT-16 acceptance remains **BLOCKED**. The previously documented
+baseline lint and module-boundary failures, unresolved factory order-code and
+correction decisions, UAT-06–15 carry-forwards and verification limitations remain
+open. Deployment is not manual factory UAT or unrestricted acceptance. No manual
+UAT restart or push occurred; the deployment evidence was subsequently committed.

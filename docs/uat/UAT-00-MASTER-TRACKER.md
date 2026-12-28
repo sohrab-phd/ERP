@@ -9,6 +9,12 @@ PostgreSQL and actual manager/operator Chromium verification. The five older
 production fixtures were corrected and passed. Full static gates retain the
 documented baseline lint/boundary failures; unrestricted acceptance remains blocked.
 See [UAT-16 delivery and evidence](UAT-16-COIL-TO-SHEET.md).
+The Owner accepts the successful UAT-16 development deployment within its recorded
+verification scope. The deployment applied 0042 after a readable backup;
+all 42 migration checksums, focused runtime privileges, HTTP readiness and manager,
+operator, Inventory and Sales workspace smoke checks passed. The original tested
+CRLF file was not retained for independent byte comparison; the committed LF bytes
+were verified and exercised in isolated PostgreSQL. See the [deployment record](UAT-16-COIL-TO-SHEET.md#development-deployment--2026-12-28).
 Prior UAT-06–08 and unrestricted UAT-09–15 limitations remain in force; carry
 broader traceability and security to UAT-22 and UAT-23.
 
