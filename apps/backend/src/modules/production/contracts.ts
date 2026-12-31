@@ -152,6 +152,23 @@ export interface ProductionFact {
   occurredAt?: string;
 }
 export interface ProductionStore {
+  fulfillmentDeclaration?(
+    ctx: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+  ): Promise<{ orderBinding: string; evidence: JsonObject } | undefined>;
+  fulfillmentOrders?(
+    ctx: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+  ): Promise<readonly ProductionOrder[]>;
+  saveFulfillmentDeclaration?(
+    ctx: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+    orderBinding: string,
+    evidence: JsonObject,
+  ): Promise<void>;
   validateActiveStations?(ctx: ProductionContext, stationIds: readonly string[]): Promise<boolean>;
   manageStationResponsibility?(ctx: ProductionContext): Promise<{
     assignmentId: string;

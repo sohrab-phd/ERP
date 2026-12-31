@@ -13,6 +13,31 @@ supersedes: null
 
 # Module Capability and Data-Ownership Matrix
 
+## UAT-17 Production fulfillment declaration
+
+The Owner authorizes Production to own immutable declarations of completion for
+selected Sales demand lines, bound to Sales demand and completed production
+evidence. Production creation/execution and declarations serialize at the
+Sales-order boundary. Final weighing reads the published declaration and physical
+product evidence without becoming an Inventory or Production writer. No reopening,
+commercial closure or shipping authority follows. Implementation and verification
+status are maintained in [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+
+Sales owns immutable per-line MAKE or STOCK assignments for newly assessed mixed
+orders. Each line has one method. Production and stock reservation consume the
+appropriate assignment, while final weighing requires both sets of owner evidence;
+mixed package preparation does not authorize shipment transitions.
+
+## UAT-17 final weighing (scoped Owner accepted)
+
+The Owner authorized a Sales-owned, independent final-weighing fact and bounded
+Warehouse command/projection, with an exact-customer Sales read. Existing Sales
+demand, Production output and Inventory/Shipping custody provide readiness
+evidence; they remain owned by their respective modules. The measurement does
+not post inventory, alter production facts or grant shipment/invoice authority.
+See [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md) for implemented scope, evidence and
+limitations. The Owner has accepted the verified scope; unrestricted UAT-17 remains blocked.
+
 ## P4a Inventory read ownership — APR-048
 
 [APR-048](../00-governance/approved-baselines/APR-048-p4a-inventory-visibility-implementation-authorization.md)

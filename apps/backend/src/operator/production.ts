@@ -37,6 +37,7 @@ export type PlanningCommand =
   | 'AuthorizeStationTaskResumption'
   | 'SetStationResponsibility'
   | 'EndStationResponsibility'
+  | 'DeclareProductionFulfillment'
   | 'RejectPlanningOrder'
   | 'ResolveSalesOrderReview';
 const commandTargets: Record<PlanningCommand, string> = {
@@ -56,6 +57,7 @@ const commandTargets: Record<PlanningCommand, string> = {
   EndStationResponsibility: 'station-assignment',
   RejectPlanningOrder: 'sales-order',
   ResolveSalesOrderReview: 'sales-order',
+  DeclareProductionFulfillment: 'sales-order',
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const keyUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -133,6 +135,23 @@ export function validProductionBody(serialized: string): boolean {
       );
     const ids = (...names: string[]) =>
       names.every((n) => typeof p[n] === 'string' && uuid.test(p[n]));
+    if (b.command === 'DeclareProductionFulfillment')
+      return (
+        fields(p, 'lines') &&
+        Array.isArray(p.lines) &&
+        p.lines.length >= 1 &&
+        p.lines.length <= 8 &&
+        p.lines.every(
+          (line: unknown) =>
+            object(line) &&
+            fields(line, 'evidenceBinding,itemId') &&
+            typeof line.itemId === 'string' &&
+            uuid.test(line.itemId) &&
+            typeof line.evidenceBinding === 'string' &&
+            /^[a-f0-9]{64}$/u.test(line.evidenceBinding),
+        ) &&
+        new Set(p.lines.map((line: { itemId: string }) => line.itemId)).size === p.lines.length
+      );
     if (b.command === 'DraftProductionOrder') {
       const { initialOnly, initialMaterial, initialMaterials, ...draft } = p;
       if (Object.hasOwn(p, 'initialOnly') && initialOnly !== true) return false;
@@ -498,6 +517,7 @@ const actionNames: Record<PlanningCommand, string> = {
   EndStationResponsibility: 'پایان مسئولیت ایستگاه',
   RejectPlanningOrder: 'رد سفارش',
   ResolveSalesOrderReview: 'ثبت نتیجه امکان‌سنجی فروش',
+  DeclareProductionFulfillment: 'اعلام تکمیل تولید',
 };
 export function planningActionLabel(body: string) {
   const { command } = JSON.parse(body) as { command: PlanningCommand };
@@ -1472,7 +1492,105 @@ export function createProduction(deps: ProductionDependencies) {
         demand.productionOrders?.filter((o) => o.itemId === item.id) ?? [],
       );
     }
+    if (demand.productionAuthorized !== false && !demand.planningRejection)
+      await fulfillmentActions(orderId);
     rejectionAction();
+  }
+  async function fulfillmentActions(orderId: string) {
+    const region = node('fieldset');
+    region.id = 'production-fulfillment';
+    region.append(node('legend', 'اعلام تکمیل تولید سفارش'));
+    demandRegion.append(region);
+    try {
+      const preview = await read<{
+        salesOrderId: string;
+        lines: {
+          itemId: string;
+          eligible: boolean;
+          declared: boolean;
+          reason?: 'DECLARED' | 'NO_ORDERS' | 'INCOMPLETE_WORK' | 'MATERIAL_UNRESOLVED';
+          evidenceBinding?: string;
+          orders: {
+            orderId: string;
+            state: string;
+            operationCount: number;
+            completedOperations: number;
+            finalProductFacts: number;
+            materialResolved: boolean;
+            finalOutputKg?: string;
+          }[];
+        }[];
+      }>('fulfillment/preview', { salesOrderId: orderId });
+      if (preview.data.salesOrderId !== orderId || !demand || demand.orderId !== orderId)
+        throw new Superseded();
+      const choices: { input: HTMLInputElement; itemId: string; evidenceBinding: string }[] = [];
+      for (const [index, item] of demand.items.entries()) {
+        const status = preview.data.lines.find((candidate) => candidate.itemId === item.id);
+        const card = node('div');
+        card.className = 'production-fulfillment-line';
+        card.append(node('strong', `قلم ${index + 1}: ${item.description || itemSummary(item)}`));
+        if (!status) card.append(node('p', 'وضعیت تکمیل این قلم در دسترس نیست.'));
+        else {
+          card.append(
+            node(
+              'p',
+              status.declared
+                ? 'تکمیل تولید این قلم قبلاً اعلام شده است.'
+                : status.eligible
+                  ? 'همهٔ کارهای مرتبط برای بررسی آماده است.'
+                  : status.reason === 'NO_ORDERS'
+                    ? 'برای این قلم دستور تولید ثبت نشده است.'
+                    : status.reason === 'MATERIAL_UNRESOLVED'
+                      ? 'تحویل یا گزارش مواد این قلم هنوز تعیین تکلیف نشده است.'
+                      : 'کار یا گزارش مرتبط هنوز تکمیل نشده است.',
+            ),
+          );
+          if (status.orders.length) {
+            const list = node('ul');
+            for (const order of status.orders)
+              list.append(
+                node(
+                  'li',
+                  `${stateNames[order.state] ?? 'وضعیت نامشخص'}؛ عملیات تکمیل‌شده: ${order.completedOperations} از ${order.operationCount}؛ رویداد محصول نهایی: ${order.finalProductFacts}؛ وزن ثبت‌شده محصول نهایی: ${order.finalOutputKg ?? 'ناموجود'} کیلوگرم؛ ${order.materialResolved ? 'در موارد بررسی‌شده، تخصیص باز یا امانت فعال یافت نشد' : 'وضعیت مواد نیازمند بررسی'}`,
+                ),
+              );
+            card.append(list);
+          } else card.append(node('p', 'دستور تولید مرتبط برای این قلم ثبت نشده است.'));
+          if (status.eligible && !status.declared && status.evidenceBinding) {
+            const label = node('label', 'انتخاب این قلم برای اعلام تکمیل'),
+              input = node('input');
+            input.type = 'checkbox';
+            label.prepend(input);
+            card.append(label);
+            choices.push({ input, itemId: item.id, evidenceBinding: status.evidenceBinding });
+          }
+        }
+        region.append(card);
+      }
+      if (!choices.length) return;
+      const batch = button('انتخاب همهٔ قلم‌های آماده', 'p5a-fulfillment-select-all', () => {
+        for (const choice of choices) choice.input.checked = true;
+      });
+      const submit = button(
+        'بررسی و اعلام تکمیل تولید',
+        'p5a-fulfillment-declare',
+        (trigger) => {
+          const lines = choices
+            .filter((choice) => choice.input.checked)
+            .map(({ itemId, evidenceBinding }) => ({ itemId, evidenceBinding }));
+          if (!lines.length) {
+            note('ابتدا دست‌کم یک قلم آماده را انتخاب کنید.', true);
+            return;
+          }
+          return prepare('DeclareProductionFulfillment', orderId, { lines }, trigger);
+        },
+        true,
+      );
+      region.append(batch, submit);
+    } catch (error) {
+      if (error instanceof Superseded) throw error;
+      region.append(node('p', 'وضعیت تکمیل تولید دریافت نشد؛ سفارش را تازه‌سازی کنید.'));
+    }
   }
   function productionForItem(
     orderId: string,
@@ -3474,6 +3592,7 @@ export function createProduction(deps: ProductionDependencies) {
         'AuthorizeStationTaskResumption',
         'ResolveSalesOrderReview',
         'RejectPlanningOrder',
+        'DeclareProductionFulfillment',
       ].includes(command)
     )
       return sendCommand(body);
@@ -3538,6 +3657,23 @@ export function createProduction(deps: ProductionDependencies) {
         node('p', salesReviewDecisions[payload.decision as keyof typeof salesReviewDecisions]),
         node('p', String(payload.reason)),
       );
+    if (command === 'DeclareProductionFulfillment') {
+      confirmRegion.append(
+        node(
+          'p',
+          'تکمیل تولید قلم‌های انتخاب‌شده ثبت می‌شود. تا تعیین روش بازگشایی، تولید جدید برای این قلم‌ها مجاز نیست.',
+        ),
+      );
+      const selectedLines = payload.lines as { itemId: string }[];
+      const list = node('ul');
+      for (const selected of selectedLines) {
+        const index = demand?.items.findIndex((item) => item.id === selected.itemId) ?? -1;
+        const item = index >= 0 ? demand?.items[index] : undefined;
+        if (item)
+          list.append(node('li', `قلم ${index + 1}: ${item.description || itemSummary(item)}`));
+      }
+      confirmRegion.append(list);
+    }
     if (command === 'SetStationInstruction') {
       const instruction = payload.instruction as StationInstruction;
       confirmRegion.append(
@@ -3682,12 +3818,18 @@ export function createProduction(deps: ProductionDependencies) {
       );
       return;
     }
-    if (b.command === 'ResolveSalesOrderReview' || b.command === 'RejectPlanningOrder') {
+    if (
+      b.command === 'ResolveSalesOrderReview' ||
+      b.command === 'RejectPlanningOrder' ||
+      b.command === 'DeclareProductionFulfillment'
+    ) {
       await selectDemand(b.target.id);
       note(
-        b.command === 'RejectPlanningOrder'
-          ? 'سفارش رد شد؛ دلیل برای فروش قابل مشاهده است.'
-          : 'نتیجهٔ بررسی فروش ثبت شد.',
+        b.command === 'DeclareProductionFulfillment'
+          ? 'تکمیل تولید قلم‌های انتخاب‌شده ثبت شد.'
+          : b.command === 'RejectPlanningOrder'
+            ? 'سفارش رد شد؛ دلیل برای فروش قابل مشاهده است.'
+            : 'نتیجهٔ بررسی فروش ثبت شد.',
       );
       return;
     }

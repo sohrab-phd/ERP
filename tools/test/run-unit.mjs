@@ -21,6 +21,7 @@ const files = [
   'apps/backend/dist/tests/unit/inventory-boundaries.test.js',
   'apps/backend/dist/tests/unit/inventory-discovery.test.js',
   'apps/backend/dist/tests/unit/inventory-ui.test.js',
+  'apps/backend/dist/tests/unit/final-weighing-ui.test.js',
   'apps/backend/dist/tests/unit/receipt.test.js',
   'apps/backend/dist/tests/unit/purchase.test.js',
   'apps/backend/dist/tests/unit/purchase-evidence-intent.test.js',
@@ -59,6 +60,7 @@ const files = [
   'apps/backend/dist/tests/unit/genealogy-browser-http.test.js',
   'apps/backend/dist/tests/unit/genealogy-ui.test.js',
   'tools/test/migration-guard.test.mjs',
+  'tools/test/boundary-historical-loader.test.mjs',
   'tools/test/uat02-stations.test.mjs',
 ];
 for (const f of files) if (!existsSync(f)) throw new Error('Missing compiled test: ' + f);

@@ -132,3 +132,75 @@ export class PostgresReservationRequestStore implements ReservationRequestStore 
     );
   }
 }
+
+import type { FinalWeighingContext } from '../../modules/sales/index.js';
+import type {
+  FinalWeighingOrder as Order,
+  FinalWeighingUnit as Unit,
+} from '../../modules/sales/index.js';
+const finalWeighingScope = (ctx: FinalWeighingContext) => [
+  ctx.actor.installationId,
+  ctx.actor.authorityScopeId,
+];
+const whole = (value: string | null): bigint | undefined => {
+  if (value === null || !/^\d+(?:\.0+)?$/u.test(value)) return;
+  return BigInt(value.split('.')[0]!);
+};
+/** Inventory-owned availability and exact claim check. */
+export class FinalWeighingInventoryRead {
+  async verify(
+    ctx: FinalWeighingContext,
+    order: Order,
+    units: Unit[],
+    lock: boolean,
+  ): Promise<boolean> {
+    const ids = units.map((x) => x.unitId);
+    if (
+      !ids.length ||
+      new Set(ids).size !== ids.length ||
+      units.some((x) => !/^\d+$/.test(x.kg) || BigInt(x.kg) <= 0n)
+    )
+      return false;
+    const rows = (
+      await transactionClient(ctx.transaction).query<{
+        unitId: string;
+        state: string;
+        onHand: string;
+        reserved: string;
+        reservationId: string | null;
+        orderId: string | null;
+        itemId: string | null;
+        customerId: string | null;
+        claimKg: string | null;
+        unitCustomer: string;
+      }>(
+        `SELECT u.unit_id AS "unitId",u.state,u.customer_scope AS "unitCustomer",b.on_hand::text AS "onHand",b.reserved::text AS reserved,r.reservation_id AS "reservationId",q.order_id AS "orderId",q.item_id AS "itemId",q.customer_id AS "customerId",r.kg::text AS "claimKg" FROM inventory.unit u JOIN inventory.balance b USING(installation_id,authority_scope,unit_id) LEFT JOIN inventory.reservation r ON (r.installation_id,r.authority_scope,r.unit_id)=(u.installation_id,u.authority_scope,u.unit_id) AND r.state='ACTIVE' LEFT JOIN inventory.reservation_request q ON (q.installation_id,q.authority_scope,q.reservation_id)=(r.installation_id,r.authority_scope,r.reservation_id) AND q.state='ACTIVE' WHERE u.installation_id=$1 AND u.authority_scope=$2 AND u.unit_id=ANY($3::uuid[]) ORDER BY u.unit_id ${lock ? 'FOR SHARE OF u,b' : ''}`,
+        [...finalWeighingScope(ctx), ids],
+      )
+    ).rows;
+    return units.every((unit) => {
+      const row = rows.find((x) => x.unitId === unit.unitId);
+      if (!row || whole(row.onHand) !== BigInt(unit.kg)) return false;
+      if (
+        order.mode === 'MAKE' ||
+        (order.mode === 'MIXED' &&
+          order.lineMethods?.some((line) => line.itemId === unit.itemId && line.method === 'MAKE'))
+      )
+        return (
+          row.state === 'AVAILABLE' &&
+          row.unitCustomer === order.customerId &&
+          whole(row.reserved) === 0n
+        );
+      return (
+        row.state === 'PACKED' &&
+        row.reservationId === unit.reservationId &&
+        row.orderId === order.orderId &&
+        row.itemId === unit.itemId &&
+        row.customerId === order.customerId &&
+        (row.unitCustomer === '' || row.unitCustomer === order.customerId) &&
+        whole(row.claimKg) === BigInt(unit.kg) &&
+        whole(row.reserved) === BigInt(unit.kg)
+      );
+    });
+  }
+}

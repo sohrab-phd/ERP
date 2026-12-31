@@ -263,6 +263,7 @@ void test('Sales registers bounded non-monetary commands for fulfillment and dec
       'DraftFulfillmentAssessment',
       'RecordFulfillmentStock',
       'RecordFulfillmentMake',
+      'RecordFulfillmentMixed',
       'ConfirmSalesOrder',
       'DeclineSalesOrder',
       'ReferSalesOrder',

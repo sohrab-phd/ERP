@@ -37,8 +37,9 @@ export async function mesBrowserHarness(db: DatabaseFixture) {
     sourceCode = 'MES-COIL-500',
     sourceKg = '500',
     plannedKg = '110',
+    demandKg = '110',
   ) {
-    const demand = await h.makeOrder([], { mode: 'MAKE', type: 'SHEET', kg: '110' });
+    const demand = await h.makeOrder([], { mode: 'MAKE', type: 'SHEET', kg: demandKg });
     const orderId = randomUUID();
     const operations = stations.map((station) => ({ id: randomUUID(), station }));
     const source = await h.legacy(sourceKg, sourceCode);

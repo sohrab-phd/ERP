@@ -13,6 +13,41 @@ supersedes: null
 
 # Decision Register
 
+## UAT-17 — Mixed line supply clarification
+
+The Owner clarified that each Sales line uses one supply method, either stock
+or production. Mixed orders therefore require explicit per-line supply evidence;
+the system must not infer or distribute it from weights. Existing confirmed
+assessments are not silently rewritten. Implementation and verification status
+are maintained in [UAT-17](../../uat/UAT-17-FINAL-WEIGHING.md).
+
+## UAT-17 — Production fulfillment declaration
+
+The Owner authorizes a Production Manager to declare selected production-backed
+Sales lines fulfilled after all related routes, branches, tasks and required
+material postings are complete. The declaration is attributable, immutable and
+bound to the actual demand and production evidence. Subsequent production for a
+declared line is denied until a separately authorized reopening procedure exists.
+Completion is not inferred from weight or one completed Production Order. The
+Owner also authorizes independently measured line weights, without deriving them
+from an aggregate. Mixed-order weighing requires every line's applicable readiness;
+its availability depends on an authoritative per-line supply source. Shipping,
+invoice, reopening and post-weighing correction decisions remain separate.
+Implementation and verification status are in [UAT-17](../../uat/UAT-17-FINAL-WEIGHING.md).
+
+## UAT-17 — Bounded final weighing authorization
+
+The Owner authorizes complete-order manual final weighing, a forward schema and
+the narrow Warehouse Manager disclosure and command exception. Actual net whole
+kg is a separate commercial fact; it does not change stock, classify scrap,
+authorize shipment or create an invoice. Production and stock eligibility must
+be demonstrated by existing physical readiness facts, not reservation alone.
+Only independently measured line weights may be recorded. An aggregate scale
+reading is never distributed across lines. An exact-scope Sales read is authorized;
+Shipping permissions, partial shipments, corrections and reweighing remain outside
+this decision. See [UAT-17](../../uat/UAT-17-FINAL-WEIGHING.md) for actual status
+and evidence; this authorization is not acceptance.
+
 ## UAT-13 — Scoped angle-cutting assessment
 
 The Owner accepts the [UAT-13 assessment](../../uat/UAT-13-ANGLE-CUTTING.md)

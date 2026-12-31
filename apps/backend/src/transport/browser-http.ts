@@ -24,6 +24,7 @@ const assets = new Map([
   ['/operator/jalali-profile.js', ['jalali-profile.js', 'text/javascript; charset=utf-8']],
   ['/operator/jalali-picker.css', ['jalali-picker.css', 'text/css; charset=utf-8']],
   ['/operator/inventory.js', ['inventory.js', 'text/javascript; charset=utf-8']],
+  ['/operator/final-weighing.js', ['final-weighing.js', 'text/javascript; charset=utf-8']],
   ['/operator/genealogy.js', ['genealogy.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales.js', ['sales.js', 'text/javascript; charset=utf-8']],
   ['/operator/sales-intent.js', ['sales-intent.js', 'text/javascript; charset=utf-8']],
@@ -68,6 +69,7 @@ export function createBrowserHandler(
     inbound: Handler;
     receiving: Handler;
     inventory?: Handler;
+    finalWeighing?: Handler;
     sales?: Handler;
     reservations?: Handler;
     shipping?: Handler;
@@ -165,6 +167,11 @@ export function createBrowserHandler(
           '/inventory/v1/units/detail',
           '/inventory/v1/lots/units/query',
         ].includes(route);
+      const finalWeighing =
+        handlers.finalWeighing !== undefined &&
+        ['/weighing/v1/orders/query', '/weighing/v1/commands', '/weighing/v1/sales/read'].includes(
+          route,
+        );
       const sales =
         handlers.sales !== undefined &&
         [
@@ -225,6 +232,7 @@ export function createBrowserHandler(
           '/production/v1/orders/query',
           '/production/v1/orders/detail',
           '/production/v1/materials/query',
+          '/production/v1/fulfillment/preview',
           '/production/v1/commands',
         ].includes(route);
       if (
@@ -235,6 +243,7 @@ export function createBrowserHandler(
         !inbound &&
         !receiving &&
         !inventory &&
+        !finalWeighing &&
         !sales &&
         !reservations &&
         !shipping &&
@@ -269,19 +278,21 @@ export function createBrowserHandler(
                     ? handlers.inbound
                     : inventory
                       ? handlers.inventory!
-                      : sales
-                        ? handlers.sales!
-                        : reservations
-                          ? handlers.reservations!
-                          : shipping
-                            ? handlers.shipping!
-                            : execution
-                              ? handlers.execution!
-                              : conversions
-                                ? handlers.conversions!
-                                : production
-                                  ? handlers.production!
-                                  : handlers.receiving
+                      : finalWeighing
+                        ? handlers.finalWeighing!
+                        : sales
+                          ? handlers.sales!
+                          : reservations
+                            ? handlers.reservations!
+                            : shipping
+                              ? handlers.shipping!
+                              : execution
+                                ? handlers.execution!
+                                : conversions
+                                  ? handlers.conversions!
+                                  : production
+                                    ? handlers.production!
+                                    : handlers.receiving
       )(request, response);
     } catch (error) {
       if (!response.headersSent) response.setHeader('connection', 'close');

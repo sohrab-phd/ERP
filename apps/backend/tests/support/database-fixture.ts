@@ -123,6 +123,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       'TRUNCATE inventory.conversion_sheet,inventory.conversion_fact,inventory.conversion_instruction,inventory.opened_coil,production.station_responsibility,production.task_dispatch,production.station_event,production.station_instruction,production.product_batch,production.source_fact,production.route_snapshot,production.operation,production.allocation,production.production_order,inventory.production_origin,inventory.production_issue',
     );
     await owner.query(`GRANT USAGE ON SCHEMA production TO ${quotedRole}`);
+    await owner.query(`GRANT SELECT,INSERT ON production.fulfillment_declaration TO ${quotedRole}`);
     await owner.query(
       `GRANT SELECT,INSERT ON production.task_dispatch,production.station_instruction,production.station_event TO ${quotedRole}`,
     );
@@ -159,6 +160,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
       `GRANT SELECT,INSERT,UPDATE ON sales.sales_order,sales.fulfillment_assessment TO ${quotedRole}`,
     );
     await owner.query(`GRANT SELECT,INSERT ON sales.order_review TO ${quotedRole}`);
+    await owner.query(`GRANT SELECT,INSERT ON sales.final_weighing TO ${quotedRole}`);
     await owner.query(
       `GRANT UPDATE(decision,decision_reason,decided_at) ON sales.order_review TO ${quotedRole}`,
     );
@@ -192,7 +194,7 @@ export async function withDatabase<T>(body: (fixture: DatabaseFixture) => Promis
     );
     await owner.query('TRUNCATE inventory.reservation_request');
     await owner.query(
-      'TRUNCATE finance.invoice_evidence,sales.make_reference,sales.order_review,sales.sales_order,sales.fulfillment_assessment,sales.customer',
+      'TRUNCATE finance.invoice_evidence,production.fulfillment_declaration,sales.final_weighing,sales.make_reference,sales.order_review,sales.sales_order,sales.fulfillment_assessment,sales.customer',
     );
     await owner.query(
       'TRUNCATE inventory.conversion_sheet,inventory.conversion_fact,inventory.conversion_instruction,inventory.opened_coil,inventory.inbound_unit_origin,procurement.inbound_physical_code_claim,procurement.inbound_received_unit,procurement.inbound_waybill,procurement.inbound_warehouse_receipt,procurement.inbound_arrival,inventory.production_origin,inventory.production_issue,production.source_fact,inventory.reservation_request,inventory.material_lot,procurement.goods_receipt,inventory.ledger,inventory.balance,inventory.reservation,inventory.unit',

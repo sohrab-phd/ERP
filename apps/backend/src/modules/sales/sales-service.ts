@@ -60,6 +60,7 @@ const commands = [
   'DraftFulfillmentAssessment',
   'RecordFulfillmentStock',
   'RecordFulfillmentMake',
+  'RecordFulfillmentMixed',
   'ConfirmSalesOrder',
   'DeclineSalesOrder',
   'ReferSalesOrder',
@@ -418,6 +419,19 @@ export class SalesService {
         },
       },
       RecordFulfillmentMake: { candidates: makeCandidates },
+      RecordFulfillmentMixed: {
+        lineMethods: {
+          type: 'array',
+          element: { type: 'object', fields: { itemId: scalar, method: scalar } },
+        },
+        selections: {
+          type: 'array',
+          element: {
+            type: 'object',
+            fields: { itemId: scalar, unitIds: { type: 'array', element: scalar } },
+          },
+        },
+      },
       ConfirmSalesOrder: { assessmentId: scalar },
       DeclineSalesOrder: { reason: scalar },
       RejectPlanningOrder: { reason: scalar },
@@ -485,7 +499,8 @@ export class SalesService {
         ? 'sales-customer'
         : admitted.command === 'DraftFulfillmentAssessment' ||
             admitted.command === 'RecordFulfillmentStock' ||
-            admitted.command === 'RecordFulfillmentMake'
+            admitted.command === 'RecordFulfillmentMake' ||
+            admitted.command === 'RecordFulfillmentMixed'
           ? 'fulfillment-assessment'
           : 'sales-order';
     if (
@@ -523,6 +538,8 @@ export class SalesService {
         return this.recordStock(context);
       case 'RecordFulfillmentMake':
         return this.recordMake(context);
+      case 'RecordFulfillmentMixed':
+        return this.recordMixed(context);
       case 'ConfirmSalesOrder':
         return this.confirm(context);
       case 'DeclineSalesOrder':
@@ -1277,6 +1294,83 @@ export class SalesService {
     }
     return Object.freeze(stock.sort((a, b) => a.unitId.localeCompare(b.unitId)));
   }
+  private async recordMixed(context: SalesContext): Promise<CommandDecision> {
+    names(context.request.payload, ['lineMethods', 'selections']);
+    const raw = context.request.payload.lineMethods;
+    if (!Array.isArray(raw) || raw.length < 2 || raw.length > 8)
+      reject('GUARD_INVARIANT', 'Each mixed order line needs one supply method');
+    const methods: { itemId: string; method: 'MAKE' | 'STOCK' }[] = [];
+    for (const value of raw as readonly JsonValue[]) {
+      if (!isJsonObject(value)) reject('GUARD_INVARIANT', 'Invalid mixed supply line');
+      names(value, ['itemId', 'method']);
+      if (!validUuid(value.itemId) || (value.method !== 'MAKE' && value.method !== 'STOCK'))
+        reject('GUARD_INVARIANT', 'Invalid mixed supply line');
+      methods.push({ itemId: value.itemId, method: value.method });
+    }
+    if (
+      new Set(methods.map((value) => value.itemId)).size !== methods.length ||
+      !methods.some((value) => value.method === 'MAKE') ||
+      !methods.some((value) => value.method === 'STOCK')
+    )
+      reject('GUARD_INVARIANT', 'Mixed supply needs distinct MAKE and STOCK lines');
+    methods.sort((a, b) => a.itemId.localeCompare(b.itemId));
+    const selections = parseStockSelections({
+      selections: context.request.payload.selections ?? null,
+    });
+    const initial = await this.requireAssessment(context, context.request.target.id);
+    await this.store.lockOrder(context, initial.orderId);
+    await this.store.lockAssessment(context, initial.id);
+    await this.authorize(context, initial.customerId);
+    const assessment = await this.requireAssessment(context, initial.id);
+    const order = await this.requireOrder(context, assessment.orderId);
+    if (
+      assessment.state !== 'DRAFT' ||
+      !['DRAFT', 'SUBMITTED'].includes(order.state) ||
+      assessment.orderBinding !== order.binding
+    )
+      reject('GUARD_STATE', 'Assessment cannot be recorded');
+    if (
+      methods.length !== order.items.length ||
+      methods.some((method) => !order.items.some((item) => item.id === method.itemId))
+    )
+      reject('GUARD_INVARIANT', 'Mixed supply must cover every order line');
+    const stockIds = new Set(
+      methods.filter((method) => method.method === 'STOCK').map((method) => method.itemId),
+    );
+    const items = order.items.filter((item) => stockIds.has(item.id));
+    const stock = await this.stockEvidence(context, { ...order, items }, selections);
+    if (!this.store.recordMixedAssessment) throw new TechnicalError('incompatible');
+    await this.authorize(context, order.customerId);
+    const recorded = await this.store.recordMixedAssessment(
+      context,
+      assessment.id,
+      methods,
+      selections,
+      stock,
+    );
+    if (
+      !recorded ||
+      recorded.state !== 'RECORDED' ||
+      recorded.mode !== 'MIXED' ||
+      !validTime(recorded.observedAt)
+    )
+      throw new TechnicalError('incompatible');
+    return {
+      outcome: 'accepted',
+      factIdentity: assessment.id,
+      sourceState: 'DRAFT',
+      targetState: 'RECORDED',
+      event: 'FulfillmentMixedRecorded',
+      data: {
+        assessmentId: assessment.id,
+        orderId: order.id,
+        customerId: order.customerId,
+        state: 'RECORDED',
+        mode: 'MIXED',
+        observedAt: recorded.observedAt!,
+      },
+    };
+  }
   private async recordStock(context: SalesContext): Promise<CommandDecision> {
     const selections = parseStockSelections(context.request.payload);
     const id = context.request.target.id;
@@ -1407,7 +1501,29 @@ export class SalesService {
       reject('GUARD_STATE', 'Matching recorded assessment required');
     if ((assessment.mode ?? 'STOCK') === 'STOCK')
       await this.stockEvidence(context, order, assessment.selections!);
-    else if (assessment.makeCandidates?.length) {
+    else if (assessment.mode === 'MIXED') {
+      if (
+        !assessment.lineMethods ||
+        !assessment.selections ||
+        !assessment.stock ||
+        assessment.lineMethods.length !== order.items.length ||
+        new Set(assessment.lineMethods.map((line) => line.itemId)).size !== order.items.length ||
+        order.items.some(
+          (item) => !assessment.lineMethods!.some((line) => line.itemId === item.id),
+        ) ||
+        !assessment.lineMethods.some((line) => line.method === 'MAKE') ||
+        !assessment.lineMethods.some((line) => line.method === 'STOCK')
+      )
+        reject('GUARD_STATE', 'Matching mixed assessment required');
+      const stockIds = new Set(
+        assessment.lineMethods.filter((line) => line.method === 'STOCK').map((line) => line.itemId),
+      );
+      await this.stockEvidence(
+        context,
+        { ...order, items: order.items.filter((item) => stockIds.has(item.id)) },
+        assessment.selections,
+      );
+    } else if (assessment.makeCandidates?.length) {
       const live = await this.currentMakeSources(context, assessment.makeCandidates);
       if (
         assessment.makeCandidates.some(
@@ -1460,8 +1576,7 @@ export class SalesService {
     const order = await this.store.reservationOrder(context, orderId, customerId);
     if (
       !order ||
-      order.state !== 'CONFIRMED' ||
-      !legacyItems(order.items) ||
+      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
       !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)
     )
@@ -1480,6 +1595,31 @@ export class SalesService {
       !assessment.selections
     )
       throw new TechnicalError('incompatible');
+    // Mixed stock is admitted only to the existing reservation and package
+    // preparation owners. It never creates shipment or dispatch authority.
+    if (
+      assessment.mode === 'MIXED' &&
+      ![
+        'RequestReservation',
+        'ActivateReservation',
+        'GetReservation',
+        'DraftPackage',
+        'PackPackage',
+        'UnpackPackage',
+      ].includes(context.request.command)
+    )
+      return undefined;
+    if (assessment.mode !== 'MIXED' && order.state !== 'CONFIRMED') return undefined;
+    const stockIds =
+      assessment.mode === 'MIXED'
+        ? new Set(
+            assessment.lineMethods
+              ?.filter((line) => line.method === 'STOCK')
+              .map((line) => line.itemId) ?? [],
+          )
+        : new Set(order.items.map((item) => item.id));
+    const stockItems = order.items.filter((item) => stockIds.has(item.id));
+    if (!stockItems.length || !legacyItems(stockItems)) return undefined;
     if (!(await permits(context, customerId)))
       reject('GUARD_ACTOR', 'Reservation demand access denied');
     return frozen({
@@ -1487,10 +1627,10 @@ export class SalesService {
       customerId: order.customerId,
       binding: order.binding,
       confirmedAt: order.confirmedAt!,
-      items: order.items.map(({ id, type, demandedKg, allowPartialShipment }) => ({
+      items: stockItems.map(({ id, type, demandedKg, allowPartialShipment }) => ({
         id,
         type,
-        demandedKg,
+        demandedKg: demandedKg!,
         allowPartialShipment,
       })),
       selections: assessment.selections,
@@ -1505,8 +1645,7 @@ export class SalesService {
     const order = await this.store.order(context, orderId);
     if (
       !order ||
-      order.state !== 'CONFIRMED' ||
-      !legacyItems(order.items) ||
+      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
       !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)
     )
@@ -1516,18 +1655,29 @@ export class SalesService {
     if (
       !assessment ||
       assessment.state !== 'RECORDED' ||
-      assessment.mode !== 'STOCK' ||
+      !['STOCK', 'MIXED'].includes(assessment.mode ?? '') ||
       assessment.orderId !== order.id ||
       assessment.orderBinding !== order.binding ||
       !assessment.selections
     )
       throw new TechnicalError('incompatible');
+    if (assessment.mode !== 'MIXED' && order.state !== 'CONFIRMED') return undefined;
+    const stockIds =
+      assessment.mode === 'MIXED'
+        ? new Set(
+            assessment.lineMethods
+              ?.filter((line) => line.method === 'STOCK')
+              .map((line) => line.itemId) ?? [],
+          )
+        : new Set(order.items.map((item) => item.id));
+    const items = order.items.filter((item) => stockIds.has(item.id));
+    if (!items.length || !legacyItems(items)) return undefined;
     return frozen({
       orderId: order.id,
       customerId: order.customerId,
       confirmedAssessmentId: order.confirmedAssessmentId,
       confirmedAt: order.confirmedAt!,
-      items: order.items,
+      items,
       selections: assessment.selections,
     });
   }
@@ -1579,15 +1729,33 @@ export class SalesService {
     const order = await this.store.order(context, id!);
     if (
       !order ||
-      order.state !== 'CONFIRMED' ||
-      !legacyItems(order.items) ||
+      !['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) ||
+      !order.confirmedAssessmentId ||
       !validTime(order.confirmedAt)
     )
       return undefined;
+    const assessment = await this.store.assessment(context, order.confirmedAssessmentId);
+    if (
+      !assessment ||
+      assessment.state !== 'RECORDED' ||
+      assessment.orderBinding !== order.binding ||
+      assessment.orderId !== order.id
+    )
+      return undefined;
+    if (order.state !== 'CONFIRMED' && assessment.mode !== 'MIXED') return undefined;
+    const items =
+      assessment.mode === 'MIXED'
+        ? order.items.filter((item) =>
+            assessment.lineMethods?.some(
+              (line) => line.itemId === item.id && line.method === 'STOCK',
+            ),
+          )
+        : order.items;
+    if (!items.length || !legacyItems(items)) return undefined;
     return frozen({
       orderId: order.id,
       confirmedAt: order.confirmedAt!,
-      items: order.items.map(({ id, demandedKg, allowPartialShipment }) => ({
+      items: items.map(({ id, demandedKg, allowPartialShipment }) => ({
         itemId: id,
         demandedKg,
         allowPartialShipment,
@@ -1691,7 +1859,14 @@ export class SalesService {
         orderNumber: order.orderNumber,
         customerId: order.customerId,
         customerName: order.customerName,
-        items: order.items,
+        items:
+          assessment?.mode === 'MIXED'
+            ? order.items.filter((item) =>
+                assessment.lineMethods?.some(
+                  (line) => line.itemId === item.id && line.method === 'MAKE',
+                ),
+              )
+            : order.items,
         proposalCount: assessment?.makeCandidates?.length ?? 0,
         ...(order.planningRejection ? { planningRejection: order.planningRejection } : {}),
       };
@@ -1712,7 +1887,7 @@ export class SalesService {
       assessment &&
       ['CONFIRMED', 'IN_PRODUCTION'].includes(order.state) &&
       assessment.state === 'RECORDED' &&
-      assessment.mode === 'MAKE' &&
+      (assessment.mode === 'MAKE' || assessment.mode === 'MIXED') &&
       assessment.orderId === order.id &&
       assessment.orderBinding === order.binding &&
       !order.planningRejection
@@ -1780,7 +1955,14 @@ export class SalesService {
             }),
           }
         : {}),
-      items: order.items,
+      items:
+        assessment?.mode === 'MIXED'
+          ? order.items.filter((item) =>
+              assessment.lineMethods?.some(
+                (line) => line.itemId === item.id && line.method === 'MAKE',
+              ),
+            )
+          : order.items,
     });
   }
   /** Narrow MAKE demand port; never trusts finished-stock availability or changes Sales on registration. */
@@ -1856,7 +2038,11 @@ export class SalesService {
       order.confirmedAssessmentId,
       customerId,
     );
-    if (!assessment || assessment.state !== 'RECORDED' || assessment.mode !== 'MAKE')
+    if (
+      !assessment ||
+      assessment.state !== 'RECORDED' ||
+      !['MAKE', 'MIXED'].includes(assessment.mode ?? '')
+    )
       return undefined;
     if (assessment.orderId !== order.id || assessment.orderBinding !== order.binding)
       throw new TechnicalError('incompatible');
@@ -1867,14 +2053,22 @@ export class SalesService {
       customerId: order.customerId,
       binding: order.binding,
       confirmedAt: order.confirmedAt!,
-      items: order.items.map((item) => ({
-        id: item.id,
-        type: item.type,
-        allowPartialShipment: item.allowPartialShipment,
-        ...(item.demandedKg !== undefined
-          ? { demandedKg: item.demandedKg }
-          : { requestedPieces: item.requestedPieces }),
-      })),
+      items: order.items
+        .filter(
+          (item) =>
+            assessment.mode === 'MAKE' ||
+            assessment.lineMethods?.some(
+              (line) => line.itemId === item.id && line.method === 'MAKE',
+            ),
+        )
+        .map((item) => ({
+          id: item.id,
+          type: item.type,
+          allowPartialShipment: item.allowPartialShipment,
+          ...(item.demandedKg !== undefined
+            ? { demandedKg: item.demandedKg }
+            : { requestedPieces: item.requestedPieces }),
+        })),
     });
   }
   /** Sales-owned released-plan reference, in the caller's same transaction; no registration auto-start. */

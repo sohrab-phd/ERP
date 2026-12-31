@@ -27,7 +27,7 @@ const scope = (ctx: SalesContext) => [
   ctx.actor.customerScope,
 ];
 const orderColumns = `order_id AS id,order_number AS "orderNumber",registration,created_at AS "createdAt",CASE WHEN planning_rejected_at IS NOT NULL THEN jsonb_build_object('reason',planning_rejection_reason,'rejectedAt',to_char(planning_rejected_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')) END AS "planningRejection",customer_id AS "customerId",customer_name AS "customerName",items,commercial_terms AS "commercialTerms",binding,state,confirmed_at AS "confirmedAt",confirmed_assessment_id AS "confirmedAssessmentId",decline_reason AS "declineReason",declined_at AS "declinedAt"`;
-const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt",make_candidates AS "makeCandidates"`;
+const assessmentColumns = `assessment_id AS id,order_id AS "orderId",customer_id AS "customerId",order_binding AS "orderBinding",binding,state,fulfillment_mode AS mode,selections,stock,observed_at AS "observedAt",make_candidates AS "makeCandidates",line_methods AS "lineMethods"`;
 const reviewColumns = `r.review_id AS "reviewId",r.order_id AS "orderId",r.category,r.reason,r.referred_at AS "referredAt",r.decision,r.decision_reason AS "decisionReason",r.decided_at AS "decidedAt"`;
 type ReviewRow = Omit<SalesReview, 'referredAt' | 'resolution'> & {
   referredAt: Date;
@@ -244,8 +244,8 @@ export class PostgresSalesStore implements SalesStore {
       `SELECT o.order_id AS "orderId",o.order_number AS "orderNumber",o.customer_id AS "customerId",o.state,
        coalesce(o.confirmed_at,r.referred_at,o.planning_rejected_at,o.declined_at) AS "confirmedAt",
        coalesce(r.referred_at,o.confirmed_at,o.planning_rejected_at,o.declined_at) AS "incomingAt",true AS "validBinding",
-       (o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode='MAKE' AND a.order_binding=o.binding AND o.planning_rejected_at IS NULL) IS TRUE AS "productionAuthorized",
-       o.customer_name AS "customerName",c.customer_code AS "customerCode",o.items,
+       (o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode IN('MAKE','MIXED') AND a.order_binding=o.binding AND o.planning_rejected_at IS NULL) IS TRUE AS "productionAuthorized",
+       o.customer_name AS "customerName",c.customer_code AS "customerCode",CASE WHEN a.fulfillment_mode='MIXED' THEN (SELECT jsonb_agg(i.item ORDER BY i.ordinality) FROM jsonb_array_elements(o.items) WITH ORDINALITY i(item,ordinality) WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(a.line_methods) m WHERE m->>'itemId'=i.item->>'id' AND m->>'method'='MAKE')) ELSE o.items END AS items,
        coalesce(jsonb_array_length(a.make_candidates),0) AS "proposalCount",
        CASE WHEN r.review_id IS NOT NULL THEN jsonb_build_object('reviewId',r.review_id,'orderId',r.order_id,'category',r.category,'reason',r.reason,'referredAt',r.referred_at) ||
         CASE WHEN r.decision IS NOT NULL THEN jsonb_build_object('resolution',jsonb_build_object('decision',r.decision,'reason',r.decision_reason,'decidedAt',r.decided_at)) ELSE '{}'::jsonb END END AS review,
@@ -264,12 +264,12 @@ export class PostgresSalesStore implements SalesStore {
          AND g.actor_role='ACT-PLAN' AND g.account_id=$9 AND p.person_id=$10 AND ss.token_digest=$11
          AND p.enabled AND ss.revoked_at IS NULL AND ss.expires_at>clock_timestamp() AND ss.last_seen_at>clock_timestamp()-interval '30 minutes'))
        AND (CASE WHEN $12::boolean THEN o.planning_rejected_at IS NOT NULL
-         ELSE o.planning_rejected_at IS NULL AND ((o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode='MAKE' AND a.order_binding=o.binding)
+         ELSE o.planning_rejected_at IS NULL AND ((o.state IN('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.fulfillment_mode IN('MAKE','MIXED') AND a.order_binding=o.binding)
            OR (o.state IN('DRAFT','SUBMITTED') AND r.review_id IS NOT NULL AND r.decision IS NULL)) END)
        AND ($4::uuid IS NULL OR o.order_id=$4) AND ($5::uuid IS NULL OR o.order_id>$5)
-       AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE i->>'type'=$7))
+       AND ($7::text IS NULL OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE i->>'type'=$7 AND (a.fulfillment_mode IS DISTINCT FROM 'MIXED' OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.line_methods) m WHERE m->>'itemId'=i->>'id' AND m->>'method'='MAKE'))))
        AND ($8::text IS NULL OR strpos(lower(o.order_number),lower($8))>0 OR strpos(lower(o.customer_name),lower($8))>0 OR strpos(lower(c.customer_code),lower($8))>0
-         OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE strpos(lower(i->>'description'),lower($8))>0 OR strpos(lower(i->>'grade'),lower($8))>0))
+         OR EXISTS(SELECT 1 FROM jsonb_array_elements(o.items) i WHERE (strpos(lower(i->>'description'),lower($8))>0 OR strpos(lower(i->>'grade'),lower($8))>0) AND (a.fulfillment_mode IS DISTINCT FROM 'MIXED' OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.line_methods) m WHERE m->>'itemId'=i->>'id' AND m->>'method'='MAKE'))))
        ORDER BY o.order_id LIMIT $6`,
       [
         ...customerScope,
@@ -307,11 +307,13 @@ export class PostgresSalesStore implements SalesStore {
       orderId: string;
       confirmedAt: Date;
     }>(
-      `SELECT order_id AS "orderId",confirmed_at AS "confirmedAt" FROM sales.sales_order
-       WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND state='CONFIRMED'
-       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(items) i WHERE NOT (i ? 'demandedKg'))
-       AND ($4::uuid IS NULL OR order_id=$4) AND ($5::uuid IS NULL OR order_id>$5)
-       ORDER BY order_id LIMIT $6`,
+      `SELECT o.order_id AS "orderId",o.confirmed_at AS "confirmedAt" FROM sales.sales_order o
+       JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.assessment_id)=(o.installation_id,o.authority_scope,o.confirmed_assessment_id)
+       WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.customer_id=$3
+       AND (o.state='CONFIRMED' OR (o.state='IN_PRODUCTION' AND a.fulfillment_mode='MIXED'))
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(o.items) i WHERE NOT (i ? 'demandedKg') AND (a.fulfillment_mode IS DISTINCT FROM 'MIXED' OR EXISTS(SELECT 1 FROM jsonb_array_elements(a.line_methods) m WHERE m->>'itemId'=i->>'id' AND m->>'method'='STOCK')))
+       AND ($4::uuid IS NULL OR o.order_id=$4) AND ($5::uuid IS NULL OR o.order_id>$5)
+       ORDER BY o.order_id LIMIT $6`,
       [...scope(ctx), orderId ?? null, afterId ?? null, take],
     );
     return result.rows.map((r) => ({
@@ -468,10 +470,13 @@ export class PostgresSalesStore implements SalesStore {
   ): Promise<readonly ReservationCompetitor[]> {
     const result = await transactionClient(ctx.transaction).query<ReservationCompetitor>(
       `SELECT other_order.order_id AS "orderId",item->>'id' AS "itemId",item->>'demandedKg' AS "demandedKg"
-      FROM sales.sales_order own JOIN sales.sales_order other_order ON other_order.installation_id=own.installation_id AND other_order.authority_scope=own.authority_scope
+      FROM sales.sales_order own JOIN sales.fulfillment_assessment own_a ON own_a.installation_id=own.installation_id AND own_a.authority_scope=own.authority_scope AND own_a.assessment_id=own.confirmed_assessment_id
+      JOIN sales.sales_order other_order ON other_order.installation_id=own.installation_id AND other_order.authority_scope=own.authority_scope
       JOIN sales.fulfillment_assessment a ON a.installation_id=other_order.installation_id AND a.authority_scope=other_order.authority_scope AND a.assessment_id=other_order.confirmed_assessment_id
       CROSS JOIN LATERAL jsonb_array_elements(other_order.items) item
-      WHERE own.installation_id=$1 AND own.authority_scope=$2 AND own.order_id=$3 AND own.customer_id=$4 AND own.state='CONFIRMED' AND other_order.state='CONFIRMED'
+      WHERE own.installation_id=$1 AND own.authority_scope=$2 AND own.order_id=$3 AND own.customer_id=$4
+      AND (own.state='CONFIRMED' OR (own.state='IN_PRODUCTION' AND own_a.fulfillment_mode='MIXED'))
+      AND (other_order.state='CONFIRMED' OR (other_order.state='IN_PRODUCTION' AND a.fulfillment_mode='MIXED'))
       AND (other_order.confirmed_at,other_order.order_id)<(own.confirmed_at,own.order_id)
       AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.selections) selection WHERE selection->>'itemId'=item->>'id' AND selection->'unitIds' ? $5)
       ORDER BY other_order.confirmed_at,other_order.order_id`,
@@ -530,6 +535,29 @@ export class PostgresSalesStore implements SalesStore {
           "UPDATE sales.fulfillment_assessment SET state='RECORDED',fulfillment_mode='MAKE',observed_at=clock_timestamp(),make_candidates=$5::jsonb WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND assessment_id=$4 AND state='DRAFT' RETURNING " +
             assessmentColumns,
           [...scope(ctx), id, candidates === undefined ? null : JSON.stringify(candidates)],
+        )
+      ).rows[0],
+    );
+  }
+  async recordMixedAssessment(
+    ctx: SalesContext,
+    id: string,
+    lineMethods: readonly { itemId: string; method: 'MAKE' | 'STOCK' }[],
+    selections: readonly StockSelection[],
+    stock: readonly StockView[],
+  ): Promise<FulfillmentAssessment | undefined> {
+    return record(
+      (
+        await transactionClient(ctx.transaction).query<Record<string, unknown>>(
+          "UPDATE sales.fulfillment_assessment SET state='RECORDED',fulfillment_mode='MIXED',line_methods=$5::jsonb,selections=$6::jsonb,stock=$7::jsonb,observed_at=clock_timestamp() WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND assessment_id=$4 AND state='DRAFT' RETURNING " +
+            assessmentColumns,
+          [
+            ...scope(ctx),
+            id,
+            JSON.stringify(lineMethods),
+            JSON.stringify(selections),
+            JSON.stringify(stock),
+          ],
         )
       ).rows[0],
     );
@@ -701,3 +729,37 @@ export const readAdministrationSales: AdministrationProjectionReader = (actor, t
     input,
     `SELECT order_id AS id,customer_name AS customer,state,jsonb_array_length(items)::text AS items,customer_id::text AS "customerId" FROM sales.sales_order WHERE installation_id=$1 AND authority_scope=$2`,
   );
+
+import type { FinalWeighingContext } from '../../modules/sales/index.js';
+import type { FinalWeighingOrder as Order } from '../../modules/sales/index.js';
+const finalWeighingScope = (ctx: FinalWeighingContext) => [
+  ctx.actor.installationId,
+  ctx.actor.authorityScopeId,
+];
+/** Sales-owned demand snapshot, without customer or commercial details. */
+export class FinalWeighingSalesRead {
+  async candidates(ctx: FinalWeighingContext, after?: string): Promise<string[]> {
+    return (
+      await transactionClient(ctx.transaction).query<{ id: string }>(
+        `SELECT order_number AS id FROM sales.sales_order WHERE installation_id=$1 AND authority_scope=$2 AND (state IN ('CONFIRMED','IN_PRODUCTION') OR EXISTS (SELECT 1 FROM sales.final_weighing w WHERE (w.installation_id,w.authority_scope,w.order_id)=(sales_order.installation_id,sales_order.authority_scope,sales_order.order_id))) AND ($3::text IS NULL OR order_number COLLATE "C">$3::text COLLATE "C") ORDER BY order_number COLLATE "C" LIMIT 51`,
+        [...finalWeighingScope(ctx), after ?? null],
+      )
+    ).rows.map((x) => x.id);
+  }
+  async idByNumber(ctx: FinalWeighingContext, number: string): Promise<string | undefined> {
+    return (
+      await transactionClient(ctx.transaction).query<{ id: string }>(
+        'SELECT order_id AS id FROM sales.sales_order WHERE installation_id=$1 AND authority_scope=$2 AND order_number=$3',
+        [...finalWeighingScope(ctx), number],
+      )
+    ).rows[0]?.id;
+  }
+  async order(ctx: FinalWeighingContext, id: string): Promise<Order | undefined> {
+    return (
+      await transactionClient(ctx.transaction).query<Order>(
+        `SELECT o.order_id AS "orderId",o.customer_id AS "customerId",o.order_number AS "orderNumber",o.items,a.fulfillment_mode AS mode,a.line_methods AS "lineMethods",a.selections,o.binding FROM sales.sales_order o JOIN sales.fulfillment_assessment a ON (a.installation_id,a.authority_scope,a.assessment_id,a.order_id,a.customer_id)=(o.installation_id,o.authority_scope,o.confirmed_assessment_id,o.order_id,o.customer_id) WHERE o.installation_id=$1 AND o.authority_scope=$2 AND o.order_id=$3 AND o.state IN ('CONFIRMED','IN_PRODUCTION') AND a.state='RECORDED' AND a.order_binding=o.binding`,
+        [...finalWeighingScope(ctx), id],
+      )
+    ).rows[0];
+  }
+}

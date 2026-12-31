@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { transpileModule, ModuleKind, ScriptTarget } from 'typescript';
-import type { ProductionService } from '../../src/modules/production/production-service.js';
-import type { InventoryProductionService } from '../../src/modules/inventory/production.js';
+import type { ProductionService } from '../../src/modules/production/index.js';
+import type { InventoryProductionService } from '../../src/modules/inventory/index.js';
 
 // Frozen accepted runtime prepares historical facts for read-only compatibility
 // assertions. Current command admission and posting rules are never relaxed.

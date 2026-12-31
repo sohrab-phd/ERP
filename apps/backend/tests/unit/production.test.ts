@@ -21,12 +21,14 @@ import {
   type ProductionContext,
   type ProductionInventoryPort,
   type ProductionBatch,
+  type StationInstructionRevision,
+  type StationEvent,
 } from '../../src/modules/production/index.js';
 function guard(family: GuardFamily) {
   return (error: unknown) =>
     error instanceof BusinessRejection && error.rejection.family === family;
 }
-function fixture(routeSize = 1, pieceBased = false) {
+function fixture(routeSize = 1, pieceBased = false, demandKind = 'ANGLE', modern = false) {
   const customerId = randomUUID(),
     salesId = randomUUID(),
     itemId = randomUUID(),
@@ -50,11 +52,48 @@ function fixture(routeSize = 1, pieceBased = false) {
     allocations = new Map<string, MaterialAllocation>(),
     facts: ProductionFact[] = [],
     batches: ProductionBatch[] = [];
+  const instructions = new Map<string, StationInstructionRevision>();
+  const events = new Map<string, StationEvent>();
+  const dispatches = new Set<string>();
+  const outputMaterials = new Map<string, { kg: string; kind: string; locationId: string }>();
   let permission = true,
     starts = 0,
     startFailure = false,
     materialKind = 'COIL';
   const store: ProductionStore = {
+    ...(modern
+      ? ({
+          stationInstruction: (_ctx, op) => Promise.resolve(instructions.get(op.id)),
+          saveStationInstruction: (_ctx, op, value) => {
+            instructions.set(op.id, value);
+            return Promise.resolve();
+          },
+          stationEvent: (_ctx, op) => Promise.resolve(events.get(op.id)),
+          saveStationEvent: (ctx, op, revision, kind, data) => {
+            events.set(op.id, {
+              eventId: randomUUID(),
+              revision,
+              kind,
+              data,
+              occurredAt: '2026-01-01T00:00:00.000Z',
+              actor: {
+                issuer: ctx.actor.principal.issuer,
+                subject: ctx.actor.principal.subject,
+                role: ctx.actor.actorRole,
+              },
+            });
+            return Promise.resolve();
+          },
+          holdsStationResponsibility: () => Promise.resolve(true),
+          hasTaskDispatch: (_ctx, _order, previous, target) =>
+            Promise.resolve(dispatches.has(`${previous.id}:${target.id}`)),
+          saveTaskDispatch: (_ctx, _order, previous, target) => {
+            dispatches.add(`${previous.id}:${target.id}`);
+            return Promise.resolve();
+          },
+        } satisfies Partial<ProductionStore>)
+      : {}),
+    fulfillmentDeclaration: () => Promise.resolve(undefined),
     batch: () => Promise.resolve(),
     lockSalesOrder: () => Promise.resolve(),
     lockOrder: () => Promise.resolve(),
@@ -90,10 +129,13 @@ function fixture(routeSize = 1, pieceBased = false) {
       Promise.resolve(
         ids.map((unitId) => ({
           unitId,
-          kg: '110',
-          kind: materialKind,
-          locationId,
-          state: 'AVAILABLE',
+          kg: outputMaterials.get(unitId)?.kg ?? '110',
+          kind: outputMaterials.get(unitId)?.kind ?? materialKind,
+          locationId: outputMaterials.get(unitId)?.locationId ?? locationId,
+          state:
+            allocations.size && [...allocations.values()].some((a) => a.state === 'ISSUED')
+              ? 'ISSUED_TO_PRODUCTION'
+              : 'AVAILABLE',
         })),
       ),
     issue: async (ctx, id, ids) => {
@@ -123,6 +165,12 @@ function fixture(routeSize = 1, pieceBased = false) {
           'unitId',
         ]);
       batches.push(batch);
+      for (const output of batch.outputs)
+        outputMaterials.set(output.unitId, {
+          kg: output.kg,
+          kind: output.kind,
+          locationId: output.locationId,
+        });
     },
   };
   const service: ProductionService = new ProductionService(
@@ -138,7 +186,7 @@ function fixture(routeSize = 1, pieceBased = false) {
           items: [
             {
               id: itemId,
-              type: 'ANGLE',
+              type: demandKind,
               allowPartialShipment: true,
               ...(pieceBased ? { requestedPieces: '24' } : { demandedKg: '110' }),
             },
@@ -179,7 +227,10 @@ function fixture(routeSize = 1, pieceBased = false) {
         starts++;
       },
     },
-    { current: () => Promise.resolve(permission) },
+    {
+      current: () => Promise.resolve(permission),
+      ...(modern ? { canOperateStation: () => Promise.resolve(permission) } : {}),
+    },
   );
   const request = (command: string, payload: JsonObject = {}, targetId = orderId) => ({
     command,
@@ -195,16 +246,67 @@ function fixture(routeSize = 1, pieceBased = false) {
     id,
     station: index === 0 ? 'HEAVY_ROLL_OPENER' : 'PUNCH',
   }));
-  async function ready() {
+  async function ready(mode: 'PROCESS' | 'TRANSFORM' = 'TRANSFORM') {
     await run('DraftProductionOrder', { salesOrderId: salesId, itemId });
     await run('PlanProductionOrder', { route });
     await run('PlanMaterialAllocation', { productionOrderId: orderId, kg: '110' }, allocationId);
     await run('AssignMaterialAllocation', { unitId }, allocationId);
+    if (modern) {
+      await instruction(0, mode);
+      if (routeSize > 1) await instruction(1, 'PROCESS', 'PREDECESSOR');
+    }
     await run('ReleaseProductionOrder');
     await run('IssueAllocatedMaterial', {}, allocationId);
-    await run('StartProductionOrder', {}, orderId, operator);
-    await run('StartProductionOperation', {}, operations[0], operator);
+    if (modern) await run('BeginStationInstruction', { revision: 1 }, operations[0], operator);
+    else {
+      await run('StartProductionOrder', {}, orderId, operator);
+      await run('StartProductionOperation', {}, operations[0], operator);
+    }
   }
+  async function instruction(
+    index = 0,
+    mode: 'PROCESS' | 'TRANSFORM' = 'TRANSFORM',
+    source: 'ISSUED' | 'PREDECESSOR' = 'ISSUED',
+  ) {
+    await run(
+      'SetStationInstruction',
+      {
+        expectedRevision: 0,
+        instruction: {
+          description: 'Approved workstation instruction',
+          mode,
+          input: source === 'ISSUED' ? { kind: source, unitIds: [unitId] } : { kind: source },
+          ...(mode === 'TRANSFORM'
+            ? {
+                maxInputKg: '110',
+                output: { kind: demandKind, description: 'Approved product', locationId },
+              }
+            : source === 'PREDECESSOR'
+              ? { output: { kind: demandKind, description: 'Approved product', locationId } }
+              : {}),
+        },
+      },
+      operations[index],
+    );
+  }
+  const confirm = (payload: JsonObject, index = 0) =>
+    run('ConfirmStationInstruction', { revision: 1, ...payload }, operations[index], operator);
+  const report = (inputKg: string, outputKg: string, remainder?: string) => ({
+    inputs: [{ unitId, kg: inputKg }],
+    output: { kg: outputKg },
+    ...(remainder ? { remainder: [{ sourceUnitId: unitId, kg: remainder }] } : {}),
+  });
+  const classify = (residual: string, scrap: string) =>
+    run(
+      'ClassifyStationMaterial',
+      {
+        revision: 1,
+        expectedResultEventId: events.get(operations[0]!)!.eventId,
+        residuals: residual ? [{ sourceUnitId: unitId, kg: residual }] : [],
+        scraps: scrap ? [{ sourceUnitId: unitId, kg: scrap }] : [],
+      },
+      operations[0],
+    );
   const output = (kg: string, source = unitId) => ({
     unitId: randomUUID(),
     kg,
@@ -228,6 +330,11 @@ function fixture(routeSize = 1, pieceBased = false) {
     request,
     run,
     ready,
+    instruction,
+    confirm,
+    report,
+    classify,
+    events,
     route,
     orders,
     ops,
@@ -357,8 +464,8 @@ void test('piece demand needs explicit manual mass and reason before Planning ca
   );
   assert.equal(h.allocations.get(h.allocationId)?.state, 'ISSUED');
 });
-void test('full completion creates exact source facts before one privately admitted Inventory bundle', async () => {
-  const h = fixture();
+void test('full completion uses the authorized instruction and privately admitted Inventory bundle', async () => {
+  const h = fixture(1, false, 'ANGLE', true);
   await h.ready();
   const request = h.request('CompleteProductionOperation', h.completion(), h.operations[0]);
   const ctx: ProductionContext = { request, actor: h.operator, transaction: h.transaction };
@@ -371,7 +478,9 @@ void test('full completion creates exact source facts before one privately admit
     }),
     false,
   );
-  const result = await h.service.execute(request, h.operator, h.transaction);
+  await assert.rejects(h.service.execute(request, h.operator, h.transaction), guard('GUARD_ACTOR'));
+  assert.equal(h.facts.length, 0);
+  const result = await h.confirm(h.report('110', '110'));
   assert.equal(result.outcome, 'accepted');
   assert.equal(h.batches.length, 1);
   assert.equal(h.batches[0]!.outputs[0]!.disposition, 'FINAL');
@@ -379,67 +488,79 @@ void test('full completion creates exact source facts before one privately admit
   assert.equal(h.facts.filter((f) => f.kind === 'OUTPUT').length, 1);
   assert.ok(h.facts.every((f) => f.actor.subject === h.operator.principal.subject));
   assert.equal(await h.service.admittedCompletion(ctx, h.batches[0]!), false);
-  await assert.rejects(
-    h.run('CompleteProductionOperation', h.completion(), h.operations[0], h.operator),
-    guard('GUARD_CONFLICT'),
-  );
+  await assert.rejects(h.confirm(h.report('110', '110')), guard('GUARD_STATE'));
 });
-void test('operator records factual residual and scrap while preserving source mass', async () => {
-  const h = fixture();
+void test('operator reports remainder and manager classifies residual and scrap preserving source mass', async () => {
+  const h = fixture(1, false, 'ANGLE', true);
   await h.ready();
-  const payload = h.completion({
-    inputs: [{ unitId: h.unitId, kg: '70' }],
-    outputs: [h.output('30')],
-    residuals: [
+  await h.confirm(h.report('70', '30', '40'));
+  assert.equal(h.batches.length, 0);
+  assert.equal(h.events.get(h.operations[0]!)?.kind, 'RESULT_REPORTED');
+  await assert.rejects(
+    h.run(
+      'ClassifyStationMaterial',
       {
-        unitId: randomUUID(),
-        kg: '20',
-        kind: 'COIL',
-        locationId: h.locationId,
-        sourceUnitId: h.unitId,
+        revision: 1,
+        expectedResultEventId: h.events.get(h.operations[0]!)!.eventId,
+        residuals: [{ sourceUnitId: h.unitId, kg: '20' }],
+        scraps: [{ sourceUnitId: h.unitId, kg: '20' }],
       },
-    ],
-    scraps: [{ kg: '20', sourceUnitId: h.unitId }],
-  });
-  await h.run('CompleteProductionOperation', payload, h.operations[0], h.operator);
+      h.operations[0],
+      h.operator,
+    ),
+    guard('GUARD_ACTOR'),
+  );
+  await h.classify('20', '20');
   assert.equal(h.batches[0]!.inputs[0]!.kg, '70');
   assert.equal(h.facts.filter((f) => f.kind === 'RESIDUAL').length, 1);
   assert.equal(h.facts.filter((f) => f.kind === 'SCRAP').length, 1);
-  assert.equal(h.batches[0]!.outputs.length, 2);
+  assert.equal(h.batches[0]!.outputs.length, 3);
+  assert.deepEqual(
+    h.batches[0]!.outputs.map((entry) => entry.kg),
+    ['30', '20', '20'],
+  );
 });
 void test('mass-balance mismatch, forged manager field and output lineage cannot reach source writes', async () => {
-  const h = fixture();
+  const h = fixture(1, false, 'ANGLE', true);
   await h.ready();
   for (const payload of [
-    h.completion({ outputs: [h.output('109')] }),
-    h.completion({ managerApproved: true }),
-    h.completion({ outputs: [h.output('110', randomUUID())] }),
+    h.report('110', '109'),
+    { ...h.report('110', '110'), managerApproved: true },
+    {
+      inputs: [{ unitId: h.unitId, kg: '110' }],
+      output: { kg: '110', sourceUnitIds: [randomUUID()] },
+    },
   ])
-    await assert.rejects(
-      h.run('CompleteProductionOperation', payload, h.operations[0], h.operator),
-      guard('GUARD_INVARIANT'),
-    );
+    await assert.rejects(h.confirm(payload), guard('GUARD_INVARIANT'));
+  await assert.rejects(
+    h.confirm({ inputs: [{ unitId: randomUUID(), kg: '110' }], output: { kg: '110' } }),
+    guard('GUARD_ACTOR'),
+  );
   assert.equal(h.facts.length, 0);
   assert.equal(h.batches.length, 0);
 });
 void test('WIP is server-derived until last required step and can then finalize without another quantity post', async () => {
-  const h = fixture(2);
+  const h = fixture(2, false, 'ANGLE', true);
   await h.ready();
   await assert.rejects(
-    h.run('StartProductionOperation', {}, h.operations[1], h.operator),
+    h.run('BeginStationInstruction', { revision: 1 }, h.operations[1], h.operator),
     guard('GUARD_STATE'),
   );
-  await h.run('CompleteProductionOperation', h.completion(), h.operations[0], h.operator);
+  await h.confirm(h.report('110', '110'));
   const first = h.batches[0]!;
   assert.equal(first.outputs[0]!.disposition, 'WIP');
   const wip = first.outputs[0]!.unitId;
-  await h.run('StartProductionOperation', {}, h.operations[1], h.operator);
-  await h.run(
-    'CompleteProductionOperation',
-    { inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [wip] },
-    h.operations[1],
-    h.operator,
+  await assert.rejects(
+    h.run('BeginStationInstruction', { revision: 1 }, h.operations[1], h.operator),
+    guard('GUARD_STATE'),
   );
+  await h.run(
+    'DispatchStationTask',
+    { nextOperationId: h.operations[1]!, expectedRouteVersion: 1 },
+    h.operations[0],
+  );
+  await h.run('BeginStationInstruction', { revision: 1 }, h.operations[1], h.operator);
+  await h.confirm({}, 1);
   assert.deepEqual(h.batches[1]!.inputs, []);
   assert.deepEqual(h.batches[1]!.outputs, []);
   assert.deepEqual(h.batches[1]!.finalizeUnitIds, [wip]);
@@ -467,19 +588,17 @@ void test('per-order route revisions retain historical operations and release pi
   );
   assert.equal(h.starts(), 1);
 });
-void test('Station declaration has no quantity effect and empty official activity never calls Inventory', async () => {
-  const h = fixture();
-  await h.ready();
+void test('Station declaration has no quantity effect and processing activity never calls Inventory', async () => {
+  const h = fixture(1, false, 'ANGLE', true);
+  await h.ready('PROCESS');
   await h.run('RecordStationEntry', {}, h.operations[0], h.operator);
-  await h.run('DeclareStationCompletion', {}, h.operations[0], h.operator);
+  await assert.rejects(
+    h.run('DeclareStationCompletion', {}, h.operations[0], h.operator),
+    guard('GUARD_ACTOR'),
+  );
   assert.equal(h.ops.get(h.operations[0]!)!.state, 'IN_PROGRESS');
   assert.equal(h.batches.length, 0);
-  await h.run(
-    'CompleteProductionOperation',
-    { inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [] },
-    h.operations[0],
-    h.operator,
-  );
+  await h.confirm({});
   assert.equal(h.batches.length, 0);
   assert.equal(h.ops.get(h.operations[0]!)!.state, 'COMPLETED');
 });
@@ -500,52 +619,27 @@ void test('release admission exists only during the exact Sales owner call and c
   assert.equal(await h.service.admittedRelease(ctx, h.salesId, h.orderId, h.itemId), false);
   assert.equal(h.orders.get(h.orderId)?.state, 'RELEASED');
 });
-void test('Coil to Sheet measurement rejects fractional actual kg before source writes and normalizes whole measurements', async () => {
-  const h = fixture();
+void test('Coil to Sheet measurement rejects fractional actual kg and manager classifies whole measurements', async () => {
+  const h = fixture(1, false, 'SHEET', true);
   await h.ready();
-  const sheet = (amount: string) => ({ ...h.output(amount), kind: 'SHEET' });
   for (const payload of [
-    h.completion({ inputs: [{ unitId: h.unitId, kg: '70.5' }], outputs: [sheet('70.5')] }),
-    h.completion({ outputs: [sheet('109.5')], scraps: [{ sourceUnitId: h.unitId, kg: '0.5' }] }),
-    h.completion({
-      outputs: [sheet('109')],
-      residuals: [
-        {
-          unitId: randomUUID(),
-          kg: '0.5',
-          kind: 'COIL',
-          locationId: h.locationId,
-          sourceUnitId: h.unitId,
-        },
-      ],
-      scraps: [{ sourceUnitId: h.unitId, kg: '0.5' }],
-    }),
+    h.report('70.5', '70.5'),
+    h.report('110', '109.5', '0.5'),
+    h.report('110', '109', '1.5'),
   ])
-    await assert.rejects(
-      h.run('CompleteProductionOperation', payload, h.operations[0], h.operator),
-      guard('GUARD_INVARIANT'),
-    );
+    await assert.rejects(h.confirm(payload), guard('GUARD_INVARIANT'));
   assert.equal(h.facts.length, 0);
   assert.equal(h.batches.length, 0);
-  await h.run(
-    'CompleteProductionOperation',
-    h.completion({
-      inputs: [{ unitId: h.unitId, kg: '110.0' }],
-      outputs: [sheet('70.00')],
-      residuals: [
-        {
-          unitId: randomUUID(),
-          kg: '20.0',
-          kind: 'COIL',
-          locationId: h.locationId,
-          sourceUnitId: h.unitId,
-        },
-      ],
-      scraps: [{ sourceUnitId: h.unitId, kg: '20.00' }],
-    }),
-    h.operations[0],
-    h.operator,
-  );
+  await h.confirm(h.report('110.0', '70.00', '40.0'));
+  const fractional = (error: unknown) =>
+    error instanceof BusinessRejection &&
+    error.rejection.family === 'GUARD_INVARIANT' &&
+    error.rejection.message === 'Measured weight must use whole kilograms';
+  await assert.rejects(h.classify('20.5', '20'), fractional);
+  await assert.rejects(h.classify('20', '20.5'), fractional);
+  assert.equal(h.facts.length, 0);
+  assert.equal(h.batches.length, 0);
+  await h.classify('20.0', '20.00');
   assert.deepEqual(
     h.facts
       .filter((f) => ['CONSUMPTION', 'OUTPUT', 'RESIDUAL', 'SCRAP'].includes(f.kind))
@@ -555,34 +649,24 @@ void test('Coil to Sheet measurement rejects fractional actual kg before source 
   assert.equal(h.batches[0]!.inputs[0]!.kg, '110');
   assert.deepEqual(
     h.batches[0]!.outputs.map((entry) => entry.kg),
-    ['70', '20'],
+    ['70', '20', '20'],
   );
 });
-void test('measurement applicability uses actual source kind and preserves exact fractional kg for other workflows', async () => {
-  const h = fixture();
+void test('station measurement requires whole kilograms for non-coil sources too', async () => {
+  const h = fixture(1, false, 'SHEET', true);
   await h.ready();
   h.setMaterialKind('PLATE');
-  await h.run(
-    'CompleteProductionOperation',
-    h.completion({
-      inputs: [{ unitId: h.unitId, kg: '70.5' }],
-      outputs: [{ ...h.output('70.50'), kind: 'SHEET' }],
-    }),
-    h.operations[0],
-    h.operator,
-  );
-  assert.equal(h.facts.find((f) => f.kind === 'CONSUMPTION')?.data.kg, '70.5');
-  assert.equal(h.batches[0]!.outputs[0]!.kg, '70.5');
+  await assert.rejects(h.confirm(h.report('70.5', '70.50')), guard('GUARD_INVARIANT'));
+  assert.equal(h.facts.length, 0);
+  assert.equal(h.batches.length, 0);
+  await h.confirm(h.report('70', '70.0'));
+  assert.equal(h.facts.find((f) => f.kind === 'CONSUMPTION')?.data.kg, '70');
+  assert.equal(h.batches[0]!.outputs[0]!.kg, '70');
 });
 void test('completed prior Station may be referred only to its next current route operation without posting stock', async () => {
-  const h = fixture(2);
-  await h.ready();
-  await h.run(
-    'CompleteProductionOperation',
-    { inputs: [], outputs: [], residuals: [], scraps: [], finalizeUnitIds: [] },
-    h.operations[0],
-    h.operator,
-  );
+  const h = fixture(2, false, 'ANGLE', true);
+  await h.ready('PROCESS');
+  await h.confirm({});
   await assert.rejects(
     h.run('RecordStationReferral', { nextOperationId: randomUUID() }, h.operations[0]),
     guard('GUARD_INVARIANT'),
@@ -596,6 +680,7 @@ void test('completed prior Station may be referred only to its next current rout
     guard('GUARD_STATE'),
   );
 });
+
 void test('public Production results and queries retain route data without exposing internal Sales binding', async () => {
   const h = fixture();
   const result = await h.run('DraftProductionOrder', { salesOrderId: h.salesId, itemId: h.itemId });

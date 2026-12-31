@@ -16,6 +16,7 @@ type Command =
   | 'DraftFulfillmentAssessment'
   | 'RecordFulfillmentStock'
   | 'RecordFulfillmentMake'
+  | 'RecordFulfillmentMixed'
   | 'DeclineSalesOrder'
   | 'ReferSalesOrder'
   | 'ConfirmSalesOrder';
@@ -129,7 +130,7 @@ interface AssessmentSummary {
   assessmentId: string;
   orderId: string;
   state: 'DRAFT' | 'RECORDED';
-  mode?: 'STOCK' | 'MAKE';
+  mode?: 'STOCK' | 'MAKE' | 'MIXED';
   observedAt?: string;
 }
 interface Candidate {
@@ -154,8 +155,9 @@ interface Assessment {
   orderId: string;
   customerId: string;
   state: 'DRAFT' | 'RECORDED';
-  mode?: 'STOCK' | 'MAKE';
+  mode?: 'STOCK' | 'MAKE' | 'MIXED';
   observedAt?: string;
+  lineMethods?: { itemId: string; method: 'MAKE' | 'STOCK' }[];
   selections?: { itemId: string; unitIds: string[] }[];
   stock?: Omit<Candidate, 'internalCode'>[];
   makeCandidates?: { itemId: string; unitId: string; kind: string; availableKg: string }[];
@@ -401,6 +403,7 @@ export function salesCommandBody(
     'DraftFulfillmentAssessment',
     'RecordFulfillmentStock',
     'RecordFulfillmentMake',
+    'RecordFulfillmentMixed',
   ].includes(command);
   const body = JSON.stringify({
     command,
@@ -500,6 +503,7 @@ export function createSales(deps: SalesDependencies) {
   }
   let assessmentCursor: string | undefined;
   const selections = new Map<string, Map<string, Candidate>>();
+  const mixedMethods = new Map<string, 'MAKE' | 'STOCK'>();
   let selectedItem = '';
   let stockCursor: string | undefined;
   const makeSelections = new Map<string, Candidate & { itemId: string }>();
@@ -563,6 +567,7 @@ export function createSales(deps: SalesDependencies) {
     localLines = [];
     proposed.clear();
     selections.clear();
+    mixedMethods.clear();
     makeSelections.clear();
     selectedItem = '';
     stockCursor = undefined;
@@ -804,6 +809,7 @@ export function createSales(deps: SalesDependencies) {
     localLines = [];
     selectedItem = '';
     selections.clear();
+    mixedMethods.clear();
     makeSelections.clear();
     orderCursor = assessmentCursor = stockCursor = undefined;
     await orders();
@@ -1475,9 +1481,11 @@ export function createSales(deps: SalesDependencies) {
         make('p', 'ارزیابی صریحاً انتخاب‌شده برای تأیید:'),
         make(
           'p',
-          selected.mode === 'MAKE'
-            ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
-            : 'از موجودی مشاهده‌شده؛ موجودی هنگام تأیید دوباره بررسی می‌شود.',
+          selected.mode === 'MIXED'
+            ? 'تأمین به تفکیک قلم از ساخت و موجودی؛ موجودی هنگام تأیید دوباره بررسی می‌شود.'
+            : selected.mode === 'MAKE'
+              ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
+              : 'از موجودی مشاهده‌شده؛ موجودی هنگام تأیید دوباره بررسی می‌شود.',
         ),
       );
       actions.append(
@@ -1574,9 +1582,11 @@ export function createSales(deps: SalesDependencies) {
         item.state === 'DRAFT' ? 'ارزیابی ثبت‌نشده نهایی' : 'ارزیابی ثبت‌شده',
         item.state === 'DRAFT'
           ? 'روش تأمین هنوز ثبت نشده است'
-          : item.mode === 'MAKE'
-            ? 'نیاز به تولید'
-            : 'از موجودی مشاهده‌شده',
+          : item.mode === 'MIXED'
+            ? 'ترکیبی به تفکیک قلم'
+            : item.mode === 'MAKE'
+              ? 'نیاز به تولید'
+              : 'از موجودی مشاهده‌شده',
         button('مشاهده ارزیابی', () => openAssessment(item.assessmentId)),
       ]);
     target.append(rows.grid);
@@ -1594,6 +1604,7 @@ export function createSales(deps: SalesDependencies) {
     if (!customer || (!preserveLocal && !canLeave())) return;
     if (assessment?.id !== id) {
       selections.clear();
+      mixedMethods.clear();
       makeSelections.clear();
       selectedItem = '';
       stockCursor = undefined;
@@ -1631,11 +1642,25 @@ export function createSales(deps: SalesDependencies) {
         make('p', 'ارزیابی ثبت‌شده و غیرقابل‌تغییر'),
         make(
           'p',
-          assessment.mode === 'MAKE'
-            ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
-            : 'از موجودی مشاهده‌شده؛ این شواهد تاریخی است و موجودی جاری نیست.',
+          assessment.mode === 'MIXED'
+            ? 'تأمین ترکیبی به تفکیک قلم؛ شواهد موجودی تاریخی است و ساخت را شروع نمی‌کند.'
+            : assessment.mode === 'MAKE'
+              ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
+              : 'از موجودی مشاهده‌شده؛ این شواهد تاریخی است و موجودی جاری نیست.',
         ),
       );
+      for (const line of assessment.lineMethods ?? []) {
+        const number = order.items.findIndex((item) => item.id === line.itemId) + 1;
+        body.append(
+          make(
+            'p',
+            'قلم ' +
+              persian(String(number)) +
+              ' · ' +
+              (line.method === 'MAKE' ? 'ساخت در تولید' : 'تأمین از موجودی'),
+          ),
+        );
+      }
       for (const selection of assessment.selections ?? []) {
         const block = make('section');
         block.append(
@@ -1712,6 +1737,7 @@ export function createSales(deps: SalesDependencies) {
           ),
         );
         await stockPicker(g);
+        if (order.items.length > 1) mixedPicker();
       }
     }
     note('');
@@ -2014,6 +2040,103 @@ export function createSales(deps: SalesDependencies) {
     body.append(section);
     renderSelected();
     await loadCandidates();
+  }
+  function mixedPicker() {
+    if (!order || !assessment) return;
+    const section = make('section');
+    section.id = 'sales-mixed-picker';
+    section.append(
+      make('h3', 'تأمین ترکیبی به تفکیک قلم'),
+      make(
+        'p',
+        'برای هر قلم یک روش انتخاب کنید. برای اقلام موجودی، وزن سفارش باید به کیلوگرم ثبت شده باشد و واحدهای مناسب را در بخش موجودی بالا انتخاب کنید. اقلام تعدادی فقط با روش ساخت قابل انتخاب‌اند.',
+      ),
+    );
+    for (const [index, line] of order.items.entries()) {
+      const choice = selectControl(
+        'sales-mixed-method-' + index,
+        'قلم ' + persian(String(index + 1)) + ' · ' + kinds[line.type],
+        [
+          ['', 'انتخاب روش'],
+          ['MAKE', 'ساخت در تولید'],
+          ['STOCK', 'تأمین از موجودی'],
+        ],
+        mixedMethods.get(line.id) ?? '',
+      );
+      choice.select.addEventListener('change', () => {
+        if (choice.select.value === 'MAKE' || choice.select.value === 'STOCK')
+          mixedMethods.set(line.id, choice.select.value);
+        else mixedMethods.delete(line.id);
+        dirty = true;
+      });
+      section.append(choice.group);
+    }
+    section.append(
+      button(
+        'بازبینی تأمین ترکیبی',
+        () => {
+          if (!order || !assessment) return;
+          const lineMethods = order.items.map((line) => ({
+            itemId: line.id,
+            method: mixedMethods.get(line.id),
+          }));
+          if (
+            lineMethods.some((line) => !line.method) ||
+            !lineMethods.some((line) => line.method === 'MAKE') ||
+            !lineMethods.some((line) => line.method === 'STOCK')
+          ) {
+            note(
+              'برای هر قلم یک روش انتخاب کنید؛ تأمین ترکیبی باید هم قلم ساخت و هم قلم موجودی داشته باشد.',
+              true,
+            );
+            return;
+          }
+          if (
+            order.items.some(
+              (line) =>
+                mixedMethods.get(line.id) === 'STOCK' && (!line.demandedKg || line.requestedPieces),
+            )
+          ) {
+            note(
+              'تأمین از موجودی برای قلم تعدادی ممکن نیست؛ وزن سفارش آن قلم باید مستقل و به کیلوگرم ثبت شده باشد.',
+              true,
+            );
+            return;
+          }
+          if (
+            order.items.some(
+              (line) =>
+                mixedMethods.get(line.id) === 'MAKE' && (selections.get(line.id)?.size ?? 0) > 0,
+            )
+          ) {
+            note('واحدهای انتخاب‌شده برای قلم ساخت را از بخش موجودی حذف کنید.', true);
+            return;
+          }
+          const chosen = lineMethods
+            .filter((line) => line.method === 'STOCK')
+            .map((line) => ({
+              itemId: line.itemId,
+              unitIds: [...(selections.get(line.itemId)?.keys() ?? [])],
+            }));
+          if (chosen.some((line) => !line.unitIds.length)) {
+            note(
+              'برای هر قلم موجودی دست‌کم یک واحد مناسب انتخاب کنید؛ کافی بودن وزن در ثبت بررسی می‌شود.',
+              true,
+            );
+            return;
+          }
+          confirmAction(
+            'RecordFulfillmentMixed',
+            assessment.id,
+            { lineMethods, selections: chosen },
+            'روش تأمین هر قلم و واحدهای انتخاب‌شده ثبت شوند؟ شواهد ثبت‌شده قابل ویرایش نیست.',
+          );
+        },
+        'sales-record-mixed',
+        true,
+      ),
+    );
+    body.append(section);
   }
   function newLine(): SalesDraftLine {
     return {
@@ -3325,14 +3448,28 @@ export function createSales(deps: SalesDependencies) {
       body.append(
         make(
           'p',
-          evidence.mode === 'MAKE'
-            ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
-            : 'از موجودی مشاهده‌شده؛ هنگام تأیید دوباره بررسی می‌شود.',
+          evidence.mode === 'MIXED'
+            ? 'تأمین ترکیبی به تفکیک قلم؛ موجودی هنگام تأیید دوباره بررسی می‌شود.'
+            : evidence.mode === 'MAKE'
+              ? 'نیاز به تولید؛ این اقدام تولید را شروع نمی‌کند.'
+              : 'از موجودی مشاهده‌شده؛ هنگام تأیید دوباره بررسی می‌شود.',
         ),
       );
       for (const row of evidence.stock ?? []) body.append(quantity(row.availableKg));
     }
-    if (input.command === 'RecordFulfillmentStock')
+    if (input.command === 'RecordFulfillmentMixed') {
+      for (const [index, line] of (order?.items ?? []).entries())
+        body.append(
+          make(
+            'p',
+            'قلم ' +
+              persian(String(index + 1)) +
+              ' · ' +
+              (mixedMethods.get(line.id) === 'MAKE' ? 'ساخت در تولید' : 'تأمین از موجودی'),
+          ),
+        );
+    }
+    if (input.command === 'RecordFulfillmentStock' || input.command === 'RecordFulfillmentMixed')
       for (const [itemId, units] of selections) {
         body.append(
           make(
@@ -3433,6 +3570,7 @@ export function createSales(deps: SalesDependencies) {
       filters = {};
       orderCursor = stockCursor = assessmentCursor = undefined;
       selections.clear();
+      mixedMethods.clear();
       makeSelections.clear();
       writing = false;
       if (!returnToDraftAfterCustomer) guided = true;
@@ -3487,6 +3625,7 @@ export function createSales(deps: SalesDependencies) {
     returnToDraftAfterCustomer = false;
     resetGuidedSources();
     selections.clear();
+    mixedMethods.clear();
     makeSelections.clear();
     deps.root.replaceChildren();
   }

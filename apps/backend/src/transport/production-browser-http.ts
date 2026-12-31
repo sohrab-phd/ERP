@@ -44,6 +44,7 @@ const commands = [
   'EndStationResponsibility',
   'ResolveSalesOrderReview',
   'RejectPlanningOrder',
+  'DeclareProductionFulfillment',
 ];
 async function body(request: IncomingMessage, signal: AbortSignal): Promise<unknown> {
   const length = Number(request.headers['content-length']);
@@ -112,6 +113,12 @@ export function createProductionBrowserHandler(ports: {
     signal: AbortSignal,
   ): Promise<unknown>;
   command(input: string, actor: ExecutionContext): Promise<ExecutionResult>;
+  fulfillmentPreview(
+    salesOrderId: string,
+    principal: PlanningBrowserPrincipal,
+    customerId: string,
+    signal: AbortSignal,
+  ): Promise<unknown>;
 }) {
   let active = 0;
   return async (request: IncomingMessage, response: ServerResponse) => {
@@ -138,7 +145,11 @@ export function createProductionBrowserHandler(ports: {
       if (!browserRequest(request) || request.headers['x-erp-role'] !== undefined)
         throw new IdentityError('forbidden');
       const kind = (request.url ?? '').replace(/^\/production\/v1\//u, '');
-      if (kind !== 'commands' && !kinds.includes(kind as ProductionReadKind))
+      if (
+        kind !== 'commands' &&
+        kind !== 'fulfillment/preview' &&
+        !kinds.includes(kind as ProductionReadKind)
+      )
         throw new ProductionReadError(404, 'not-found');
       if (request.method !== 'POST') {
         response.setHeader('allow', 'POST');
@@ -200,6 +211,28 @@ export function createProductionBrowserHandler(ports: {
                 ? 403
                 : 503;
         respond(response, status, result);
+      } else if (kind === 'fulfillment/preview') {
+        const input = await body(request, controller.signal);
+        if (
+          !input ||
+          typeof input !== 'object' ||
+          Array.isArray(input) ||
+          Object.keys(input).length !== 1 ||
+          !('salesOrderId' in input) ||
+          !validUuid(input.salesOrderId) ||
+          !customer
+        )
+          throw new ProductionReadError(400, 'invalid');
+        const result = await ports.fulfillmentPreview(
+          input.salesOrderId,
+          principal,
+          customer,
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
+        if (Buffer.byteLength(JSON.stringify(result)) > 131072)
+          throw new ProductionReadError(503, 'unavailable');
+        respond(response, 200, result);
       } else {
         const input = await body(request, controller.signal);
         const result = await ports.query(

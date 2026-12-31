@@ -1134,6 +1134,22 @@ unconfirmed. No stock/financial effect or supplier master/approval is introduced
 
 ## 10. Weighbridge adapter and human fallback
 
+- **UAT-17 follow-up authorization:** Production Manager declares selected
+  production-backed Sales lines complete against actual finished evidence; that
+  declaration gates production-backed final weighing and further production.
+  Independently measured line weights are allowed. Forward migration 0045 adds
+  the immutable Sales per-line supply assignment needed for mixed readiness;
+  each line uses exactly one method. Existing orders are not backfilled. See
+  [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md) for verification and remaining blockers.
+  The Owner accepted the verified scope; unrestricted UAT-17 remains blocked.
+
+- **UAT-17 Owner authorization:** the bounded manual commercial final-weighing
+  capability is authorized separately from receiving ticket and device work below.
+  It records complete-order actual whole kg independently of stock and production,
+  with narrow Warehouse and Sales access; no inferred line allocations, tolerance,
+  delivery, invoicing, correction or reweighing authority. Implementation and
+  verification status are maintained in [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+
 - **Latest evidence (2026-10-20):** SRC-004 and the [Step 1 baseline](../02-domain-business-architecture/PURCHASE_RECEIVING_REQUIREMENTS_BASELINE.md)
   show broader operational purchasing/receiving dependencies; W1 accepted per-unit
   stock, W2 mandatory waybill consignment and W3 optional destination consignment

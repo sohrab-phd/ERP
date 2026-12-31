@@ -1,4 +1,15 @@
 import { InternalConversionService } from './modules/inventory/index.js';
+import { FinalWeighingService, finalWeighingBinding } from './modules/sales/index.js';
+import { PostgresFinalWeighingStore } from './infrastructure/postgresql/final-weighing-store.js';
+import { PostgresFinalWeighingReadiness } from './infrastructure/postgresql/final-weighing-readiness.js';
+import { FinalWeighingProductionRead } from './infrastructure/postgresql/production-store.js';
+import {
+  createFinalWeighingHandler,
+  FinalWeighingCursors,
+} from './transport/final-weighing-http.js';
+import { FinalWeighingSalesRead } from './infrastructure/postgresql/sales-store.js';
+import { FinalWeighingShippingRead } from './infrastructure/postgresql/shipping-store.js';
+import { FinalWeighingInventoryRead } from './infrastructure/postgresql/inventory-reservation-store.js';
 import { PostgresInternalConversionStore } from './infrastructure/postgresql/internal-conversion-store.js';
 import { createInternalConversionHandler } from './transport/internal-conversion-http.js';
 import { readAdministrationInvoices } from './infrastructure/postgresql/invoice-evidence-store.js';
@@ -238,6 +249,17 @@ export function compose(config: Readonly<Config>) {
     context.customerScope === undefined && context.temporary !== true;
   const current = async (context: ExecutionContext, tx?: TransactionContext) =>
     org(context) && (await identity.isCurrent(context, tx));
+  const finalWeighingStore = new PostgresFinalWeighingStore();
+  const finalWeighingSales = new FinalWeighingSalesRead();
+  const finalWeighingReadiness = new PostgresFinalWeighingReadiness({
+    sales: finalWeighingSales,
+    shipping: new FinalWeighingShippingRead(),
+    inventory: new FinalWeighingInventoryRead(),
+    production: new FinalWeighingProductionRead(),
+  });
+  const finalWeighing = new FinalWeighingService(finalWeighingStore, finalWeighingReadiness, {
+    current: (ctx) => current(ctx.actor, ctx.transaction),
+  });
   const canRead = async (ctx: PostingContext) =>
     ['ACT-WH', 'ACT-SEC'].includes(ctx.actor.actorRole) &&
     (await current(ctx.actor, ctx.transaction));
@@ -325,7 +347,7 @@ export function compose(config: Readonly<Config>) {
         ctx.request.target.kind === 'sales-order' &&
         (await salesStore.order(ctx, ctx.request.target.id)) !== undefined
       );
-    if (['RecordFulfillmentStock', 'RecordFulfillmentMake'].includes(ctx.request.command))
+    if (['RecordFulfillmentStock', 'RecordFulfillmentMake', 'RecordFulfillmentMixed'].includes(ctx.request.command))
       return (
         ctx.request.target.kind === 'fulfillment-assessment' &&
         (await salesStore.assessment(ctx, ctx.request.target.id)) !== undefined
@@ -368,7 +390,7 @@ export function compose(config: Readonly<Config>) {
   const inventory: InventoryPostingService = new InventoryPostingService(inventoryStore, {
     availability: async (ctx, unit) => {
       if (
-        !['RecordFulfillmentStock', 'ConfirmSalesOrder'].includes(ctx.request.command) ||
+        !['RecordFulfillmentStock', 'RecordFulfillmentMixed', 'ConfirmSalesOrder'].includes(ctx.request.command) ||
         !(await salesResource(ctx))
       )
         return false;
@@ -812,7 +834,7 @@ export function compose(config: Readonly<Config>) {
       if (!tx)
         return (
           request.target.kind ===
-          (['RecordFulfillmentStock', 'RecordFulfillmentMake'].includes(request.command)
+          (['RecordFulfillmentStock', 'RecordFulfillmentMake', 'RecordFulfillmentMixed'].includes(request.command)
             ? 'fulfillment-assessment'
             : 'sales-order')
         );
@@ -856,9 +878,12 @@ export function compose(config: Readonly<Config>) {
         return actor.actorRole === 'ACT-PLAN';
       if (
         !tx ||
-        ['DraftProductionOrder', 'PlanMaterialAllocation', 'AllocateProductionMaterial'].includes(
-          request.command,
-        )
+        [
+          'DraftProductionOrder',
+          'DeclareProductionFulfillment',
+          'PlanMaterialAllocation',
+          'AllocateProductionMaterial',
+        ].includes(request.command)
       )
         return true;
       const ctx = { actor, request, transaction: tx };
@@ -889,6 +914,7 @@ export function compose(config: Readonly<Config>) {
   }));
   const ports: ExecutionPorts = {
     registry: new CommandRegistry([
+      ...finalWeighing.contracts(),
       ...internalConversions.contracts(),
       receipts.contract(),
       receiving.contract(),
@@ -905,6 +931,25 @@ export function compose(config: Readonly<Config>) {
     outcomes: new PostgresOutcomes(),
     audits: new PostgresAudit(),
     authorization: new IdentityAuthorization(identity, [
+      {
+        command: 'RecordFinalWeight',
+        version: 1,
+        roles: ['ACT-WH'],
+        canTarget: (actor, request) =>
+          Promise.resolve(
+            org(actor) &&
+              actor.installationId === config.installationId &&
+              actor.authorityScopeId === config.installationId &&
+              request.target.kind === 'sales-order' &&
+              validUuid(request.target.id),
+          ),
+        canDisclose: (actor) =>
+          Promise.resolve(
+            org(actor) &&
+              actor.installationId === config.installationId &&
+              actor.authorityScopeId === config.installationId,
+          ),
+      },
       ...internalConversions.contracts().map((contract) => ({
         command: contract.command,
         version: 1,
@@ -981,6 +1026,194 @@ export function compose(config: Readonly<Config>) {
   };
   const command = (input: string | Uint8Array, context: ExecutionContext) =>
     executeCommand(input, context, ports);
+  const finalWeighingCurrent = async (actor: ExecutionContext, salesRead = false) =>
+    actor.installationId === config.installationId &&
+    actor.authorityScopeId === config.installationId &&
+    actor.temporary !== true &&
+    (salesRead
+      ? actor.actorRole === 'ACT-SALES' && validUuid(actor.customerScope)
+      : actor.actorRole === 'ACT-WH' && actor.customerScope === undefined) &&
+    (await identity.canExecuteBusiness(actor));
+  function finalWeighingProjection(
+    record: Awaited<ReturnType<PostgresFinalWeighingStore['get']>>,
+    exposeIds = false,
+  ) {
+    if (!record) return undefined;
+    const snapshot = record.snapshot;
+    if (
+      typeof snapshot.orderNumber !== 'string' ||
+      !Array.isArray(snapshot.products) ||
+      snapshot.products.length > 100
+    )
+      throw new Error('Invalid final weight snapshot');
+    const products = (snapshot.products as unknown[]).map((value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value))
+        throw new Error('Invalid final weight product');
+      const item = value as Record<string, unknown>;
+      if (typeof item.itemId !== 'string' || typeof item.description !== 'string')
+        throw new Error('Invalid final weight product');
+      return {
+        ...(exposeIds ? { itemId: item.itemId } : {}),
+        description: item.description,
+        ...(typeof item.orderedKg === 'string' ? { orderedKg: item.orderedKg } : {}),
+        ...(typeof item.referenceKg === 'string' ? { referenceKg: item.referenceKg } : {}),
+        ...(typeof item.measuredKg === 'string' ? { measuredKg: item.measuredKg } : {}),
+        ...(typeof item.measuredDiscrepancyKg === 'string'
+          ? { measuredDiscrepancyKg: item.measuredDiscrepancyKg }
+          : {}),
+        ...(typeof item.orderedMeasuredDiscrepancyKg === 'string'
+          ? { orderedMeasuredDiscrepancyKg: item.orderedMeasuredDiscrepancyKg }
+          : {}),
+        ...(typeof item.evidenceReference === 'string'
+          ? { evidenceReference: item.evidenceReference }
+          : {}),
+      };
+    });
+    return {
+      ...(exposeIds ? { orderId: record.orderId } : {}),
+      orderNumber: snapshot.orderNumber,
+      products,
+      ...(typeof snapshot.orderedKg === 'string' ? { orderedKg: snapshot.orderedKg } : {}),
+      ...(typeof snapshot.referenceKg === 'string' ? { referenceKg: snapshot.referenceKg } : {}),
+      ...(snapshot.referenceKind === 'PRODUCTION_OUTPUT' ||
+      snapshot.referenceKind === 'PACKED_STOCK'
+        ? { referenceKind: snapshot.referenceKind }
+        : {}),
+      status: 'WEIGHED' as const,
+      measurement: {
+        measuredKg: record.measuredKg,
+        ...(typeof snapshot.discrepancyKg === 'string'
+          ? { discrepancyKg: snapshot.discrepancyKg }
+          : {}),
+        ...(typeof snapshot.orderedDiscrepancyKg === 'string'
+          ? { orderedDiscrepancyKg: snapshot.orderedDiscrepancyKg }
+          : {}),
+        ...(record.evidenceReference === undefined
+          ? {}
+          : { evidenceReference: record.evidenceReference }),
+        recordedAt: record.recordedAt,
+      },
+    };
+  }
+  const finalWeighingCursors = new FinalWeighingCursors(
+    config.browser?.secret ?? randomUUID(),
+    config.browser?.origin ?? '',
+  );
+  const finalWeighingOrders = async (
+    actor: ExecutionContext,
+    cursor: string | undefined,
+    sessionBinding: string,
+  ) => {
+    if (!(await finalWeighingCurrent(actor))) throw new IdentityError('forbidden');
+    const binding = finalWeighingCursors.binding({
+      purpose: 'final-weighing',
+      installation: actor.installationId,
+      authority: actor.authorityScopeId,
+      subject: actor.principal.subject,
+      role: actor.actorRole,
+      session: sessionBinding,
+    });
+    let page;
+    try {
+      page = finalWeighingCursors.read(cursor, binding);
+    } catch {
+      throw new IdentityError('invalid');
+    }
+    const tx = await transactions.begin('read-snapshot');
+    const orders = [];
+    let nextCursor: string | undefined;
+    try {
+      const ctx = { actor, transaction: tx.context };
+      const candidates = await finalWeighingReadiness.candidateIds(ctx, page.afterNumber);
+      if (candidates.length > 50)
+        nextCursor = finalWeighingCursors.next(candidates[49]!, page.issuedAt, binding);
+      for (const number of candidates.slice(0, 50)) {
+        const id = await finalWeighingSales.idByNumber(ctx, number);
+        if (!id) continue;
+        const saved = await finalWeighingStore.get(ctx, id);
+        if (saved) {
+          orders.push(finalWeighingProjection(saved));
+          continue;
+        }
+        const ready = await finalWeighingReadiness.read(ctx, id);
+        if (ready) {
+          const orderedKg =
+            ready.products.length > 0 &&
+            ready.products.every(
+              (product) =>
+                typeof product.orderedKg === 'string' &&
+                /^[1-9][0-9]{0,19}$/u.test(product.orderedKg),
+            )
+              ? ready.products
+                  .reduce((total, product) => total + BigInt(product.orderedKg!), 0n)
+                  .toString()
+              : undefined;
+          orders.push({
+            orderNumber: ready.orderNumber,
+            products: ready.products.map((product) => ({
+              description: product.description,
+              ...(product.orderedKg === undefined ? {} : { orderedKg: product.orderedKg }),
+              ...(product.referenceKg === undefined ? {} : { referenceKg: product.referenceKg }),
+            })),
+            ...(orderedKg === undefined ? {} : { orderedKg }),
+            ...(ready.referenceKg === undefined ? {} : { referenceKg: ready.referenceKg }),
+            referenceKind: ready.referenceKind,
+            readinessBinding: finalWeighingBinding(ready),
+            status: 'READY' as const,
+          });
+        }
+      }
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    } finally {
+      await tx.release();
+    }
+    if (!(await finalWeighingCurrent(actor))) throw new IdentityError('forbidden');
+    return { orders, ...(nextCursor === undefined ? {} : { nextCursor }) };
+  };
+  const finalWeighingSalesRead = async (actor: ExecutionContext, id: string) => {
+    if (!(await finalWeighingCurrent(actor, true))) throw new IdentityError('forbidden');
+    const tx = await transactions.begin('read-snapshot');
+    let result;
+    try {
+      result = finalWeighingProjection(
+        await finalWeighingStore.get({ actor, transaction: tx.context }, id, actor.customerScope),
+        true,
+      );
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    } finally {
+      await tx.release();
+    }
+    if (!(await finalWeighingCurrent(actor, true))) throw new IdentityError('forbidden');
+    return result;
+  };
+  const finalWeighingHandler = createFinalWeighingHandler({
+    identity,
+    command,
+    resolveOrder: async (actor, number) => {
+      if (!(await finalWeighingCurrent(actor))) throw new IdentityError('forbidden');
+      const tx = await transactions.begin('read-snapshot');
+      let id;
+      try {
+        id = await finalWeighingSales.idByNumber({ actor, transaction: tx.context }, number);
+        await tx.commit();
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      } finally {
+        await tx.release();
+      }
+      if (!(await finalWeighingCurrent(actor))) throw new IdentityError('forbidden');
+      return id;
+    },
+    orders: finalWeighingOrders,
+    salesRead: finalWeighingSalesRead,
+  });
   const inboundQuery = async (
     kind: InboundQueryName,
     input: Record<string, unknown>,
@@ -2217,6 +2450,44 @@ export function compose(config: Readonly<Config>) {
     identity,
     command,
     query: productionReadQuery,
+    fulfillmentPreview: async (salesOrderId, principal, customerId, signal) => {
+      await identity.authorizePlanningReader(principal, [customerId], undefined, signal);
+      const actor = await identity.planningContext(principal, customerId, signal);
+      const tx = await planningReadTransactions.begin('write', signal);
+      let result;
+      let snapshotAt = '';
+      try {
+        snapshotAt = (await tx.decisionTime()).toISOString();
+        const request: CommandRequest = {
+          command: 'DeclareProductionFulfillment',
+          contract_version: 1,
+          idempotency_key: randomUUID(),
+          target: { kind: 'sales-order', id: salesOrderId },
+          payload: {},
+          preconditions: {},
+        };
+        result = await production.fulfillmentPreview(
+          { actor, request, transaction: tx.context },
+          salesOrderId,
+        );
+        await tx.commit();
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      } finally {
+        await tx.release();
+      }
+      await identity.authorizePlanningReader(principal, [customerId], undefined, signal);
+      signal.throwIfAborted();
+      return {
+        data: result,
+        observation: {
+          snapshotAt,
+          respondedAt: new Date(Math.max(Date.now(), Date.parse(snapshotAt))).toISOString(),
+          consistency: 'READ_COMMITTED',
+        },
+      };
+    },
   });
 
   const executionAdmissions = new WeakMap<TransactionContext, ExecutionContext>();
@@ -2677,6 +2948,7 @@ export function compose(config: Readonly<Config>) {
               inbound: inboundHandler,
               receiving: receivingHandler,
               inventory: createInventoryReadHandler({ identity, query: inventoryDiscoveryQuery }),
+              finalWeighing: finalWeighingHandler,
               sales: createSalesBrowserHandler({ identity, command, query: salesBrowserQuery }),
               shipping: createShippingBrowserHandler({
                 identity,

@@ -15,6 +15,11 @@ import type {
   Station,
 } from '../../modules/production/index.js';
 import type { JsonObject } from '@navard/shared-kernel';
+import type {
+  FinalWeighingContext,
+  FinalWeighingOrder,
+  FinalWeighingUnit,
+} from '../../modules/sales/index.js';
 import { transactionClient } from './transaction.js';
 const scope = (c: ProductionContext) => [
   c.actor.installationId,
@@ -22,6 +27,42 @@ const scope = (c: ProductionContext) => [
   c.actor.customerScope,
 ];
 export class PostgresProductionStore implements ProductionStore, ProductionTraceSourcePort {
+  async fulfillmentDeclaration(c: ProductionContext, salesOrderId: string, itemId: string) {
+    return (
+      await transactionClient(c.transaction).query<{ orderBinding: string; evidence: JsonObject }>(
+        'SELECT order_binding AS "orderBinding",evidence FROM production.fulfillment_declaration WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=$4 AND item_id=$5',
+        [...scope(c), salesOrderId, itemId],
+      )
+    ).rows[0];
+  }
+  async fulfillmentOrders(c: ProductionContext, salesOrderId: string, itemId: string) {
+    return (
+      await transactionClient(c.transaction).query<{ record: ProductionOrder }>(
+        'SELECT record FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=$4 AND item_id=$5 ORDER BY order_id',
+        [...scope(c), salesOrderId, itemId],
+      )
+    ).rows.map((row) => row.record);
+  }
+  async saveFulfillmentDeclaration(
+    c: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+    orderBinding: string,
+    evidence: JsonObject,
+  ) {
+    await transactionClient(c.transaction).query(
+      'INSERT INTO production.fulfillment_declaration(installation_id,authority_scope,customer_id,sales_order_id,item_id,order_binding,evidence,issuer,subject) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)',
+      [
+        ...scope(c),
+        salesOrderId,
+        itemId,
+        orderBinding,
+        JSON.stringify(evidence),
+        c.actor.principal.issuer,
+        c.actor.principal.subject,
+      ],
+    );
+  }
   async conversionEligible(c: ProductionContext, stationId: string, operator: boolean) {
     const db = transactionClient(c.transaction);
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
@@ -495,5 +536,130 @@ export class PostgresProductionStore implements ProductionStore, ProductionTrace
         f.actor.role,
       ],
     );
+  }
+}
+
+type DeclaredOrder = { orderId: string; factIds: string[] };
+type Source = { orderId: string; itemId: string; factId: string; kind: string; data: JsonObject };
+
+/** Production-owned exact declaration and immutable final-product source read. */
+export class FinalWeighingProductionRead {
+  async completed(
+    ctx: FinalWeighingContext,
+    order: FinalWeighingOrder,
+  ): Promise<FinalWeighingUnit[] | undefined> {
+    const client = transactionClient(ctx.transaction);
+    const args = [
+      ctx.actor.installationId,
+      ctx.actor.authorityScopeId,
+      order.customerId,
+      order.orderId,
+    ];
+    const declarations = await client.query<{
+      itemId: string;
+      orderBinding: string;
+      evidence: JsonObject;
+    }>(
+      'SELECT item_id AS "itemId",order_binding AS "orderBinding",evidence FROM production.fulfillment_declaration WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=$4 ORDER BY item_id',
+      args,
+    );
+    if (declarations.rows.length !== order.items.length) return;
+    const expected = new Map<string, { itemId: string; factIds: string[] }>();
+    for (const item of order.items) {
+      const declaration = declarations.rows.find((row) => row.itemId === item.id);
+      if (
+        !declaration ||
+        declaration.orderBinding !== order.binding ||
+        !Array.isArray(declaration.evidence.orders) ||
+        !declaration.evidence.orders.length
+      )
+        return;
+      for (const value of declaration.evidence.orders) {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+        const row = value as unknown as DeclaredOrder;
+        if (
+          !validUuid(row.orderId) ||
+          !Array.isArray(row.factIds) ||
+          row.factIds.some((id) => !validUuid(id)) ||
+          new Set(row.factIds).size !== row.factIds.length ||
+          expected.has(row.orderId)
+        )
+          return;
+        expected.set(row.orderId, { itemId: item.id, factIds: row.factIds });
+      }
+    }
+    const orders = await client.query<{ id: string; itemId: string; state: string }>(
+      'SELECT order_id AS id,item_id AS "itemId",state FROM production.production_order WHERE installation_id=$1 AND authority_scope=$2 AND customer_id=$3 AND sales_order_id=$4 ORDER BY order_id',
+      args,
+    );
+    if (
+      orders.rows.length !== expected.size ||
+      orders.rows.some(
+        (row) =>
+          !['COMPLETED', 'CLOSED'].includes(row.state) ||
+          expected.get(row.id)?.itemId !== row.itemId,
+      )
+    )
+      return;
+    const facts = await client.query<Source>(
+      `SELECT p.order_id AS "orderId",p.item_id AS "itemId",f.fact_id AS "factId",f.kind,f.data
+       FROM production.production_order p JOIN production.source_fact f USING(installation_id,authority_scope,customer_id,order_id)
+       WHERE p.installation_id=$1 AND p.authority_scope=$2 AND p.customer_id=$3 AND p.sales_order_id=$4
+       ORDER BY p.item_id,p.order_id,f.fact_id`,
+      args,
+    );
+    for (const [id, evidence] of expected) {
+      const actual = facts.rows
+        .filter((fact) => fact.orderId === id)
+        .map((fact) => fact.factId)
+        .sort();
+      const declared = [...evidence.factIds].sort();
+      if (actual.length !== declared.length || actual.some((value, i) => value !== declared[i]))
+        return;
+    }
+    const products: FinalWeighingUnit[] = [];
+    for (const fact of facts.rows) {
+      if (
+        fact.kind !== 'OUTPUT' ||
+        !validUuid(fact.data.unitId) ||
+        typeof fact.data.kg !== 'string' ||
+        !/^[1-9][0-9]{0,19}$/u.test(fact.data.kg)
+      )
+        continue;
+      const isFinal = fact.data.disposition === 'FINAL';
+      const finalization =
+        fact.data.disposition === 'WIP'
+          ? facts.rows.find(
+              (other) =>
+                other.orderId === fact.orderId &&
+                other.kind === 'FINALIZED' &&
+                other.data.unitId === fact.data.unitId,
+            )
+          : undefined;
+      if (isFinal || finalization)
+        products.push({
+          itemId: fact.itemId,
+          unitId: fact.data.unitId,
+          kg: fact.data.kg,
+          sourceId: fact.factId,
+          ...(finalization ? { finalizationId: finalization.factId } : {}),
+        });
+    }
+    if (
+      !products.length ||
+      new Set(products.map((value) => value.unitId)).size !== products.length ||
+      orders.rows.some(
+        (entry) =>
+          !products.some(
+            (product) =>
+              product.itemId === entry.itemId &&
+              facts.rows.some(
+                (fact) => fact.factId === product.sourceId && fact.orderId === entry.id,
+              ),
+          ),
+      )
+    )
+      return;
+    return products;
   }
 }

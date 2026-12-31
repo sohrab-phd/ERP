@@ -10,6 +10,22 @@ import {
   type ProductionDependencies,
 } from '../../src/operator/production.js';
 
+void test('production fulfillment intent keeps the selected evidence and rejects duplicate or malformed lines', () => {
+  const itemId = randomUUID();
+  const body = productionCommandBody('DeclareProductionFulfillment', randomUUID(), {
+    lines: [{ itemId, evidenceBinding: 'a'.repeat(64) }],
+  });
+  assert.equal(validProductionBody(body), true);
+  const parsed = JSON.parse(body) as {
+    payload: { lines: { itemId: string; evidenceBinding: string }[] };
+  };
+  parsed.payload.lines.push({ ...parsed.payload.lines[0]! });
+  assert.equal(validProductionBody(JSON.stringify(parsed)), false);
+  parsed.payload.lines.pop();
+  parsed.payload.lines[0]!.evidenceBinding = 'not-a-binding';
+  assert.equal(validProductionBody(JSON.stringify(parsed)), false);
+});
+
 void test('planning correction stores exact blocked report identity and retains legacy recovery validation', () => {
   const instruction = { description: 'test', mode: 'PROCESS', input: { kind: 'ISSUED' } };
   const body = productionCommandBody('SetStationInstruction', randomUUID(), {

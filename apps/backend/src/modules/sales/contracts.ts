@@ -117,7 +117,8 @@ export interface FulfillmentAssessment {
   customerId: string;
   binding: string;
   state: 'DRAFT' | 'RECORDED';
-  mode?: 'STOCK' | 'MAKE';
+  mode?: 'STOCK' | 'MAKE' | 'MIXED';
+  lineMethods?: readonly { itemId: string; method: 'MAKE' | 'STOCK' }[];
   selections?: readonly StockSelection[];
   stock?: readonly StockView[];
   makeCandidates?: readonly MakeCandidate[];
@@ -194,6 +195,13 @@ export interface SalesStore {
     context: SalesContext,
     id: string,
     candidates?: readonly MakeCandidate[],
+  ): Promise<FulfillmentAssessment | undefined>;
+  recordMixedAssessment?(
+    context: SalesContext,
+    id: string,
+    lineMethods: readonly { itemId: string; method: 'MAKE' | 'STOCK' }[],
+    selections: readonly StockSelection[],
+    stock: readonly StockView[],
   ): Promise<FulfillmentAssessment | undefined>;
   customer(context: SalesContext, id: string): Promise<Customer | undefined>;
   order(context: SalesContext, id: string): Promise<SalesOrder | undefined>;

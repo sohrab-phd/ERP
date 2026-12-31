@@ -42,6 +42,7 @@ export async function grantRuntime(client, runtimeRole) {
   );
   await client.query('GRANT SELECT,INSERT ON shipping.dispatch TO ' + role);
   await client.query('GRANT USAGE ON SCHEMA production TO ' + role);
+  await client.query('GRANT SELECT,INSERT ON production.fulfillment_declaration TO ' + role);
   await client.query('GRANT SELECT,INSERT ON production.task_dispatch TO ' + role);
   await client.query('GRANT SELECT,INSERT,UPDATE ON production.station_responsibility TO ' + role);
   await client.query('GRANT SELECT,INSERT,UPDATE ON production.station_catalog TO ' + role);
@@ -81,6 +82,7 @@ export async function grantRuntime(client, runtimeRole) {
     'GRANT SELECT,INSERT,UPDATE ON sales.sales_order,sales.fulfillment_assessment TO ' + role,
   );
   await client.query('GRANT SELECT,INSERT ON sales.order_review TO ' + role);
+  await client.query('GRANT SELECT,INSERT ON sales.final_weighing TO ' + role);
   await client.query(
     'GRANT UPDATE(decision,decision_reason,decided_at) ON sales.order_review TO ' + role,
   );

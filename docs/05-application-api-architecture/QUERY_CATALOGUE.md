@@ -13,6 +13,31 @@ supersedes: null
 
 # Application Query Catalogue
 
+## UAT-17 production fulfillment preview
+
+`POST /ui-api/production/v1/fulfillment/preview` is an ACT-PLAN, selected-
+customer-scoped preview of Sales-line production completion evidence. It reports
+the observation as READ COMMITTED; the subsequent `DeclareProductionFulfillment`
+command validates the evidence binding again under the Sales-order lock. It does
+not itself declare completion. Current implementation and verification are in
+[UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+
+## UAT-17 final weighing (scoped Owner accepted)
+
+The Owner authorizes a dedicated organizational Warehouse projection of eligible
+complete orders and their final measurements. The intended browser routes are
+`POST /ui-api/weighing/v1/orders/query` and `/ui-api/weighing/v1/commands`; the
+separate `/ui-api/weighing/v1/sales/read` uses an existing authorized Sales actor
+and exact customer/order scope. The Warehouse list is bounded and cursor-paged;
+its approved fields are described in the [role matrix](../06-security-rbac-audit/ROLE_PERMISSION_MATRIX.md#uat-17-warehouse-final-weighing-exception).
+For a mixed order, eligibility requires the immutable Sales assignment and the
+verified stock and production readiness evidence for every respective line. The
+reference identifies the combined basis; it does not apportion an aggregate
+measurement to individual lines.
+The record is commercial measurement evidence, not an inventory quantity or
+authorization to ship or invoice. Actual implementation, verification and
+remaining readiness limits are recorded in [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+
 ## Bounded P4b Sales browser contracts — APR-050
 
 Exactly six POST reads under `/ui-api/sales/v1/`, authorized by

@@ -57,10 +57,12 @@ export async function openIntent(value: string, secret: string): Promise<Intent>
       '/purchasing/purchases',
       '/purchasing/proformas',
       '/finance/invoice-evidence',
+      '/weighing/v1/commands',
     ].includes(intent.path) ||
     (intent.role === 'ACT-SALES' && intent.path !== '/finance/invoice-evidence') ||
     (intent.path === '/finance/invoice-evidence' && intent.role !== 'ACT-SALES') ||
     (intent.path === '/purchasing/receiving/confirm' && intent.role !== 'ACT-WH') ||
+    (intent.path === '/weighing/v1/commands' && intent.role !== 'ACT-WH') ||
     (['/purchasing/purchases', '/purchasing/proformas'].includes(intent.path) &&
       intent.role !== 'ACT-PROC') ||
     typeof intent.body !== 'string'

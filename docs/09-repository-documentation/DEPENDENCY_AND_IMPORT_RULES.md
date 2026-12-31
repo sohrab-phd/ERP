@@ -13,6 +13,17 @@ supersedes: null
 
 # Dependency and Import Rules
 
+## UAT-17 historical test-runtime exception
+
+The Owner authorizes one test-only boundary-checker exception for the verified
+per-run runtime loader in `apps/backend/tests/support/historical-owners.ts`.
+The exception binds the exact fixture and loader expression to its reviewed
+source; a changed fixture must fail the check until separately reviewed. It
+does not authorize other dynamic imports, private module imports, production
+exceptions or directory-wide exclusions. The historical runtime remains a test
+fixture; it does not change current command or Inventory posting authorization.
+Verification and acceptance status are recorded in [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+
 ## Bounded P4b owner read composition — APR-050
 
 [APR-050](../00-governance/approved-baselines/APR-050-p4b-sales-ui-implementation-authorization.md)

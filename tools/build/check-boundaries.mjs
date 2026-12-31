@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, relative, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 const root = process.cwd();
 const files = [];
 const walk = (p) => {
@@ -16,6 +17,30 @@ walk(resolve('packages/shared-kernel'));
 const owner = (f) => (f.startsWith(resolve('packages/shared-kernel') + sep) ? 'kernel' : 'backend');
 const edges = new Map();
 const issues = [];
+// UAT-17 Owner-authorized test-only exception. Pin the entire reviewed loader,
+// not just its import expression: changing where `target` comes from must fail
+// closed. Line-ending normalization permits the same source on Windows checkout.
+const historicalFixture = resolve('apps/backend/tests/support/historical-owners.ts');
+const historicalFixtureSha256 = '95cd0361218804322c4938f86d8f0871174f3c696d8c12efb8fc8d7f284637ed';
+const historicalImport = (file, source, node) => {
+  if (
+    file !== historicalFixture ||
+    createHash('sha256').update(source.text.replace(/\r\n/g, '\n')).digest('hex') !==
+      historicalFixtureSha256 ||
+    node.expression.kind !== ts.SyntaxKind.ImportKeyword ||
+    node.arguments.length !== 1 ||
+    node.arguments[0]?.getText(source) !== 'pathToFileURL(target).href' ||
+    !ts.isAsExpression(node.parent) ||
+    !ts.isReturnStatement(node.parent.parent)
+  )
+    return false;
+  const block = node.parent.parent.parent;
+  if (!ts.isBlock(block) || !ts.isFunctionDeclaration(block.parent)) return false;
+  const load = block.parent;
+  if (load.name?.text !== 'load' || !ts.isBlock(load.parent)) return false;
+  const outer = load.parent.parent;
+  return ts.isFunctionDeclaration(outer) && outer.name?.text === 'historicalOwners';
+};
 // APR-048 adds one Inventory-owned SELECT projection; writer ownership is unchanged.
 const discoveryReader = resolve(
   'apps/backend/src/infrastructure/postgresql/inventory-discovery-store.ts',
@@ -310,7 +335,7 @@ for (const file of files) {
         (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
     ) {
       if (node.arguments.length !== 1 || !node.arguments[0]) issues.push('Invalid dynamic import');
-      else check(node.arguments[0]);
+      else if (!historicalImport(file, source, node)) check(node.arguments[0]);
     }
     ts.forEachChild(node, visit);
   };

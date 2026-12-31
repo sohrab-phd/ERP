@@ -29,6 +29,7 @@ const commands = [
   'DraftFulfillmentAssessment',
   'RecordFulfillmentStock',
   'RecordFulfillmentMake',
+  'RecordFulfillmentMixed',
   'ConfirmSalesOrder',
   'DeclineSalesOrder',
   'ReferSalesOrder',

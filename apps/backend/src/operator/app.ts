@@ -33,6 +33,7 @@ import {
 import { textValue } from './display.js';
 import { createReceiving } from './receiving.js';
 import { createInventory } from './inventory.js';
+import { createFinalWeighing } from './final-weighing.js';
 import { createGenealogy, type TraceSeed, type TraceRole } from './genealogy.js';
 import { createSales } from './sales.js';
 import { createPasswordChange } from './administration.js';
@@ -149,6 +150,7 @@ let orderRead = 0,
 const arrivals = new Set<string>();
 let receivingEditor: ReturnType<typeof createReceiving> | undefined;
 let inventoryView: ReturnType<typeof createInventory> | undefined;
+let finalWeighingView: ReturnType<typeof createFinalWeighing> | undefined;
 let genealogyView: ReturnType<typeof createGenealogy> | undefined;
 let administrationView: ReturnType<typeof createAdministratorPortal> | undefined;
 let passwordView: ReturnType<typeof createPasswordChange> | undefined;
@@ -211,6 +213,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return n;
 }
 function clearBusiness() {
+  finalWeighingView?.clear();
+  finalWeighingView = undefined;
   conversionView?.clear();
   conversionView = undefined;
   invoiceEvidenceView?.clear();
@@ -598,6 +602,7 @@ function updateControls() {
   show('show-register', permissions().has('ACT-PROC') && role === 'ACT-PROC');
   show('show-receive', operationalIntake() && role === 'ACT-WH');
   show('show-inventory', operationalIntake() && role === 'ACT-WH');
+  show('show-final-weighing', operationalIntake() && role === 'ACT-WH');
   show('show-genealogy', traceScopes().length > 0);
   show('show-administration', canAdminister());
   show('show-purchase-evidence', operationalIntake() && role === 'ACT-PROC');
@@ -1295,6 +1300,7 @@ function navigate(panel: string, userNavigation = false) {
   if (panel !== 'execution-panel') executionView?.hide();
   if (panel !== 'execution-panel') conversionView?.hide();
   inventoryView?.hide();
+  if (panel !== 'final-weighing-panel') finalWeighingView?.hide();
   if (panel !== 'genealogy-panel') genealogyView?.hide();
   if (panel !== 'purchase-evidence-panel') purchaseEvidenceView?.hide();
   if (panel !== 'invoice-evidence-panel') invoiceEvidenceView?.hide();
@@ -1327,6 +1333,7 @@ function navigate(panel: string, userNavigation = false) {
     'receiving-panel',
     'arrival-panel',
     'inventory-panel',
+    'final-weighing-panel',
     'genealogy-panel',
     'sales-panel',
     'reservation-panel',
@@ -1616,6 +1623,21 @@ function navigate(panel: string, userNavigation = false) {
         : {}),
     });
     inventoryView.show();
+  }
+  if (panel === 'final-weighing-panel') {
+    if (role !== 'ACT-WH' || !operationalIntake() || !self) {
+      show(panel, false);
+      return;
+    }
+    finalWeighingView ??= createFinalWeighing({
+      root: el(panel),
+      canUse: () => !!self && role === 'ACT-WH' && operationalIntake() && !checkLocalExpiry(),
+      writeBlocked,
+      api: <T>(path: string, body: object, signal: AbortSignal) =>
+        api<T>(path, body, 'ACT-WH', signal),
+      command: (body: string) => startCommand('/weighing/v1/commands', body),
+    });
+    finalWeighingView.show();
   }
   if (panel === 'receiving-panel') {
     if (role !== 'ACT-WH' || !operationalIntake()) {
@@ -2359,6 +2381,8 @@ async function dispatchPending() {
       // Supplementary progress may outlive navigation or a newer command.
       // This exact intent was already terminally resolved at canonical readback.
       return true;
+    } else if (intent.path === '/weighing/v1/commands') {
+      message('وزن نهایی ثبت شد. فهرست را برای مشاهدهٔ نتیجه تازه‌سازی کنید.', 'success');
     } else {
       // Canonical exact-label lookup, not a local optimistic option or get-or-create.
       const options = await api<{ data: { items: Option[] } }>(
@@ -2435,6 +2459,7 @@ async function startCommand(path: string, body: string) {
   if (role === 'ACT-SALES' && (path !== '/finance/invoice-evidence' || !canWriteInvoiceEvidence()))
     return;
   if (path === '/finance/invoice-evidence' && role !== 'ACT-SALES') return;
+  if (path === '/weighing/v1/commands' && role !== 'ACT-WH') return;
   const actor = self,
     generation = epoch;
   busy = true;
@@ -3376,6 +3401,7 @@ for (const [id, panel] of [
   ['show-catalogues', 'catalogue-panel'],
   ['show-receive', 'receiving-panel'],
   ['show-inventory', 'inventory-panel'],
+  ['show-final-weighing', 'final-weighing-panel'],
   ['show-genealogy', 'genealogy-panel'],
   ['show-administration', 'administration-panel'],
   ['show-purchase-evidence', 'purchase-evidence-panel'],

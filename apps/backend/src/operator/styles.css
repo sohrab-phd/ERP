@@ -1373,6 +1373,38 @@ footer {
   --inventory-error: #8b2719;
   color: var(--inventory-text);
 }
+
+/* Final weighing keeps the existing warehouse palette and dense work layout. */
+#final-weighing-panel .final-weighing-orders,
+#final-weighing-panel .final-weighing-products {
+  list-style: none;
+  padding: 0;
+}
+#final-weighing-panel .final-weighing-orders li,
+#final-weighing-panel .final-weighing-products li {
+  border-block-end: 1px solid #d4dfe7;
+  padding-block: 0.5rem;
+}
+#final-weighing-panel .final-weighing-orders button {
+  text-align: start;
+}
+#final-weighing-panel dl {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) 1fr;
+  gap: 0.25rem 1rem;
+}
+#final-weighing-panel dd {
+  margin: 0;
+  unicode-bidi: isolate;
+}
+#final-weighing-panel fieldset label {
+  display: block;
+  margin-block: 0.75rem;
+}
+#final-weighing-panel fieldset input {
+  display: block;
+  max-inline-size: 100%;
+}
 #inventory-panel .inventory-toolbar {
   justify-content: flex-start;
 }
@@ -1943,6 +1975,15 @@ footer {
   align-items: center;
   gap: 8px;
   margin-block: 12px;
+}
+.production-workspace .production-fulfillment-line label {
+  flex-direction: row;
+  justify-content: flex-start;
+}
+.production-workspace .production-fulfillment-line input[type='checkbox'] {
+  flex: 0 0 26px;
+  align-self: center;
+  margin: 0;
 }
 .production-workspace .exact-value {
   display: inline-block;

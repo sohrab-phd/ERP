@@ -251,3 +251,37 @@ export const readAdministrationPackages: AdministrationProjectionReader = (actor
     input,
     `SELECT package_id AS id,state,order_id::text AS "orderId",customer_id::text AS "customerId",shipment_id::text AS "shipmentId" FROM shipping.package WHERE installation_id=$1 AND authority_scope=$2`,
   );
+
+import type { FinalWeighingContext } from '../../modules/sales/index.js';
+import type {
+  FinalWeighingOrder as Order,
+  FinalWeighingUnit as Unit,
+} from '../../modules/sales/index.js';
+const finalWeighingScope = (ctx: FinalWeighingContext) => [
+  ctx.actor.installationId,
+  ctx.actor.authorityScopeId,
+];
+/** Shipping-owned package custody, without changing shipment state. */
+export class FinalWeighingShippingRead {
+  async packed(ctx: FinalWeighingContext, order: Order): Promise<Unit[] | undefined> {
+    if (!Array.isArray(order.selections) || order.selections.length !== order.items.length) return;
+    const expected = order.selections
+      .flatMap((s) => s.unitIds.map((unitId) => `${s.itemId}:${unitId}`))
+      .sort();
+    if (
+      !expected.length ||
+      new Set(expected).size !== expected.length ||
+      order.items.some((i) => !order.selections!.some((s) => s.itemId === i.id && s.unitIds.length))
+    )
+      return;
+    const rows = (
+      await transactionClient(ctx.transaction).query<Unit>(
+        `SELECT c.item_id AS "itemId",c.unit_id AS "unitId",c.kg::text AS kg,c.reservation_id AS "reservationId",c.package_id AS "sourceId" FROM shipping.package p JOIN shipping.package_content c USING(installation_id,authority_scope,package_id) WHERE p.installation_id=$1 AND p.authority_scope=$2 AND p.order_id=$3 AND p.customer_id=$4 AND p.state IN ('PACKED','ASSIGNED_TO_SHIPMENT') AND c.active ORDER BY c.item_id,c.unit_id`,
+        [...finalWeighingScope(ctx), order.orderId, order.customerId],
+      )
+    ).rows;
+    const actual = rows.map((x) => `${x.itemId}:${x.unitId}`).sort();
+    if (actual.length !== expected.length || actual.some((x, i) => x !== expected[i])) return;
+    return rows;
+  }
+}

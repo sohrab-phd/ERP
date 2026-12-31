@@ -153,3 +153,22 @@ void test('Sales draft accepts a longer envelope while other Sales commands reta
   assert.ok(Buffer.byteLength(body, 'utf8') > 4096);
   assert.deepEqual((JSON.parse(body) as { payload: { items: typeof items } }).payload.items, items);
 });
+
+void test('Mixed Sales assessment preserves exact line methods, selected units and retry key', () => {
+  const payload = {
+    lineMethods: [
+      { itemId: target, method: 'MAKE' },
+      { itemId: customer, method: 'STOCK' },
+    ],
+    selections: [{ itemId: customer, unitIds: [key] }],
+  };
+  const serialized = salesCommandBody('RecordFulfillmentMixed', target, payload, key);
+  assert.deepEqual(JSON.parse(serialized), {
+    command: 'RecordFulfillmentMixed',
+    contract_version: 1,
+    idempotency_key: key,
+    target: { kind: 'fulfillment-assessment', id: target },
+    payload,
+    preconditions: {},
+  });
+});

@@ -1,5 +1,19 @@
 # UAT master tracker
 
+UAT-17 final weighing is **SCOPED OWNER ACCEPTED; unrestricted BLOCKED**: the
+implementation adds an explicit Production Manager fulfillment declaration, production-backed
+weighing and independently entered line weights to the packed-stock path. A new
+Sales-owned per-line supply assignment supports mixed readiness, with focused
+PostgreSQL and Sales Chromium evidence. The eight baseline Production unit
+failures have been corrected, the directly affected 63-case unit run passes, and
+the deterministic mixed weighing/unpack race passes. Two historical boundary
+findings were corrected, and the Owner-authorized, source-pinned test-only
+exception resolves the third; the boundary check passes. Scoped Owner acceptance
+is recorded for the verified scope; the documented business, verification and
+earlier UAT limitations remain in force.
+See [UAT-17](UAT-17-FINAL-WEIGHING.md) for evidence and limits.
+Prior blockers and UAT-22/UAT-23 carry-forwards remain in force.
+
 UAT-16's bounded correction is **OWNER ACCEPTED within the verified scope**.
 Forward migration 0042 adds explicit opening custody and independent internal
 conversion instructions without fictitious customer Production Orders. Individual
@@ -283,7 +297,7 @@ unavailable in this portal delivery; no test tooling is exposed.
 | 14 Production Management and Exceptions | BLOCKED | SCOPED CORRECTION ACCEPTED; unrestricted PENDING |
 | 15 Residual and Scrap | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 16 Coil to Sheet Conversion | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
-| 17 Final Weighing | NOT STARTED | PENDING |
+| 17 Final Weighing | SCOPED OWNER ACCEPTED; unrestricted BLOCKED | SCOPED ACCEPTED |
 | 18 Shipping and Delivery | NOT STARTED | PENDING |
 | 19 Invoicing | NOT STARTED | PENDING |
 | 20 Finance | NOT STARTED | PENDING |

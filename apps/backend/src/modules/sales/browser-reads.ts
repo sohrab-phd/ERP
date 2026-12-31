@@ -571,6 +571,9 @@ export class SalesBrowserReads {
           : {}),
         ...(row.observedAt ? { observedAt: row.observedAt } : {}),
         ...(row.makeCandidates ? { makeCandidates: row.makeCandidates } : {}),
+        ...(row.lineMethods
+          ? { lineMethods: row.lineMethods.map(({ itemId, method }) => ({ itemId, method })) }
+          : {}),
       };
     }
     const order = await this.store.order(context, input.orderId!);

@@ -27,6 +27,7 @@ const commands = new Map([
   ['DraftFulfillmentAssessment', 'fulfillment-assessment'],
   ['RecordFulfillmentStock', 'fulfillment-assessment'],
   ['RecordFulfillmentMake', 'fulfillment-assessment'],
+  ['RecordFulfillmentMixed', 'fulfillment-assessment'],
   ['ConfirmSalesOrder', 'sales-order'],
   ['DeclineSalesOrder', 'sales-order'],
   ['ReferSalesOrder', 'sales-order'],

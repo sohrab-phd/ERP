@@ -1,5 +1,5 @@
 import { validateLineageCapacity } from './lineage.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BusinessRejection,
   TechnicalError,
@@ -85,24 +85,33 @@ const operationCommands = [
   ...instructionCommands,
 ];
 const responsibilityCommands = ['SetStationResponsibility', 'EndStationResponsibility'];
+const fulfillmentCommands = ['DeclareProductionFulfillment'];
 export const productionCommands = [
   ...orderCommands,
   ...allocationCommands,
   ...operationCommands,
   ...responsibilityCommands,
+  ...fulfillmentCommands,
 ];
 const commands = productionCommands;
 export function productionTarget(
   command: string,
-): 'production-order' | 'production-operation' | 'material-allocation' | 'station-assignment' {
+):
+  | 'production-order'
+  | 'production-operation'
+  | 'material-allocation'
+  | 'station-assignment'
+  | 'sales-order' {
   if (!commands.includes(command)) reject('GUARD_INVARIANT', 'Unknown Production command');
-  return responsibilityCommands.includes(command)
-    ? 'station-assignment'
-    : allocationCommands.includes(command)
-      ? 'material-allocation'
-      : operationCommands.includes(command)
-        ? 'production-operation'
-        : 'production-order';
+  return fulfillmentCommands.includes(command)
+    ? 'sales-order'
+    : responsibilityCommands.includes(command)
+      ? 'station-assignment'
+      : allocationCommands.includes(command)
+        ? 'material-allocation'
+        : operationCommands.includes(command)
+          ? 'production-operation'
+          : 'production-order';
 }
 export function productionRole(command: string): 'ACT-PLAN' | 'ACT-OP' {
   if (!commands.includes(command)) reject('GUARD_INVARIANT', 'Unknown Production command');
@@ -380,6 +389,7 @@ export class ProductionService {
         expectedAssignmentId: scalar,
       },
       EndStationResponsibility: {},
+      DeclareProductionFulfillment: { lines: record({ itemId: scalar, evidenceBinding: scalar }) },
       DraftProductionOrder: {
         salesOrderId: scalar,
         itemId: scalar,
@@ -500,6 +510,272 @@ export class ProductionService {
     if (!this.store.hasOrderForSales) throw new TechnicalError('incompatible');
     return this.store.hasOrderForSales(ctx, salesOrderId);
   }
+  private async fulfillmentLine(
+    ctx: ProductionContext,
+    salesOrderId: string,
+    itemId: string,
+    orderBinding: string,
+  ) {
+    if (
+      !this.store.fulfillmentOrders ||
+      !this.store.fulfillmentDeclaration ||
+      !this.store.stationEvent ||
+      !this.inventory.closureReady
+    )
+      throw new TechnicalError('incompatible');
+    const declared = await this.store.fulfillmentDeclaration(ctx, salesOrderId, itemId);
+    const orders = await this.store.fulfillmentOrders(ctx, salesOrderId, itemId);
+    const evidenceOrders: JsonObject[] = [];
+    const summaries: {
+      orderId: string;
+      state: string;
+      operationCount: number;
+      completedOperations: number;
+      finalProductFacts: number;
+      materialResolved: boolean;
+      finalOutputKg?: string;
+    }[] = [];
+    let eligible = orders.length > 0 && !declared;
+    let incompleteWork = false;
+    let materialUnresolved = false;
+    for (const order of orders) {
+      const operations = await this.store.operations(ctx, order.id);
+      const facts = await this.store.facts(ctx, order.id);
+      const allocations = await this.store.allocations(ctx, order.id);
+      let materialResolved = true;
+      if (
+        !['COMPLETED', 'CLOSED'].includes(order.state) ||
+        order.orderBinding !== orderBinding ||
+        !operations.length ||
+        operations.some((op) => op.state !== 'COMPLETED') ||
+        !facts.some(
+          (fact) =>
+            (fact.kind === 'OUTPUT' && fact.data.disposition === 'FINAL') ||
+            fact.kind === 'FINALIZED',
+        )
+      ) {
+        incompleteWork = true;
+        eligible = false;
+      }
+      if (allocations.some((a) => ['PLANNED', 'ASSIGNED'].includes(a.state))) {
+        materialUnresolved = true;
+        materialResolved = false;
+        eligible = false;
+      }
+      const operationEvidence: JsonObject[] = [];
+      for (const operation of operations) {
+        const instruction = await this.store.stationInstruction?.(ctx, operation);
+        const event = await this.store.stationEvent(ctx, operation);
+        if (instruction && event?.kind !== 'RESULT') {
+          incompleteWork = true;
+          eligible = false;
+        }
+        operationEvidence.push({
+          id: operation.id,
+          state: operation.state,
+          stationEventId: event?.eventId ?? null,
+        });
+      }
+      const units = [
+        ...new Set([
+          ...allocations.flatMap((row) =>
+            row.state === 'ISSUED' && row.unitId ? [row.unitId] : [],
+          ),
+          ...facts.flatMap((row) =>
+            row.kind === 'OUTPUT' && row.data.disposition === 'WIP' && validUuid(row.data.unitId)
+              ? [row.data.unitId]
+              : [],
+          ),
+        ]),
+      ];
+      for (let index = 0; index < units.length; index += 32)
+        if (!(await this.inventory.closureReady(ctx, order.id, units.slice(index, index + 32)))) {
+          materialUnresolved = true;
+          materialResolved = false;
+          eligible = false;
+        }
+      const finalUnits = new Map<string, bigint>();
+      let outputUsable = true;
+      const finalizations = facts.filter((fact) => fact.kind === 'FINALIZED');
+      for (const finalization of finalizations) {
+        const unit = finalization.data.unitId;
+        if (
+          !validUuid(unit) ||
+          finalizations.filter((fact) => fact.data.unitId === unit).length !== 1 ||
+          facts.filter(
+            (fact) =>
+              fact.kind === 'OUTPUT' &&
+              fact.data.disposition === 'WIP' &&
+              fact.data.unitId === unit,
+          ).length !== 1
+        )
+          outputUsable = false;
+      }
+      for (const fact of facts) {
+        if (fact.kind !== 'OUTPUT') continue;
+        const finalized =
+          fact.data.disposition === 'WIP' &&
+          facts.some(
+            (other) => other.kind === 'FINALIZED' && other.data.unitId === fact.data.unitId,
+          );
+        if (fact.data.disposition !== 'FINAL' && !finalized) continue;
+        if (
+          !validUuid(fact.data.unitId) ||
+          typeof fact.data.kg !== 'string' ||
+          !/^[1-9][0-9]{0,19}$/u.test(fact.data.kg) ||
+          finalUnits.has(fact.data.unitId)
+        ) {
+          outputUsable = false;
+          continue;
+        }
+        finalUnits.set(fact.data.unitId, BigInt(fact.data.kg));
+      }
+      const finalOutputKg =
+        outputUsable && finalUnits.size
+          ? [...finalUnits.values()].reduce((sum, value) => sum + value, 0n).toString()
+          : undefined;
+      if (finalOutputKg === undefined) {
+        incompleteWork = true;
+        eligible = false;
+      }
+      summaries.push({
+        orderId: order.id,
+        state: order.state,
+        operationCount: operations.length,
+        completedOperations: operations.filter((operation) => operation.state === 'COMPLETED')
+          .length,
+        finalProductFacts: facts.filter(
+          (fact) =>
+            (fact.kind === 'OUTPUT' && fact.data.disposition === 'FINAL') ||
+            fact.kind === 'FINALIZED',
+        ).length,
+        materialResolved,
+        ...(finalOutputKg === undefined ? {} : { finalOutputKg }),
+      });
+      evidenceOrders.push({
+        orderId: order.id,
+        state: order.state,
+        routeVersion: order.routeVersion,
+        operations: operationEvidence,
+        factIds: facts.map((fact) => fact.id).sort(),
+        allocations: allocations
+          .map((allocation) => ({
+            id: allocation.id,
+            state: allocation.state,
+            unitId: allocation.unitId ?? null,
+            kg: allocation.kg,
+          }))
+          .sort((a, b) => a.id.localeCompare(b.id)),
+      });
+    }
+    const evidence = { orders: evidenceOrders } as JsonObject;
+    const evidenceBinding = createHash('sha256')
+      .update(canonicalJson({ salesOrderId, itemId, orderBinding, evidence }))
+      .digest('hex');
+    return {
+      itemId,
+      declared: !!declared,
+      eligible,
+      ...(!eligible
+        ? {
+            reason: declared
+              ? 'DECLARED'
+              : !orders.length
+                ? 'NO_ORDERS'
+                : incompleteWork
+                  ? 'INCOMPLETE_WORK'
+                  : materialUnresolved
+                    ? 'MATERIAL_UNRESOLVED'
+                    : 'INCOMPLETE_WORK',
+          }
+        : {}),
+      orders: summaries,
+      ...(eligible ? { evidenceBinding } : {}),
+      evidence,
+    };
+  }
+  async fulfillmentPreview(ctx: ProductionContext, salesOrderId: string) {
+    await this.authorize(ctx, 'ACT-PLAN');
+    id(salesOrderId);
+    const demand = await this.demand.demand(ctx, salesOrderId, ctx.actor.customerScope!);
+    if (!demand || demand.customerId !== ctx.actor.customerScope)
+      reject('GUARD_ACTOR', 'Production demand unavailable');
+    const lines = [];
+    for (const item of demand.items) {
+      const line = await this.fulfillmentLine(ctx, salesOrderId, item.id, demand.binding);
+      lines.push({
+        itemId: line.itemId,
+        declared: line.declared,
+        eligible: line.eligible,
+        orders: line.orders,
+        ...(line.reason === undefined ? {} : { reason: line.reason }),
+        ...(line.evidenceBinding === undefined ? {} : { evidenceBinding: line.evidenceBinding }),
+        type: item.type,
+        ...(item.demandedKg === undefined
+          ? { requestedPieces: item.requestedPieces }
+          : { demandedKg: item.demandedKg }),
+      });
+    }
+    await this.authorize(ctx, 'ACT-PLAN');
+    return { salesOrderId, lines };
+  }
+  private async declareFulfillment(ctx: ProductionContext): Promise<CommandDecision> {
+    await this.authorize(ctx, 'ACT-PLAN');
+    exact(ctx.request.payload, ['lines']);
+    const raw = list(ctx.request.payload.lines, 8);
+    if (!raw.length) reject('GUARD_INVARIANT', 'Select at least one production demand line');
+    const lines = raw.map((entry) => {
+      const value = object(entry);
+      exact(value, ['itemId', 'evidenceBinding']);
+      id(value.itemId);
+      if (
+        typeof value.evidenceBinding !== 'string' ||
+        !/^[a-f0-9]{64}$/u.test(value.evidenceBinding)
+      )
+        reject('GUARD_INVARIANT', 'Invalid production evidence binding');
+      return { itemId: value.itemId, evidenceBinding: value.evidenceBinding };
+    });
+    if (new Set(lines.map((line) => line.itemId)).size !== lines.length)
+      reject('GUARD_INVARIANT', 'Duplicate demand line');
+    await this.store.lockSalesOrder(ctx, ctx.request.target.id);
+    await this.authorize(ctx, 'ACT-PLAN');
+    const demand = await this.demand.demand(ctx, ctx.request.target.id, ctx.actor.customerScope!);
+    if (
+      !demand ||
+      demand.customerId !== ctx.actor.customerScope ||
+      lines.some((line) => !demand.items.some((item) => item.id === line.itemId))
+    )
+      reject('GUARD_ACTOR', 'Production demand unavailable');
+    if (!this.store.saveFulfillmentDeclaration) throw new TechnicalError('incompatible');
+    const ready: { itemId: string; evidence: JsonObject }[] = [];
+    for (const line of lines) {
+      const current = await this.fulfillmentLine(ctx, demand.id, line.itemId, demand.binding);
+      if (current.declared || !current.eligible)
+        reject('GUARD_STATE', 'Production demand is not eligible for declaration');
+      if (current.evidenceBinding !== line.evidenceBinding)
+        reject('GUARD_CONFLICT', 'Production evidence changed');
+      ready.push({ itemId: line.itemId, evidence: current.evidence });
+    }
+    await this.authorize(ctx, 'ACT-PLAN');
+    for (const line of ready)
+      await this.store.saveFulfillmentDeclaration(
+        ctx,
+        demand.id,
+        line.itemId,
+        demand.binding,
+        line.evidence,
+      );
+    return {
+      outcome: 'accepted',
+      factIdentity: demand.id,
+      event: 'ProductionFulfillmentDeclared',
+      data: {
+        salesOrderId: demand.id,
+        customerId: demand.customerId,
+        itemIds: ready.map((line) => line.itemId),
+      },
+    };
+  }
   private async authorize(ctx: ProductionContext, role?: 'ACT-PLAN' | 'ACT-OP'): Promise<void> {
     if (
       ctx.actor.temporary === true ||
@@ -524,6 +800,9 @@ export class ProductionService {
     await this.store.lockSalesOrder(ctx, initial.salesOrderId);
     await this.store.lockOrder(ctx, initial.id);
     const value = await this.order(ctx, initial.id);
+    if (!this.store.fulfillmentDeclaration) throw new TechnicalError('incompatible');
+    if (await this.store.fulfillmentDeclaration(ctx, value.salesOrderId, value.itemId))
+      reject('GUARD_STATE', 'Production demand has been declared complete');
     const demand = await this.demand.demand(ctx, value.salesOrderId, value.customerId);
     const item = demand?.items.find((line) => line.id === value.itemId);
     if (
@@ -579,13 +858,15 @@ export class ProductionService {
   ): Promise<CommandDecision> {
     const ctx = snapshot({ request, actor, transaction }),
       r = ctx.request;
-    const kind = responsibilityCommands.includes(r.command)
-      ? 'station-assignment'
-      : allocationCommands.includes(r.command)
-        ? 'material-allocation'
-        : operationCommands.includes(r.command)
-          ? 'production-operation'
-          : 'production-order';
+    const kind = fulfillmentCommands.includes(r.command)
+      ? 'sales-order'
+      : responsibilityCommands.includes(r.command)
+        ? 'station-assignment'
+        : allocationCommands.includes(r.command)
+          ? 'material-allocation'
+          : operationCommands.includes(r.command)
+            ? 'production-operation'
+            : 'production-order';
     if (
       !commands.includes(r.command) ||
       r.contract_version !== 1 ||
@@ -619,6 +900,7 @@ export class ProductionService {
     )
       reject('GUARD_ACTOR', 'Use the assigned workstation instruction');
     await this.authorize(ctx);
+    if (r.command === 'DeclareProductionFulfillment') return this.declareFulfillment(ctx);
     if (r.command === 'DraftProductionOrder') return this.draft(ctx);
     if (r.command === 'DispatchStationTask' || r.command === 'AuthorizeStationTaskResumption')
       return this.dispatchTask(ctx);
@@ -646,6 +928,9 @@ export class ProductionService {
     await this.store.lockSalesOrder(ctx, salesOrderId);
     await this.store.lockOrder(ctx, ctx.request.target.id);
     await this.authorize(ctx, 'ACT-PLAN');
+    if (!this.store.fulfillmentDeclaration) throw new TechnicalError('incompatible');
+    if (await this.store.fulfillmentDeclaration(ctx, salesOrderId, itemId))
+      reject('GUARD_STATE', 'Production demand has been declared complete');
     const demand = await this.demand.demand(ctx, salesOrderId, ctx.actor.customerScope!);
     const item = demand?.items.find((line) => line.id === itemId);
     if (!demand || demand.customerId !== ctx.actor.customerScope || !item)

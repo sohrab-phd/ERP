@@ -133,3 +133,22 @@ void test('Sales draft recovery keeps the larger multiline payload bound to the 
   );
   await assert.rejects(sealSalesIntent({ ...draft, body: body + ' '.repeat(128 * 1024) }, secret));
 });
+
+void test('Mixed assessment recovery retains the original serialized command and scope', async () => {
+  const value = intent();
+  value.body = JSON.stringify({
+    command: 'RecordFulfillmentMixed',
+    contract_version: 1,
+    idempotency_key: randomUUID(),
+    target: { kind: 'fulfillment-assessment', id: randomUUID() },
+    payload: {
+      lineMethods: [
+        { itemId: randomUUID(), method: 'MAKE' },
+        { itemId: randomUUID(), method: 'STOCK' },
+      ],
+      selections: [],
+    },
+    preconditions: {},
+  });
+  assert.deepEqual(await openSalesIntent(await sealSalesIntent(value, secret), secret), value);
+});

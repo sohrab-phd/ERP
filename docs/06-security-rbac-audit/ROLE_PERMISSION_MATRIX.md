@@ -13,6 +13,32 @@ supersedes: null
 
 # Role Permission and Scope Matrix
 
+## UAT-17 Production Manager declaration authorization
+
+The Owner authorizes a current, customer-scoped Production Manager (`ACT-PLAN`)
+to inspect the bounded production-fulfillment evidence for the selected Sales
+order and declare eligible production-backed lines complete. This grants no
+reopening, order amendment, Warehouse disclosure, Shipping or Finance authority.
+The declaration must revalidate current scope and actual production evidence in
+the command transaction and retain actor and audit history. Implementation status
+and actual verification are in [UAT-17](../uat/UAT-17-FINAL-WEIGHING.md).
+For mixed orders, the Production Manager's planning and declaration scope covers
+only lines assigned to production by the immutable Sales assessment.
+
+## UAT-17 Warehouse final-weighing exception
+
+The Owner authorizes the current organizational Warehouse Manager, within its
+installation and operational authority, to use a dedicated final-weighing
+projection and record a complete-order measurement. The projection is limited to
+Sales Order business number, eligible product references/descriptions, relevant
+ordered and verified reference weights, readiness/weighing status and associated
+measurement records. It does not disclose contact details, prices, discounts,
+financial records, general Sales/Production documents, expanded Inventory or
+genealogy data. Existing authorized Sales consumers may read the final weight
+through an exact-customer-scoped contract. Shipping permission is not expanded.
+The [UAT-17 report](../uat/UAT-17-FINAL-WEIGHING.md) records implementation and
+verification status; authorization does not itself establish that either passed.
+
 ## MAN-01.06C staff-only organizational authority
 
 Each internal account holds at most one human role. Existing action permissions
