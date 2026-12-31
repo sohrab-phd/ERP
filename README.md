@@ -31,19 +31,19 @@ The application supports the flow of steel material from purchasing and receivin
 
 ## Capabilities and workflow
 
-The repository contains the following bounded capabilities; availability to an individual depends on their current grants, configuration and the deployed revision. A capability's presence does not imply unrestricted factory acceptance. Consult the [UAT tracker](docs/uat/UAT-00-MASTER-TRACKER.md) for current restrictions.
+The repository contains the following bounded capabilities; availability to an individual depends on their current grants, configuration and the deployed revision. A capability's presence does not imply unrestricted factory acceptance. Consult the [current phase](docs/00-governance/CURRENT_PHASE.md) and [implementation backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) for this branch's restrictions.
 
 | Area | Delivered or recorded scope |
 | --- | --- |
-| Identity and catalogues | Personal accounts, role grants and administration; shared purchasing catalogues and operational purchase orders. |
+| Identity and catalogues | Personal accounts and role grants; shared purchasing catalogues and operational purchase orders. |
 | Purchasing and receiving | Purchase records and order-based receipt of actual units, including arrival evidence and inventory readback. |
 | Inventory and sales | Material units, balances and ledger; sales orders, inventory discovery and reservations. |
-| Production | Planning, station-based execution, material consumption, outputs, residual and scrap workflows. Internal coil-to-sheet conversion has scoped UAT acceptance. |
+| Production | Planning and production command interfaces for station-based execution, material consumption, outputs, residuals and scrap. Personal operator browser execution is planned, not delivered on this branch. |
 | Shipping | Packaging, shipment and dispatch records; dispatch is distinct from delivery confirmation. |
 | Finance | Evidence of an already-issued invoice linked to sales; monetary calculations, payment allocation and external accounting are deferred. |
-| Traceability | Read-only genealogy and related source references, subject to authorization; formal P5c Owner acceptance remains pending in its delivery record. |
+| Traceability | Read-only genealogy queries and related source references, subject to exact customer-scoped authorization. P5c browser trace navigation is planned, not implemented on this branch. |
 
-The diagram is a conceptual overview of supported paths, not a claim that every step is fully accepted. Final weighing for the broader production and mixed-fulfillment scope is an uncommitted candidate blocked pending verification and Owner acceptance.
+The diagram is a conceptual overview of supported paths, not a claim that every step is fully accepted. Final weighing is not represented as an implemented workflow on this branch.
 
 ```mermaid
 flowchart LR
@@ -58,7 +58,7 @@ flowchart LR
     S -.-> F[Issued invoice evidence]
 ```
 
-The diagram does not prescribe when an invoice is issued. See the [module ownership matrix](docs/02-domain-business-architecture/MODULE_OWNERSHIP_MATRIX.md) and [UAT tracker](docs/uat/UAT-00-MASTER-TRACKER.md) for detailed boundaries and status.
+The diagram does not prescribe when an invoice is issued. See the [module ownership matrix](docs/02-domain-business-architecture/MODULE_OWNERSHIP_MATRIX.md) and [implementation backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) for detailed boundaries and status.
 
 ## Architecture
 
@@ -116,7 +116,7 @@ npm.cmd run preflight
 npm.cmd run build
 ```
 
-For a **new, empty development database**, provision separate restricted migration-owner and runtime logins; the migration owner owns DDL and the runtime login must not own the database or have administrative privileges. Use a separate, explicitly acknowledged disposable database and roles for integration tests. The [foundation implementation report](docs/12-implementation-planning/SLICE_ENVELOPE_IMPLEMENTATION_REPORT.md) and [technical freeze](docs/12-implementation-planning/TECHNICAL_FREEZE.md) describe the role and database constraints. Current runtime grants must match the migrated revision; see [runtime grant definitions](tools/db/runtime-grants.mjs). Arrange the grants with the local database administrator.
+For a **new, empty development database**, provision separate restricted migration-owner and runtime logins; the migration owner owns DDL and the runtime login must not own the database or have administrative privileges. Use a separate, explicitly acknowledged disposable database and roles for integration tests. The [foundation implementation report](docs/12-implementation-planning/SLICE_ENVELOPE_IMPLEMENTATION_REPORT.md) and [technical freeze](docs/12-implementation-planning/TECHNICAL_FREEZE.md) describe the role and database constraints. Current runtime grants must match the migrated revision. Arrange the grants with the local database administrator using the [identity implementation record](docs/12-implementation-planning/IDENTITY_AUTHORIZATION_IMPLEMENTATION_STATUS.md) and the relevant module delivery records.
 
 Copy the template to an ignored local file only if one does not already exist, then edit it with your local settings. It is a template: its migration URL points at a test database and must be changed to the **development** migration-owner connection before migrating development. Never replace an existing environment file or use production data for this setup.
 
@@ -131,7 +131,7 @@ node --env-file=.env.local tools/db/migrate.mjs --dry-run
 node --env-file=.env.local tools/db/migrate.mjs
 ```
 
-Provision a personal account through the approved administration/bootstrap procedure for the installation; application startup does not create a default administrator. See the [administrator portal record](docs/uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md) and [demo delivery record](docs/12-implementation-planning/FACTORY_DEMO_DELIVERY.md) for the applicable prerequisites. Do not use synthetic demo accounts as production identities.
+Provision a personal account through the approved administration/bootstrap procedure for the installation; application startup does not create a default administrator. See the [identity implementation record](docs/12-implementation-planning/IDENTITY_AUTHORIZATION_IMPLEMENTATION_STATUS.md) for explicit initial provisioning and its prerequisites. Do not use test identities as production identities.
 
 ### Start an existing environment
 
@@ -178,13 +178,13 @@ Run commands from the repository root using PowerShell. `npm.cmd run start` star
 | `npm.cmd run verify` | Run the repository's combined checks, including integration tests. |
 | `npm.cmd run migrate -- --dry-run` / `npm.cmd run migrate` | Inspect / apply migrations using the configured migration environment. |
 
-Integration test setup is intentionally separate: its reset tooling can remove schemas in the dedicated acknowledged test database. Read the [development workflow](docs/12-implementation-planning/DEVELOPMENT_WORKFLOW.md) and [test strategy](docs/07-testing-quality-architecture/TEST_STRATEGY.md) before running it. Browser verification uses task-specific runners under `tools/test/`; consult the relevant UAT record for the appropriate runner and prerequisites. Do not run demo provisioning or database reset as routine startup.
+Integration test setup is intentionally separate: its reset tooling can remove schemas in the dedicated acknowledged test database. Read the [development workflow](docs/12-implementation-planning/DEVELOPMENT_WORKFLOW.md) and [test strategy](docs/07-testing-quality-architecture/TEST_STRATEGY.md) before running it. Browser verification uses task-specific runners under `tools/test/`; consult the relevant delivery record for the appropriate runner and prerequisites. Do not run demo provisioning or database reset as routine startup.
 
 ## Testing and acceptance
 
 The project uses unit tests, real PostgreSQL integration tests, authorization and API checks, and targeted Chromium journeys. Transaction, concurrency, recovery and database invariants require real PostgreSQL rather than a database mock. The Windows [CI workflow](.github/workflows/verify.yml) runs dependency audit, static checks, type checking and unit tests; database integration remains a local Windows requirement. See the [test strategy](docs/07-testing-quality-architecture/TEST_STRATEGY.md).
 
-Automated evidence, independent engineering/security review, Owner software acceptance, factory UAT and deployment acceptance are distinct decisions. The [UAT master tracker](docs/uat/UAT-00-MASTER-TRACKER.md) records current scoped acceptances, failures and carry-forwards; historical passing results are not a claim that the present working tree passes.
+Automated evidence, independent engineering/security review, Owner software acceptance, factory UAT and deployment acceptance are distinct decisions. The [current phase](docs/00-governance/CURRENT_PHASE.md) and [backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) record this branch's scope and acceptance; historical passing results are not a claim that the present working tree passes.
 
 ## Security and data integrity
 
@@ -192,7 +192,7 @@ Personal accounts, server-side authorization, current grants and customer isolat
 
 ## User interface
 
-The native browser interface uses Persian and right-to-left layouts, with role-specific navigation and workspaces for factory users. Production and planning workflows include touch-oriented controls; shared Jalali date selection appears in relevant forms. Visibility and operations depend on the user's grants and current implementation. See the [role workspace architecture](docs/12-implementation-planning/ROLE_WORKSPACE_UI_ARCHITECTURE.md) and the relevant [UAT record](docs/uat/UAT-00-MASTER-TRACKER.md) for verified journeys and limitations.
+The native browser interface uses Persian and right-to-left layouts, with role-specific navigation and workspaces for factory users. The planning workspace supports the accepted P5a workflow; relevant purchasing forms use Jalali dates. Personal operator execution and browser trace navigation are planned separately. Visibility and operations depend on the user's grants and current implementation. See the [P5a delivery record](docs/12-implementation-planning/P5A_PRODUCTION_PLANNING_DELIVERY.md) for verified journeys and limitations.
 
 ## Documentation
 
@@ -202,20 +202,20 @@ The native browser interface uses Persian and right-to-left layouts, with role-s
 | Business domains and invariants | [Domain architecture](docs/02-domain-business-architecture/README.md), [state machines and invariants](docs/03-state-machines-invariants/README.md) |
 | API and module contracts | [API envelope](docs/05-application-api-architecture/API_ENVELOPE.md), [command catalogue](docs/05-application-api-architecture/COMMAND_CATALOGUE.md), [query catalogue](docs/05-application-api-architecture/QUERY_CATALOGUE.md) |
 | Development and roadmap | [Development workflow](docs/12-implementation-planning/DEVELOPMENT_WORKFLOW.md), [implementation backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) |
-| Verification | [Test strategy](docs/07-testing-quality-architecture/TEST_STRATEGY.md), [UAT master tracker](docs/uat/UAT-00-MASTER-TRACKER.md) |
+| Verification | [Test strategy](docs/07-testing-quality-architecture/TEST_STRATEGY.md), [UAT intents](docs/07-testing-quality-architecture/NFR_AND_UAT.md) |
 | Operations | [Deployment topology](docs/08-integration-deployment/DEPLOYMENT_TOPOLOGY.md), [backup and recovery](docs/08-integration-deployment/BACKUP_AND_RECOVERY.md) |
 
 Some architecture and operational documents describe designs or historical decisions; verify their status against the latest current-scope and delivery records before treating them as operational instructions.
 
 ## Status and scope
 
-Several backend and browser slices have recorded software acceptance, including P5a planning. Other work has scoped acceptance or remains under verification. P5b formal software acceptance and P5c formal Owner acceptance remain open in their respective records. UAT-17 final weighing includes uncommitted implementation and is blocked for complete scope; the tracker also records outstanding UAT limitations and failing baseline checks. Consult the [tracker](docs/uat/UAT-00-MASTER-TRACKER.md) and [backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) for the current evidence rather than inferring status from code or older summaries.
+Several backend and browser slices have recorded software acceptance, including P5a planning; P5a is not deployed. This main-branch baseline records P5b personal operator execution as discovery and detailed planning, and P5c browser trace navigation as not implemented. Consult the [current phase](docs/00-governance/CURRENT_PHASE.md) and [backlog](docs/12-implementation-planning/IMPLEMENTATION_BACKLOG.md) for this branch's scope and evidence.
 
 Quality control and portal ordering are outside the MVP. Broader finance, factory acceptance, operational recovery arrangements and production rollout remain separate work. No overall completion percentage, factory-wide acceptance or production readiness is implied.
 
 ## Deployment and operations
 
-Local development and the recorded Windows demonstration are distinct from approved production deployment. The [demo delivery record](docs/12-implementation-planning/FACTORY_DEMO_DELIVERY.md) describes the documented demonstration and its qualification limits. Production deployment, TLS, backup and recovery require separately approved operational procedures and prerequisites; the [administrator record](docs/uat/manual/MAN-01-FR-001-ADMINISTRATOR-PORTAL.md) records outstanding custodian and provider requirements. Consult the [deployment](docs/08-integration-deployment/DEPLOYMENT_TOPOLOGY.md) and [recovery](docs/08-integration-deployment/BACKUP_AND_RECOVERY.md) documents as architecture references, not proof of an available production service.
+Local development is distinct from approved production deployment. Production deployment, TLS, backup and recovery require separately approved operational procedures and prerequisites. Consult the [deployment](docs/08-integration-deployment/DEPLOYMENT_TOPOLOGY.md) and [recovery](docs/08-integration-deployment/BACKUP_AND_RECOVERY.md) documents as architecture references, not proof of an available production service.
 
 ## Contributing and governance
 
